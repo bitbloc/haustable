@@ -827,36 +827,50 @@ Deno.serve(async (req) => {
 
             console.log(`Querying stocks from ${dbStart} to ${dbEnd}`)
 
-            const { data: transactions, error } = await supabaseAdmin
-              .from('stock_transactions')
-              .select(`
-                quantity_change,
-                transaction_type,
-                created_at,
-                note,
-                stock_items (
-                  id,
-                  name,
-                  unit,
-                  category,
-                  current_quantity,
-                  min_stock_threshold,
-                  reorder_point,
-                  pack_unit,
-                  usage_unit,
-                  conversion_factor
-                )
-              `)
-              .gte('created_at', dbStart)
-              .lte('created_at', dbEnd)
-              .order('created_at', { ascending: true })
+            // PostgREST returns at most 1000 rows a request; with live deduction a busy day has
+            // more, so read the period page by page (stable order) up to a hard cap.
+            const TX_PAGE = 1000
+            const TX_CAP = 10000
+            const transactions: any[] = []
+            for (let from = 0; from < TX_CAP; from += TX_PAGE) {
+              const { data: page, error } = await supabaseAdmin
+                .from('stock_transactions')
+                .select(`
+                  quantity_change,
+                  transaction_type,
+                  reason,
+                  ref_type,
+                  created_at,
+                  note,
+                  stock_items (
+                    id,
+                    name,
+                    unit,
+                    category,
+                    current_quantity,
+                    min_stock_threshold,
+                    reorder_point,
+                    pack_unit,
+                    usage_unit,
+                    conversion_factor
+                  )
+                `)
+                .gte('created_at', dbStart)
+                .lte('created_at', dbEnd)
+                .order('created_at', { ascending: true })
+                .order('id', { ascending: true })
+                .range(from, from + TX_PAGE - 1)
 
-            if (error) {
-              console.error('Supabase Query Error:', error)
-              throw error
+              if (error) {
+                console.error('Supabase Query Error:', error)
+                throw error
+              }
+              transactions.push(...(page || []))
+              if (!page || page.length < TX_PAGE) break
+              if (from + TX_PAGE >= TX_CAP) console.warn(`stock summary: stopped at the ${TX_CAP}-row cap, later rows of ${dbStart} to ${dbEnd} were not read`)
             }
 
-            console.log(`Found ${transactions?.length ?? 0} transactions`)
+            console.log(`Found ${transactions.length} transactions`)
 
             // Construct Reply
             let messages = []

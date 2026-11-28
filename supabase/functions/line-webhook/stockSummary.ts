@@ -1,8 +1,9 @@
 /**
  * Stock summary card for the LINE bot (commands stday / stback / sthour).
  *
- * One line per item, grouped by category: what came in, what went out, how often it was
- * counted, and the stock left NOW, written as the web count sheet writes it
+ * One line per item, grouped by category: what came in (received, produced), what went out
+ * (sold, used for production, wasted, staff meals, withdrawn), how often it was counted, and
+ * the stock left NOW, written as the web count sheet writes it
  * ("1 กก. 700 ก.", "2 ขวด + เปิดอยู่ 1 เหลือ 40%", "ติดลบ 3 ขวด"); the database keeps exact numbers.
  *
  * Pure module (no Deno APIs) so the unit tests can run it under vitest.
@@ -13,6 +14,10 @@ import { BRAND } from "./brand.ts"
 export type StockTx = {
   quantity_change: number | string | null
   transaction_type: string | null
+  /** Ledger reason (purchase, sale, production_in, ...). Rows without one are read by type and sign. */
+  reason?: string | null
+  /** 'sale_post' for rows the live deduction poster writes; carried for callers, not needed to word a row. */
+  ref_type?: string | null
   created_at?: string
   stock_items: {
     id?: string
@@ -245,11 +250,41 @@ type ItemSummary = {
   units: StockUnits
   current: number
   status: Status
+  /** Every non-count movement in (positive) and out (negative), whatever the reason. */
   inQty: number
   outQty: number
+  /** The same movements split by what they were (signed, as the ledger has them). */
+  received: number
+  produced: number
+  sold: number
+  usedProd: number
+  waste: number
+  staffMeal: number
+  withdrawn: number
   countAdjust: number
   counts: number
   moves: number
+}
+
+// Count rows are told by type, as before; reason count_adjust / opening is a restatement too
+const COUNT_TYPES = new Set(['set', 'audit', 'count_adjust'])
+const COUNT_REASONS = new Set(['count_adjust', 'opening'])
+
+type Bucket = 'received' | 'produced' | 'sold' | 'usedProd' | 'waste' | 'staffMeal' | 'withdrawn' | 'count'
+
+/** Which part of the card a ledger row belongs to. Rows with no (or an unknown) reason go by sign. */
+function bucketOf(type: string, reason: string, d: number): Bucket {
+  // A count, or a restatement of the balance (opening rows arrive as type 'set'): never a receipt
+  if (COUNT_TYPES.has(type) || COUNT_REASONS.has(reason)) return 'count'
+  switch (reason) {
+    case 'purchase': return 'received'
+    case 'production_in': return 'produced'
+    case 'sale': case 'sale_void': return 'sold'
+    case 'production_out': return 'usedProd'
+    case 'waste': return 'waste'
+    case 'staff_meal': return 'staffMeal'
+    default: return d > 0 ? 'received' : 'withdrawn' // adjust, transfer, legacy rows without a reason
+  }
 }
 
 export function summarize(transactions: StockTx[]) {
@@ -268,19 +303,26 @@ export function summarize(transactions: StockTx[]) {
         units: { unit: it.unit, pack_unit: it.pack_unit, usage_unit: it.usage_unit, conversion_factor: it.conversion_factor },
         current: Number(it.current_quantity) || 0,
         status: stockStatus(it),
-        inQty: 0, outQty: 0, countAdjust: 0, counts: 0, moves: 0,
+        inQty: 0, outQty: 0,
+        received: 0, produced: 0, sold: 0, usedProd: 0, waste: 0, staffMeal: 0, withdrawn: 0,
+        countAdjust: 0, counts: 0, moves: 0,
         cat: categoryKey(it.category),
       }
       items.set(key, s)
     }
     const d = Number(Number(tx.quantity_change || 0).toFixed(4))
     const type = String(tx.transaction_type || '').toLowerCase()
+    const reason = String(tx.reason || '').toLowerCase()
     s.moves += 1
-    if (type === 'set' || type === 'audit' || type === 'count_adjust') {
+    const bucket = bucketOf(type, reason, d)
+    if (bucket === 'count') {
       s.counts += 1
       s.countAdjust += d
-    } else if (d > 0) s.inQty += d
+      continue
+    }
+    if (d > 0) s.inQty += d
     else s.outQty += d
+    s[bucket] += d
   }
 
   const groups = new Map<string, { label: string; order: number; items: ItemSummary[] }>()
@@ -296,10 +338,32 @@ export function summarize(transactions: StockTx[]) {
   return ordered
 }
 
+/** True when an amount survives rounding, so crumbs never reach the card. */
+function shows(v: number, units: StockUnits): boolean {
+  return Math.abs(v) > EPS && changeText(v, units) !== '0'
+}
+
+/** The movement kinds the overview counts, in card order; each returns the item's amount. */
+const MOVEMENT_KINDS: [string, (s: ItemSummary) => number][] = [
+  ['รับเข้า', s => s.received],
+  ['ผลิต', s => s.produced],
+  ['ขาย', s => s.sold],
+  ['ของเสีย', s => s.waste],
+  // Staff meals are a kind of withdrawal here; ใช้ผลิต is implied by ผลิต
+  ['เบิก', s => (shows(s.withdrawn, s.units) ? s.withdrawn : 0) || (shows(s.staffMeal, s.units) ? s.staffMeal : 0)],
+]
+
 function activityText(s: ItemSummary): string {
   const parts: string[] = []
-  if (s.inQty > EPS) parts.push(`รับเข้า ${changeText(s.inQty, s.units)}`)
-  if (s.outQty < -EPS) parts.push(`ใช้ ${changeText(s.outQty, s.units)}`)
+  const add = (label: string, v: number) => { if (shows(v, s.units)) parts.push(`${label} ${changeText(v, s.units)}`) }
+  add('รับเข้า', s.received)
+  add('ผลิต', s.produced)
+  // Sales net of voids; more given back than sold reads as a return from the bill
+  add(s.sold > 0 ? 'คืนจากบิล' : 'ขาย', s.sold)
+  add('ใช้ผลิต', s.usedProd)
+  add('ของเสีย', s.waste)
+  add('พนักงานกิน', s.staffMeal)
+  add('เบิก', s.withdrawn)
   if (s.counts > 0) {
     const adj = Math.abs(s.countAdjust) > EPS && changeText(s.countAdjust, s.units) !== '0' ? ` (${changeText(s.countAdjust, s.units)})` : ''
     parts.push(s.counts > 1 ? `นับ ${s.counts} ครั้ง${adj}` : `นับแล้ว${adj}`)
@@ -389,13 +453,20 @@ export function buildStockSummaryMessage(transactions: StockTx[], periodTitle: s
     },
     { type: 'separator', margin: 'lg', color: C.rule },
     { type: 'text', text: 'แยกตามหมวด', size: 'xs', color: C.neutral, margin: 'lg' },
-    ...groups.map(g => ({
-      type: 'box', layout: 'horizontal', margin: 'sm', contents: [
-        { type: 'text', text: g.label, size: 'sm', color: C.ink, flex: 7 },
-        { type: 'text', text: `${g.items.length} รายการ`, size: 'sm', color: C.neutral, align: 'end', flex: 3 },
-      ],
-    })),
+    ...groups.map(g => countRow(g.label, g.items.length)),
   ]
+  // What kind of movement happened, in items per kind (one item can appear under several)
+  const movement = [
+    ...MOVEMENT_KINDS.map(([label, pick]) => [label, all.filter(s => shows(pick(s), s.units)).length] as const),
+    ['นับ', all.filter(s => s.counts > 0).length] as const,
+  ].filter(([, n]) => n > 0)
+  if (movement.length) {
+    overviewBody.push(
+      { type: 'separator', margin: 'lg', color: C.rule },
+      { type: 'text', text: 'ความเคลื่อนไหว', size: 'xs', color: C.neutral, margin: 'lg' },
+      ...movement.map(([label, n]) => countRow(label, n)),
+    )
+  }
   if (attention.length) {
     overviewBody.push(
       { type: 'separator', margin: 'lg', color: C.rule },
@@ -416,10 +487,12 @@ export function buildStockSummaryMessage(transactions: StockTx[], periodTitle: s
     }
   }
 
-  // LINE limits: 12 bubbles per carousel, ~50 KB per message
+  // LINE limits: 12 bubbles per carousel, ~50 KB per message. When pages are dropped, leave
+  // room for the "แสดง N จาก M หน้า" note so adding it never pushes the message over.
   let shown = bubbles.slice(0, MAX_BUBBLES)
   const size = (b: any[]) => new TextEncoder().encode(JSON.stringify({ type: 'carousel', contents: b })).length
-  while (shown.length > 1 && size(shown) > 49000) shown = shown.slice(0, -1)
+  const budget = shown.length < bubbles.length || size(shown) > 49000 ? 48000 : 49000
+  while (shown.length > 1 && size(shown) > budget) shown = shown.slice(0, -1)
   if (shown.length < bubbles.length) {
     shown[shown.length - 1].body.contents.push(
       { type: 'separator', margin: 'lg', color: C.rule },
@@ -431,6 +504,16 @@ export function buildStockSummaryMessage(transactions: StockTx[], periodTitle: s
     type: 'flex',
     altText: `${periodTitle}, ${all.length} รายการ${attention.length ? `, ต้องดูแล ${attention.length}` : ''}`.slice(0, 400),
     contents: { type: 'carousel', contents: shown },
+  }
+}
+
+/** Overview list row: label left, "N รายการ" right. */
+function countRow(label: string, n: number) {
+  return {
+    type: 'box', layout: 'horizontal', margin: 'sm', contents: [
+      { type: 'text', text: label, size: 'sm', color: C.ink, flex: 7 },
+      { type: 'text', text: `${n} รายการ`, size: 'sm', color: C.neutral, align: 'end', flex: 3 },
+    ],
   }
 }
 
