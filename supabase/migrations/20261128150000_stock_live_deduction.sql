@@ -1154,7 +1154,9 @@ $function$;
 
 DO $cron$
 BEGIN
-    IF to_regproc('cron.schedule') IS NOT NULL THEN
+    -- Not to_regproc('cron.schedule'): pg_cron has two schedule() signatures, so that is NULL
+    -- (ambiguous) on a real database and the job was never created. See 20261128233000.
+    IF to_regclass('cron.job') IS NOT NULL THEN
         EXECUTE $q$SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'stock-sale-post'$q$;
         EXECUTE $q$SELECT cron.schedule('stock-sale-post', '*/5 * * * *', 'SELECT public.post_sale_stock_usage()')$q$;
     END IF;

@@ -21,6 +21,9 @@ CREATE SCHEMA IF NOT EXISTS cron;
 CREATE TABLE cron.job (jobid bigserial PRIMARY KEY, jobname text, schedule text, command text, active boolean DEFAULT true);
 CREATE OR REPLACE FUNCTION cron.schedule(p_name text, p_schedule text, p_command text) RETURNS bigint LANGUAGE sql AS
 $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (p_name, p_schedule, p_command) RETURNING jobid $$;
+-- pg_cron has two schedule() signatures, so to_regproc('cron.schedule') is NULL (ambiguous) on a real database.
+CREATE OR REPLACE FUNCTION cron.schedule(p_schedule text, p_command text) RETURNS bigint LANGUAGE sql AS
+$$ INSERT INTO cron.job (jobname, schedule, command) VALUES (NULL, p_schedule, p_command) RETURNING jobid $$;
 CREATE OR REPLACE FUNCTION cron.unschedule(p_jobid bigint) RETURNS boolean LANGUAGE sql AS
 $$ DELETE FROM cron.job WHERE jobid = p_jobid RETURNING true $$;
 
