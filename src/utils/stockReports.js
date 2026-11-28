@@ -5,12 +5,17 @@
  */
 import { isAbnormal, DEFAULT_THRESHOLDS, addDays, formatReconQty } from './stockCount';
 import { hasSuspectQty } from './stockHealth';
+import { isLiveDeducted } from './stockLiveDeduction';
+
+/** Ledger rows written by the live-deduction poster (supabase: post_sale_stock_usage). */
+export const SALE_POST_REF = 'sale_post';
+export const isSalePost = (t) => t?.ref_type === SALE_POST_REF;
 
 export const REASON_LABELS = Object.freeze({
     opening: 'ยอดตั้งต้น',
     purchase: 'รับเข้า',
-    sale: 'ขาย',
-    sale_void: 'คืนจากการยกเลิก',
+    sale: 'ขายตามสูตร',
+    sale_void: 'คืนจากรายการที่ยกเลิก',
     waste: 'ของเสีย',
     staff_meal: 'พนักงานกิน',
     production_in: 'ผลิตได้',
@@ -94,19 +99,24 @@ export const buildStockCard = (tx = [], salesDaily = [], wasteRows = [], shopDay
         note: t.note || ''
     }));
 
+    // Shadow waste already posted by the live poster is a ledger row (reason waste,
+    // ref_type sale_post) above: only the part not posted yet is a computed line.
     const wasteByDay = new Map();
     for (const w of wasteRows) {
+        if (w.ledger_state === 'posted') continue;
         const d = shopDayOfFn ? shopDayOfFn(new Date(w.sold_at)) : String(w.sold_at).slice(0, 10);
         wasteByDay.set(d, (wasteByDay.get(d) || 0) + (Number(w.quantity) || 0));
     }
 
     const breakdownByDay = new Map();
+    const postedByDay = new Map();
     for (const row of shadowDetails || []) {
         if (!row || (row.source && row.source !== 'recipe' && row.source !== 'option')) continue;
         const q = Number(row.quantity) || 0;
         if (!q) continue;
         const d = row.shop_day || (shopDayOfFn && row.sold_at ? shopDayOfFn(new Date(row.sold_at)) : String(row.sold_at || '').slice(0, 10));
         if (!d) continue;
+        if (row.ledger_state === 'posted') postedByDay.set(d, (postedByDay.get(d) || 0) + q);
         const name = row.menu_name || 'เมนูไม่ระบุชื่อ';
         const key = `${name}::${row.source || 'recipe'}`;
         if (!breakdownByDay.has(d)) breakdownByDay.set(d, new Map());
@@ -126,9 +136,13 @@ export const buildStockCard = (tx = [], salesDaily = [], wasteRows = [], shopDay
                     .map(b => ({ ...b, qty: round4(b.qty) }))
                     .sort((a, b) => b.qty - a.qty || String(a.name).localeCompare(String(b.name), 'th'))
                 : null;
+            // Usage the poster already put into the ledger ("ขายตามสูตร" rows) is not a second
+            // movement: change is only what is still not deducted.
+            const total = Number(s.quantity);
+            const posted = Math.min(Math.max(0, round4(postedByDay.get(s.shop_day) || 0)), Math.max(0, total));
             return {
                 kind: 'sales', day: s.shop_day, label: 'ใช้ตามยอดขาย (คำนวณจากสูตร)',
-                change: -Number(s.quantity), lines: Number(s.order_lines) || 0,
+                change: -round4(total - posted), total, posted, lines: Number(s.order_lines) || 0,
                 ...(breakdown && breakdown.length > 0 ? { breakdown } : {})
             };
         }),
@@ -302,12 +316,16 @@ export const summarizeWithdrawals = (tx = []) => {
         .sort((a, b) => b.total - a.total || String(a.name).localeCompare(String(b.name), 'th'));
 };
 
-/** Ledger filter used by the movement history list. */
+/**
+ * Ledger filter used by the movement history list. Poster rows (one per live item every few
+ * minutes) appear only under 'sale', so they do not push receipts and counts out of view.
+ */
 export const TX_FILTERS = Object.freeze({
-    all: () => true,
-    in: (t) => Number(t.quantity_change) > 0 && t.reason !== 'count_adjust' && t.transaction_type !== 'set',
-    out: (t) => Number(t.quantity_change) < 0 && t.reason !== 'count_adjust' && t.transaction_type !== 'set',
-    count: (t) => t.reason === 'count_adjust' || t.transaction_type === 'set'
+    all: (t) => !isSalePost(t),
+    in: (t) => !isSalePost(t) && Number(t.quantity_change) > 0 && t.reason !== 'count_adjust' && t.transaction_type !== 'set',
+    out: (t) => !isSalePost(t) && Number(t.quantity_change) < 0 && t.reason !== 'count_adjust' && t.transaction_type !== 'set',
+    count: (t) => !isSalePost(t) && (t.reason === 'count_adjust' || t.transaction_type === 'set'),
+    sale: (t) => isSalePost(t)
 });
 
 /**
@@ -319,11 +337,15 @@ export const TX_FILTERS = Object.freeze({
  *
  * shadowByItem: { [id]: { qty7d, sinceCount, activeDays } }
  * lastCountByItem: { [id]: ISO string }
+ * livePosting: the global live-deduction switch. An item deducted live (flag + switch) already
+ *   has its sales inside current_quantity (the poster runs every 5 minutes), so shadow usage
+ *   is not subtracted from it again.
  */
 export const buildStockPriorityQueue = ({
     items = [],
     shadowByItem = {},
     lastCountByItem = {},
+    livePosting = false,
     now = new Date(),
     limit = 6
 } = {}) => {
@@ -356,7 +378,8 @@ export const buildStockPriorityQueue = ({
         }
 
         if (sh.qty7d > 0) {
-            const deducted = sh.sinceCount > 0 ? sh.sinceCount : sh.qty7d;
+            const live = isLiveDeducted(item, livePosting);
+            const deducted = live ? 0 : (sh.sinceCount > 0 ? sh.sinceCount : sh.qty7d);
             const projected = Math.max(0, qty - deducted);
             const triggerPoint = Math.max(reorder, minTh);
 
@@ -379,7 +402,9 @@ export const buildStockPriorityQueue = ({
                     score: 500 + sh.activeDays * 15,
                     badge: 'ใกล้ถึงจุดสั่ง',
                     tone: 'plum',
-                    reason: `7 วันใช้ ${fmt(sh.qty7d, item)} คาดว่าเหลือ ${fmt(projected, item)}`
+                    reason: live
+                        ? `7 วันใช้ ${fmt(sh.qty7d, item)} เหลือ ${fmt(projected, item)}`
+                        : `7 วันใช้ ${fmt(sh.qty7d, item)} คาดว่าเหลือ ${fmt(projected, item)}`
                 });
                 continue;
             }

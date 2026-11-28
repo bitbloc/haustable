@@ -3,14 +3,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../../lib/supabaseClient';
 import { shopDayOf, displayUnit } from '../../utils/stockCount';
-import { reasonLabel, TX_FILTERS } from '../../utils/stockReports';
+import { reasonLabel, TX_FILTERS, SALE_POST_REF } from '../../utils/stockReports';
 
 const LIMIT = 200;
 const FILTERS = [
     { key: 'all', label: 'ทั้งหมด' },
     { key: 'in', label: 'รับ / ผลิต' },
     { key: 'out', label: 'เบิกออก' },
-    { key: 'count', label: 'ปรับตามนับ' }
+    { key: 'count', label: 'ปรับตามนับ' },
+    { key: 'sale', label: 'ขาย' }
 ];
 
 const qty = (n) => {
@@ -28,18 +29,23 @@ export default function TransactionHistory({ onClose }) {
     const [filter, setFilter] = useState('all');
     const [search, setSearch] = useState('');
 
+    // Live-deduction poster rows (one per live item every few minutes) are fetched only for
+    // the "ขาย" filter, so the 200 latest rows of the other views stay receipts, withdrawals
+    // and counts.
+    const sales = filter === 'sale';
     useEffect(() => {
         let cancelled = false;
-        supabase
+        let q = supabase
             .from('stock_transactions')
-            .select('id, created_at, quantity_change, balance_after, reason, transaction_type, note, performed_by, stock_items (name, unit)')
-            .order('created_at', { ascending: false })
+            .select('id, created_at, quantity_change, balance_after, reason, transaction_type, note, performed_by, ref_type, stock_items (name, unit)');
+        q = sales ? q.eq('ref_type', SALE_POST_REF) : q.or(`ref_type.is.null,ref_type.neq.${SALE_POST_REF}`);
+        q.order('created_at', { ascending: false })
             .limit(LIMIT)
             .then(({ data, error }) => {
                 if (!cancelled) setState({ loading: false, tx: data || [], error });
             });
         return () => { cancelled = true; };
-    }, []);
+    }, [sales]);
 
     useEffect(() => {
         const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -74,10 +80,13 @@ export default function TransactionHistory({ onClose }) {
                     </button>
                 </header>
 
-                <div className="shrink-0 grid grid-cols-4 border-b border-[var(--color-rule)] divide-x divide-[var(--color-rule)]" role="tablist" aria-label="ชนิด">
+                <div className="shrink-0 grid grid-cols-[1fr_1fr_1fr_1.3fr_0.7fr] border-b border-[var(--color-rule)] divide-x divide-[var(--color-rule)]" role="tablist" aria-label="ชนิด">
                     {FILTERS.map(f => (
-                        <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} onClick={() => setFilter(f.key)}
-                            className={`py-2.5 px-1 text-[14px] leading-5 font-bold cursor-pointer ${filter === f.key ? 'bg-[var(--color-ink)] text-[var(--color-paper)]' : 'text-[var(--color-muted)] hover:bg-[var(--color-paper-2)]'}`}>
+                        <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} onClick={() => {
+                                if ((f.key === 'sale') !== sales) setState(s => ({ ...s, loading: true }));
+                                setFilter(f.key);
+                            }}
+                            className={`min-h-[48px] py-2.5 px-1 text-[14px] leading-5 font-bold cursor-pointer ${filter === f.key ? 'bg-[var(--color-ink)] text-[var(--color-paper)]' : 'text-[var(--color-muted)] hover:bg-[var(--color-paper-2)]'}`}>
                             {f.label}
                         </button>
                     ))}
@@ -103,7 +112,8 @@ export default function TransactionHistory({ onClose }) {
                             <ul className="divide-y divide-[var(--color-paper-3)] bg-[var(--color-paper)]">
                                 {rows.map(t => {
                                     const change = Number(t.quantity_change) || 0;
-                                    const sub = [reasonLabel(t), t.performed_by, t.note].filter(Boolean).join(' · ');
+                                    const by = t.performed_by === 'System' ? 'ระบบ' : t.performed_by;
+                                    const sub = [reasonLabel(t), by, t.note].filter(Boolean).join(' · ');
                                     return (
                                         <li key={t.id} className="grid grid-cols-[3rem_1fr_auto] gap-x-3 px-4 py-2 items-baseline">
                                             <span className="tabular-nums text-[12px] text-[var(--color-neutral)]">{timeOf(t.created_at)}</span>

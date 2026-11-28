@@ -4,7 +4,7 @@ import { stockStatus, stockQtyParts, STOCK_STATUS_LABEL } from '../../utils/stoc
 import OpenPackMeter from './OpenPackMeter';
 import { optimizeImageUrl } from '../../utils/urlHelper';
 
-export default function StockCard({ item, onClick, onRecipe, searchActive = false, categories = [] }) {
+export default function StockCard({ item, onClick, onRecipe, searchActive = false, categories = [], live = false }) {
     const status = stockStatus(item);
     const { main, unit, open, openPercent, totalValue, totalUnit, single } = stockQtyParts(item);
     const categoryLabel = searchActive ? categories?.find(c => c.id === item.category)?.label : '';
@@ -38,7 +38,10 @@ export default function StockCard({ item, onClick, onRecipe, searchActive = fals
                 </div>
             </div>
 
-            <div className="sc-name"><h3 className="sc-title">{item.name}</h3></div>
+            <div className="sc-name">
+                <h3 className="sc-title">{item.name}</h3>
+                {live && <span className="sc-live" title="ยอดคงเหลือขยับตามยอดขาย">ตัดจริง</span>}
+            </div>
 
             {/* Two cells: how many on the shelf, and how much that is in the unit recipes use.
                 Things used one by one (bottles of a crate) have one cell: the bottles, crates as the foot. */}

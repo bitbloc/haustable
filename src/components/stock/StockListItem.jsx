@@ -4,7 +4,7 @@ import { stockStatus, stockQtyParts, STOCK_STATUS_LABEL } from '../../utils/stoc
 import OpenPackMeter from './OpenPackMeter';
 import { optimizeImageUrl } from '../../utils/urlHelper';
 
-export default function StockListItem({ item, onClick, onRecipe, searchActive = false, categories = [] }) {
+export default function StockListItem({ item, onClick, onRecipe, searchActive = false, categories = [], live = false }) {
     const status = stockStatus(item);
     const { main, unit, open, openPercent, total, single } = stockQtyParts(item);
     const categoryLabel = searchActive ? categories?.find(c => c.id === item.category)?.label : '';
@@ -27,6 +27,7 @@ export default function StockListItem({ item, onClick, onRecipe, searchActive = 
                 <h3 className="sli-title">{item.name}</h3>
                 <div className="sli-meta">
                     {categoryLabel && <span>{categoryLabel}</span>}
+                    {live && <span className="sc-live" title="ยอดคงเหลือขยับตามยอดขาย">ตัดจริง</span>}
                     {item.is_base_recipe && (
                         <button type="button" className="sli-recipe" onClick={e => { e.stopPropagation(); onRecipe?.(item); }}>
                             สูตร

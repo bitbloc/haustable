@@ -1,0 +1,655 @@
+/* Hallmark · shape: app screen · theme: Thai Twist Modern (Brand v2) · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
+import { supabase } from '../../lib/supabaseClient';
+import {
+    READINESS, NEGATIVE_LABEL, READY_COUNT_DAYS, READY_RATIO_MIN, READY_RATIO_MAX,
+    withReadiness, filterLiveRows, summarizeLiveRows, splitSelection, summarizeGoLive,
+    describeSwitchResult, classifyLiveRpcError, relativeCountTime, formatRatio
+} from '../../utils/stockLiveDeduction';
+
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] focus-visible:-outline-offset-2 active:translate-y-px motion-reduce:active:translate-y-0';
+const BTN = `min-h-[48px] px-4 text-[16px] leading-6 font-bold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${FOCUS}`;
+const BTN_PRIMARY = `${BTN} bg-[var(--action-primary)] text-[var(--on-action)] hover:bg-[var(--action-primary-hover)]`;
+const BTN_PLUM = `${BTN} bg-[var(--brand-plum)] text-[var(--color-paper)] hover:bg-[var(--brand-plum-2)]`;
+const BTN_OUTLINE = `${BTN} border border-[var(--color-ink)] bg-[var(--color-paper)] text-[var(--color-ink)] hover:bg-[var(--color-paper-2)]`;
+const BTN_ON_PLUM = `${BTN} bg-[var(--brand-plum-2)] text-[var(--color-paper)] hover:bg-[var(--brand-plum-3)]`;
+
+const TAG = 'inline-flex items-center min-h-[28px] px-2 border text-[14px] leading-6 font-bold whitespace-nowrap';
+const tagClass = (tone) => {
+    if (tone === 'ink') return `${TAG} border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]`;
+    if (tone === 'plum') return `${TAG} border-[var(--brand-plum)] bg-[var(--color-paper)] text-[var(--brand-plum)]`;
+    return `${TAG} border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-muted)] font-medium`;
+};
+const NEG_TAG = `${TAG} border-[var(--brand-plum)] bg-[var(--brand-plum)] text-[var(--color-paper)]`;
+
+const FILTERS = [['all', 'ทั้งหมด'], ['ready', 'พร้อม'], ['live', 'ตัดจริง']];
+
+/**
+ * "ตัดจริง" view of Stock Recon: which ingredients the live poster deducts for real, why an
+ * item is or is not ready, and the global switch. Reads stock_live_deduction_status();
+ * switches through set_stock_live_deduction / set_stock_live_posting (owner / admin only).
+ * fmtQty(value, row, digits) and catLabel(id) come from the page so units match its tables.
+ */
+export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories = [] }) {
+    const [state, setState] = useState({ loading: true, rows: [], livePosting: false, problem: null, error: null });
+    const [canSwitch, setCanSwitch] = useState(null); // null = unknown, the RPC decides
+    const [filter, setFilter] = useState('all');
+    const [category, setCategory] = useState('all');
+    const [selected, setSelected] = useState(() => new Set());
+    const [busy, setBusy] = useState(false);
+    const [confirm, setConfirm] = useState(null); // { kind: 'live' | 'shadow', rows }
+    const [postingConfirm, setPostingConfirm] = useState(null); // true = turn on, false = turn off
+    const [result, setResult] = useState(null);
+    const [now, setNow] = useState(() => new Date());
+
+    const load = useCallback(async () => {
+        setState(s => ({ ...s, loading: true, error: null }));
+        const { data, error } = await supabase.rpc('stock_live_deduction_status');
+        setNow(new Date());
+        if (error) {
+            const problem = classifyLiveRpcError(error);
+            if (problem !== 'missing') console.error(error);
+            setState({ loading: false, rows: [], livePosting: false, problem, error });
+            return;
+        }
+        const rows = Array.isArray(data) ? data : [];
+        let livePosting = rows.length ? !!rows[0].live_posting : false;
+        if (!rows.length) {
+            const flag = await supabase.rpc('stock_live_posting_enabled');
+            livePosting = !flag.error && flag.data === true;
+        }
+        setState({ loading: false, rows, livePosting, problem: null, error: null });
+    }, []);
+
+    useEffect(() => { load(); }, [load]);
+
+    useEffect(() => {
+        let cancelled = false;
+        supabase.rpc('is_admin').then(({ data, error }) => {
+            if (!cancelled && !error && typeof data === 'boolean') setCanSwitch(data);
+        });
+        return () => { cancelled = true; };
+    }, []);
+
+    const rows = useMemo(() => withReadiness(state.rows, now), [state.rows, now]);
+    const summary = useMemo(() => summarizeLiveRows(rows), [rows]);
+    const visible = useMemo(() => filterLiveRows(rows, { filter, category }), [rows, filter, category]);
+    const namesById = useMemo(() => Object.fromEntries(rows.map(r => [r.stock_item_id, r.name])), [rows]);
+
+    const presentCategories = useMemo(() => {
+        const present = new Set(rows.map(r => r.category || ''));
+        const ordered = categories.filter(c => present.has(c.id));
+        for (const id of present) if (!ordered.some(c => c.id === id)) ordered.push({ id, label: catLabel(id) });
+        return ordered;
+    }, [rows, categories, catLabel]);
+
+
+    const { toLive, toShadow } = useMemo(() => splitSelection(rows, selected), [rows, selected]);
+    const allShownSelected = visible.length > 0 && visible.every(r => selected.has(r.stock_item_id));
+    const locked = canSwitch === false || busy;
+
+    // A new filter starts a new selection: actions only ever touch rows the owner can see.
+    const pickFilter = (next) => { setFilter(next); setSelected(new Set()); };
+    const pickCategory = (next) => { setCategory(next); setSelected(new Set()); };
+
+    const toggle = (id) => setSelected(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
+    const toggleAllShown = () => setSelected(allShownSelected ? new Set() : new Set(visible.map(r => r.stock_item_id)));
+
+    const refused = (error) => {
+        const kind = classifyLiveRpcError(error);
+        if (kind === 'not_admin') {
+            setCanSwitch(false);
+            toast.error('เฉพาะเจ้าของหรือแอดมินเปิดปิดการตัดจริงได้');
+        } else if (kind === 'missing') {
+            setState(s => ({ ...s, problem: 'missing', error }));
+        } else {
+            toast.error('บันทึกไม่สำเร็จ: ' + (error?.message || ''));
+        }
+    };
+
+    const runSwitch = async (kind, list) => {
+        if (busy || !list.length) return;
+        setBusy(true);
+        const { data, error } = await supabase.rpc('set_stock_live_deduction', {
+            p_item_ids: list.map(r => r.stock_item_id),
+            p_live: kind === 'live'
+        });
+        setBusy(false);
+        setConfirm(null);
+        if (error) { refused(error); return; }
+        if (data?.success === false) {
+            toast.error('ไม่มีรายการที่เลือก');
+            return;
+        }
+        setResult({ kind, ...describeSwitchResult(data, namesById) });
+        setSelected(new Set());
+        load();
+    };
+
+    const runPosting = async (enabled) => {
+        if (busy) return;
+        setBusy(true);
+        const { data, error } = await supabase.rpc('set_stock_live_posting', { p_enabled: enabled });
+        setBusy(false);
+        setPostingConfirm(null);
+        if (error) { refused(error); return; }
+        if (!data?.success) { toast.error('บันทึกไม่สำเร็จ'); return; }
+        toast.success(enabled ? 'เปิดระบบตัดจริงแล้ว' : 'ปิดระบบตัดจริงแล้ว');
+        load();
+    };
+
+    // ── Unavailable states ──────────────────────────────────────────────
+    if (state.problem === 'missing') {
+        return (
+            <div className="p-4 border border-[var(--color-rule)] bg-[var(--color-paper)]">
+                <p className="text-[16px] leading-7 text-[var(--color-muted)]">
+                    ฐานข้อมูลยังไม่มีระบบตัดจริง ทุกรายการยังอยู่ในโหมดเงา (เทียบสูตรอย่างเดียว ไม่ตัดสต๊อก)
+                </p>
+            </div>
+        );
+    }
+    if (state.problem === 'not_admin') {
+        return (
+            <div className="p-4 border border-[var(--color-rule)] bg-[var(--color-paper)]">
+                <p className="text-[16px] leading-7 text-[var(--color-muted)]">หน้านี้สำหรับเจ้าของและแอดมินเท่านั้น</p>
+            </div>
+        );
+    }
+    if (state.error) {
+        return (
+            <div className="p-4 border border-[var(--color-rule)] bg-[var(--color-paper)] space-y-3">
+                <p className="text-[16px] leading-7 font-bold text-[var(--error-red)]">โหลดสถานะการตัดจริงไม่สำเร็จ</p>
+                <p className="text-[14px] leading-6 text-[var(--color-muted)] break-words">{state.error.message}</p>
+                <button type="button" onClick={load} className={BTN_OUTLINE}>ลองอีกครั้ง</button>
+            </div>
+        );
+    }
+
+    const posting = state.livePosting;
+    const flaggedNoPosting = !posting && summary.live > 0;
+    const loud = posting || flaggedNoPosting;
+
+    return (
+        <div className="space-y-4 min-w-0 text-[var(--color-ink)]">
+            {/* ── Global switch ── */}
+            <section className="border border-[var(--color-rule)] bg-[var(--color-paper)]" aria-label="ระบบตัดสต๊อกจริง">
+                <div className={`grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] ${loud ? 'bg-[var(--brand-plum)] text-[var(--color-paper)]' : 'bg-[var(--color-paper-2)]'}`}>
+                    <div className="px-4 py-3 min-w-0">
+                        <p className="font-bold text-[18px] leading-7">
+                            {posting ? 'ระบบตัดจริง: เปิดอยู่' : 'ระบบตัดจริง: ปิดอยู่'}
+                        </p>
+                        <p className={`text-[16px] leading-7 ${loud ? 'text-[var(--on-plum-2)]' : 'text-[var(--color-muted)]'}`}>
+                            {state.loading
+                                ? 'กำลังโหลด...'
+                                : posting
+                                    ? summary.live > 0
+                                        ? `ตัดสต๊อก ${summary.live} รายการตามยอดขายทุก 5 นาที รายการอื่นยังอยู่ในโหมดเงา`
+                                        : 'ยังไม่มีรายการที่เปิดตัดจริง ทุกรายการยังอยู่ในโหมดเงา'
+                                    : flaggedNoPosting
+                                        ? `เลือกไว้ ${summary.live} รายการ แต่ยังไม่มีการตัดสต๊อกจริงจนกว่าจะเปิดระบบ`
+                                        : 'ทุกรายการอยู่ในโหมดเงา เทียบสูตรกับยอดนับ ยังไม่ตัดสต๊อก'}
+                        </p>
+                    </div>
+                    <div className={`px-4 py-3 flex items-center border-t sm:border-t-0 sm:border-l ${loud ? 'border-[var(--brand-plum-3)]' : 'border-[var(--color-rule)]'}`}>
+                        <button
+                            type="button"
+                            disabled={locked || state.loading}
+                            onClick={() => setPostingConfirm(p => (p === null ? !posting : null))}
+                            aria-expanded={postingConfirm !== null}
+                            className={`w-full sm:w-auto ${loud ? BTN_ON_PLUM : BTN_PLUM}`}
+                        >
+                            {posting ? 'ปิดระบบตัดจริง' : 'เปิดระบบตัดจริง'}
+                        </button>
+                    </div>
+                </div>
+
+                {postingConfirm !== null && (
+                    <div className="px-4 py-3 border-t border-[var(--color-rule)] bg-[var(--color-paper)] flex flex-col md:flex-row md:items-center gap-3">
+                        <p className="text-[16px] leading-7 min-w-0 md:flex-1">
+                            {postingConfirm
+                                ? summary.live > 0
+                                    ? `เปิดแล้ว ยอดคงเหลือของ ${summary.live} รายการที่เลือกไว้จะลดตามยอดขายตั้งแต่นับครั้งล่าสุด ภายใน 5 นาที`
+                                    : 'ยังไม่มีรายการที่เลือกไว้ เปิดแล้วจะยังไม่มีอะไรถูกตัด'
+                                : 'ปิดแล้วหยุดตัดทุกรายการ ยอดที่ตัดไปแล้วไม่คืน ยอดขายระหว่างปิดจะถูกตัดเมื่อเปิดอีกครั้ง ถ้ายังไม่ได้นับใหม่'}
+                        </p>
+                        <div className="flex gap-2 shrink-0">
+                            <button type="button" disabled={busy} onClick={() => runPosting(postingConfirm)} className={`flex-1 md:flex-none ${BTN_PLUM}`}>
+                                {postingConfirm ? 'ยืนยันเปิด' : 'ยืนยันปิด'}
+                            </button>
+                            <button type="button" onClick={() => setPostingConfirm(null)} className={`flex-1 md:flex-none ${BTN_OUTLINE}`}>
+                                ยกเลิก
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </section>
+
+            {/* ── Summary strip ── */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-px border border-[var(--color-rule)] bg-[var(--color-rule)]">
+                {[
+                    ['รายการที่มียอดขาย', summary.total],
+                    ['ตัดจริงอยู่', summary.live],
+                    ['พร้อมเปิด', summary.ready],
+                    [NEGATIVE_LABEL, summary.negative]
+                ].map(([label, n], i) => (
+                    <div key={label} className="px-4 py-3 min-w-0 bg-[var(--color-paper)]">
+                        <span className="block text-[14px] leading-6 text-[var(--color-neutral)]">{label}</span>
+                        <span className={`block font-mono tabular-nums text-[24px] leading-8 font-medium ${i === 3 && n > 0 ? 'text-[var(--brand-plum)]' : ''}`}>
+                            {state.loading ? '–' : n.toLocaleString('th-TH')}
+                        </span>
+                    </div>
+                ))}
+            </div>
+
+            {/* ── Per-item results of the last switch ── */}
+            {result && (
+                <section className="border border-[var(--color-rule)] bg-[var(--color-paper)]" aria-live="polite" aria-label="ผลการเปลี่ยน">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] border-b border-[var(--color-rule)]">
+                        <p className="px-4 py-3 font-bold text-[16px] leading-7">
+                            {result.kind === 'live' ? 'ผลการเปิดตัดจริง' : 'ผลการกลับเป็นโหมดเงา'}
+                            <span className="ml-2 font-normal text-[var(--color-muted)]">เปลี่ยน {result.changed} รายการ</span>
+                        </p>
+                        <button type="button" onClick={() => setResult(null)} className={`border-l border-[var(--color-rule)] ${BTN} text-[var(--color-muted)] hover:bg-[var(--color-paper-2)]`}>
+                            ปิด
+                        </button>
+                    </div>
+                    <ul className="divide-y divide-[var(--color-paper-3)]">
+                        {result.groups.map(g => (
+                            <li key={g.status} className="px-4 py-3">
+                                <p className={`text-[16px] leading-7 font-bold ${g.ok ? '' : 'text-[var(--brand-plum)]'}`}>
+                                    {g.label} <span className="font-mono tabular-nums font-medium">({g.items.length})</span>
+                                </p>
+                                <p className="text-[14px] leading-6 text-[var(--color-muted)] break-words">
+                                    {g.items.map(i => i.name).join(', ')}
+                                </p>
+                            </li>
+                        ))}
+                    </ul>
+                    {result.kind === 'live' && result.changed > 0 && (
+                        <p className="px-4 py-3 border-t border-[var(--color-rule)] text-[14px] leading-6 text-[var(--color-muted)]">
+                            {posting
+                                ? 'ยอดรอตัดจะเข้าคลังในรอบถัดไป ภายใน 5 นาที'
+                                : 'ระบบตัดจริงยังปิดอยู่ ยังไม่มีการตัดจนกว่าจะเปิดระบบ'}
+                        </p>
+                    )}
+                </section>
+            )}
+
+            {/* ── Filters, selection, actions, rows ── */}
+            <section className="border border-[var(--color-rule)] bg-[var(--color-paper)]" aria-label="รายการวัตถุดิบ">
+                <div className="px-4 py-3 border-b border-[var(--color-rule)] bg-[var(--color-paper-2)] flex flex-wrap items-center gap-2">
+                    <div className="inline-flex border border-[var(--color-rule)] divide-x divide-[var(--color-rule)] bg-[var(--color-paper)]" role="group" aria-label="กรองตามสถานะ">
+                        {FILTERS.map(([key, label]) => {
+                            const n = key === 'all' ? summary.total : key === 'ready' ? summary.ready : summary.live;
+                            const active = filter === key;
+                            return (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => pickFilter(key)}
+                                    className={`${BTN} px-3 ${active ? 'bg-[var(--color-ink)] text-[var(--color-paper)]' : 'text-[var(--color-muted)] hover:bg-[var(--color-paper-2)] hover:text-[var(--color-ink)]'}`}
+                                >
+                                    {label} <span className="font-mono tabular-nums font-medium">{n}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <select
+                        value={category}
+                        onChange={e => pickCategory(e.target.value)}
+                        aria-label="กรองตามหมวดหมู่"
+                        className={`min-h-[48px] px-3 border border-[var(--color-rule)] bg-[var(--color-paper)] text-[16px] text-[var(--color-ink)] cursor-pointer ${FOCUS}`}
+                    >
+                        <option value="all">หมวดหมู่ทั้งหมด</option>
+                        {presentCategories.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                    </select>
+                    <label className={`inline-flex items-center gap-2 min-h-[48px] px-3 border border-[var(--color-rule)] bg-[var(--color-paper)] text-[16px] ${locked || !visible.length ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
+                        <input
+                            type="checkbox"
+                            checked={allShownSelected}
+                            disabled={locked || !visible.length}
+                            onChange={toggleAllShown}
+                            className="w-5 h-5 accent-[var(--color-ink)] cursor-pointer"
+                        />
+                        เลือกทั้งหมดที่แสดง
+                    </label>
+                    <span className="text-[14px] leading-6 text-[var(--color-neutral)] ml-auto tabular-nums">
+                        แสดง {visible.length} รายการ
+                    </span>
+                </div>
+
+                <p className="px-4 py-2 border-b border-[var(--color-rule)] text-[14px] leading-6 text-[var(--color-muted)]">
+                    พร้อม = นับภายใน {READY_COUNT_DAYS} วัน, สูตรใช้ {Math.round(READY_RATIO_MIN * 100)}–{Math.round(READY_RATIO_MAX * 100)}% ของที่ใช้จริงระหว่างสองรอบนับล่าสุด และมีต้นทุน
+                </p>
+
+                {state.loading ? (
+                    <div className="p-4 space-y-2" aria-busy="true" aria-label="กำลังโหลด">
+                        {Array.from({ length: 5 }, (_, i) => (
+                            <div key={i} className="h-16 bg-[var(--color-paper-2)]/70 border border-[var(--color-paper-3)]" />
+                        ))}
+                    </div>
+                ) : rows.length === 0 ? (
+                    <p className="p-6 text-[16px] leading-7 text-[var(--color-muted)]">ยังไม่มีวัตถุดิบที่มียอดขายใน 30 วัน</p>
+                ) : visible.length === 0 ? (
+                    <div className="p-6 space-y-3">
+                        <p className="text-[16px] leading-7 text-[var(--color-muted)]">ไม่มีรายการในตัวกรองนี้</p>
+                        <button type="button" onClick={() => { pickFilter('all'); pickCategory('all'); }} className={BTN_OUTLINE}>ดูทั้งหมด</button>
+                    </div>
+                ) : (
+                    <>
+                        <LiveTable rows={visible} selected={selected} toggle={toggle} locked={locked}
+                            allShownSelected={allShownSelected} toggleAllShown={toggleAllShown}
+                            fmtQty={fmtQty} catLabel={catLabel} now={now} />
+                        <LiveCards rows={visible} selected={selected} toggle={toggle} locked={locked}
+                            fmtQty={fmtQty} catLabel={catLabel} now={now} />
+                    </>
+                )}
+
+                {/* Action bar: one primary on the screen */}
+                <div className="sticky bottom-0 z-10 border-t border-[var(--color-rule)] bg-[var(--color-paper)] px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <p className={`text-[14px] leading-6 text-[var(--color-muted)] min-w-0 sm:flex-1 ${canSwitch === false || selected.size ? '' : 'hidden sm:block'}`}>
+                        {canSwitch === false
+                            ? 'เฉพาะเจ้าของหรือแอดมินเปิดปิดการตัดจริงได้'
+                            : selected.size
+                                ? `เลือก ${selected.size} รายการ`
+                                : 'เลือกรายการเพื่อเปิดตัดจริงหรือกลับเป็นโหมดเงา'}
+                    </p>
+                    <div className="flex flex-col-reverse sm:flex-row gap-2">
+                        <button type="button" disabled={locked || !toShadow.length}
+                            onClick={() => setConfirm({ kind: 'shadow', rows: toShadow })} className={BTN_OUTLINE}>
+                            กลับเป็นโหมดเงา ({toShadow.length})
+                        </button>
+                        <button type="button" disabled={locked || !toLive.length}
+                            onClick={() => setConfirm({ kind: 'live', rows: toLive })} className={BTN_PRIMARY}>
+                            เปิดตัดจริง ({toLive.length})
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            {confirm && (
+                <ConfirmDialog
+                    confirm={confirm}
+                    posting={posting}
+                    busy={busy}
+                    fmtQty={fmtQty}
+                    onCancel={() => setConfirm(null)}
+                    onConfirm={() => runSwitch(confirm.kind, confirm.rows)}
+                />
+            )}
+        </div>
+    );
+}
+
+/** A quantity: digits in DM Mono, Thai units in the body face (no wide mono spaces). */
+function Q({ children }) {
+    const text = String(children ?? '');
+    return text.split(/([-+]?[<]?[0-9][0-9.,]*)/).filter(Boolean).map((part, i) => (
+        /[0-9]/.test(part)
+            ? <span key={i} className="font-mono tabular-nums">{part}</span>
+            : <React.Fragment key={i}>{part}</React.Fragment>
+    ));
+}
+
+function CountCell({ row, now }) {
+    const rel = relativeCountTime(row.last_count_at, now);
+    if (!rel) return <span className="text-[var(--color-neutral)]">ยังไม่เคยนับ</span>;
+    return (
+        <span className="whitespace-nowrap">
+            {rel.day} <span className="font-mono tabular-nums text-[var(--color-muted)]">{rel.time}</span>
+        </span>
+    );
+}
+
+function AccuracyCell({ row, fmtQty }) {
+    const acc = row.readiness.accuracy;
+    if (!acc) return <span className="text-[var(--color-neutral)]">ยังไม่มีข้อมูลเทียบ</span>;
+    const off = row.readiness.state === 'recipe_off';
+    return (
+        <span className="block">
+            <span className={`block font-mono tabular-nums font-medium ${off ? 'text-[var(--brand-plum)]' : ''}`}>{formatRatio(acc.ratio)}</span>
+            <span className="block text-[14px] leading-6 text-[var(--color-muted)] xl:whitespace-nowrap">
+                สูตร <Q>{fmtQty(acc.recipe, row)}</Q>
+            </span>
+            <span className="block text-[14px] leading-6 text-[var(--color-muted)] xl:whitespace-nowrap">
+                จริง <Q>{fmtQty(acc.actual, row)}</Q>
+            </span>
+        </span>
+    );
+}
+
+function BalanceCell({ row, fmtQty }) {
+    const after = Number(row.projected_qty);
+    const neg = after < -0.00005;
+    return (
+        <span className="block">
+            <span className="block"><Q>{fmtQty(row.current_quantity, row)}</Q></span>
+            <span className="block xl:whitespace-nowrap">
+                <span className="text-[var(--color-neutral)]">→ </span>
+                <span className={`${neg ? 'font-bold text-[var(--brand-plum)]' : 'font-medium'}`}><Q>{fmtQty(row.projected_qty, row)}</Q></span>
+            </span>
+        </span>
+    );
+}
+
+const pendingText = (row, fmtQty) => {
+    const p = Number(row.pending_qty) || 0;
+    if (Math.abs(p) < 0.00005) return '0';
+    return `${p > 0 ? '-' : '+'}${fmtQty(Math.abs(p), row)}`;
+};
+
+function StateCell({ row }) {
+    const meta = READINESS[row.readiness.state];
+    return (
+        <span className="flex flex-col items-start gap-1">
+            <span className="flex flex-wrap gap-1">
+                <span className={tagClass(meta.tone)}>{meta.label}</span>
+                {row.readiness.willGoNegative && <span className={NEG_TAG}>{NEGATIVE_LABEL}</span>}
+            </span>
+            <span className="text-[14px] leading-6 text-[var(--color-muted)]">{row.readiness.reason}</span>
+        </span>
+    );
+}
+
+function SelectBox({ row, selected, toggle, locked }) {
+    return (
+        <label className={`flex items-center justify-center w-12 h-12 shrink-0 ${locked ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}>
+            <span className="sr-only">เลือก {row.name}</span>
+            <input
+                type="checkbox"
+                checked={selected.has(row.stock_item_id)}
+                disabled={locked}
+                onChange={() => toggle(row.stock_item_id)}
+                className="w-5 h-5 accent-[var(--color-ink)] cursor-pointer"
+            />
+        </label>
+    );
+}
+
+function LiveTable({ rows, selected, toggle, locked, allShownSelected, toggleAllShown, fmtQty, catLabel, now }) {
+    const th = 'px-3 py-2 text-left text-[14px] leading-6 font-bold text-[var(--color-muted)] whitespace-nowrap align-bottom';
+    const td = 'px-3 py-3 text-left text-[16px] leading-7 align-top';
+    return (
+        <div className="hidden xl:block overflow-x-auto">
+            <table className="w-full border-collapse">
+                <thead className="bg-[var(--color-paper-2)] border-b border-[var(--color-rule)]">
+                    <tr>
+                        <th className="w-12 p-0">
+                            <label className={`flex items-center justify-center w-12 h-12 ${locked ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
+                                <span className="sr-only">เลือกทั้งหมดที่แสดง</span>
+                                <input type="checkbox" checked={allShownSelected} disabled={locked} onChange={toggleAllShown}
+                                    className="w-5 h-5 accent-[var(--color-ink)] cursor-pointer" />
+                            </label>
+                        </th>
+                        <th className={th}>วัตถุดิบ</th>
+                        <th className={th}>นับล่าสุด</th>
+                        <th className={`${th} text-right`}>ใช้ตามสูตร 14 วัน</th>
+                        <th className={th}>ความแม่นสูตร</th>
+                        <th className={`${th} text-right`}>รอตัด</th>
+                        <th className={th}>คงเหลือ → หลังตัด</th>
+                        <th className={th}>สถานะ</th>
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-paper-3)]">
+                    {rows.map(r => (
+                        <tr key={r.stock_item_id} className={selected.has(r.stock_item_id) ? 'bg-[var(--color-paper-2)]' : ''}>
+                            <td className="p-0 align-top"><SelectBox row={r} selected={selected} toggle={toggle} locked={locked} /></td>
+                            <td className={`${td} min-w-[12rem]`}>
+                                <span className="block font-bold">{r.name}</span>
+                                <span className="block text-[14px] leading-6 text-[var(--color-neutral)]">{catLabel(r.category)}</span>
+                            </td>
+                            <td className={td}><CountCell row={r} now={now} /></td>
+                            <td className={`${td} text-right whitespace-nowrap`}><Q>{fmtQty(r.usage_14d, r)}</Q></td>
+                            <td className={td}><AccuracyCell row={r} fmtQty={fmtQty} /></td>
+                            <td className={`${td} text-right whitespace-nowrap`}><Q>{pendingText(r, fmtQty)}</Q></td>
+                            <td className={td}><BalanceCell row={r} fmtQty={fmtQty} /></td>
+                            <td className={`${td} min-w-[11rem]`}><StateCell row={r} /></td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function LiveCards({ rows, selected, toggle, locked, fmtQty, catLabel, now }) {
+    const label = 'block text-[14px] leading-6 text-[var(--color-neutral)]';
+    const value = 'block text-[16px] leading-7';
+    return (
+        <ul className="xl:hidden divide-y divide-[var(--color-rule)]">
+            {rows.map(r => (
+                <li key={r.stock_item_id} className={`py-2 pr-4 ${selected.has(r.stock_item_id) ? 'bg-[var(--color-paper-2)]' : ''}`}>
+                    <div className="flex items-start gap-1">
+                        <SelectBox row={r} selected={selected} toggle={toggle} locked={locked} />
+                        <div className="min-w-0 flex-1 pt-2.5">
+                            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                                <div className="min-w-0">
+                                    <p className="font-bold text-[16px] leading-7">{r.name}</p>
+                                    <p className="text-[14px] leading-6 text-[var(--color-neutral)]">{catLabel(r.category)}</p>
+                                </div>
+                                <StateCell row={r} />
+                            </div>
+                            <dl className="mt-2 grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 pt-2 border-t border-[var(--color-paper-3)]">
+                                <div>
+                                    <dt className={label}>นับล่าสุด</dt>
+                                    <dd className={value}><CountCell row={r} now={now} /></dd>
+                                </div>
+                                <div>
+                                    <dt className={label}>ใช้ตามสูตร 14 วัน</dt>
+                                    <dd className={value}><Q>{fmtQty(r.usage_14d, r)}</Q></dd>
+                                </div>
+                                <div>
+                                    <dt className={label}>ความแม่นสูตร</dt>
+                                    <dd className={value}><AccuracyCell row={r} fmtQty={fmtQty} /></dd>
+                                </div>
+                                <div>
+                                    <dt className={label}>รอตัด · คงเหลือ</dt>
+                                    <dd className={value}>
+                                        <span className="block"><Q>{pendingText(r, fmtQty)}</Q></span>
+                                        <BalanceCell row={r} fmtQty={fmtQty} />
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </div>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+function ConfirmDialog({ confirm, posting, busy, fmtQty, onCancel, onConfirm }) {
+    const live = confirm.kind === 'live';
+    const s = summarizeGoLive(confirm.rows);
+
+    useEffect(() => {
+        const onKey = (e) => { if (e.key === 'Escape' && !busy) onCancel(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [busy, onCancel]);
+
+    return createPortal(
+        <div className="fixed inset-0 z-[60] bg-[oklch(21.78%_0_0/0.45)] flex items-end sm:items-center justify-center sm:p-4" onClick={() => !busy && onCancel()}>
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="live-confirm-title"
+                onClick={e => e.stopPropagation()}
+                className="w-full sm:max-w-xl max-h-[92dvh] flex flex-col bg-[var(--color-paper)] border border-[var(--color-rule)] text-[var(--color-ink)] font-sans"
+            >
+                <header className="shrink-0 px-4 py-3 border-b border-[var(--color-rule)]">
+                    <h2 id="live-confirm-title" className="font-bold text-[20px] leading-8">
+                        {live ? `เปิดตัดจริง ${s.count} รายการ` : `กลับเป็นโหมดเงา ${s.count} รายการ`}
+                    </h2>
+                </header>
+
+                {live && (
+                    <div className="shrink-0 grid grid-cols-3 border-b border-[var(--color-rule)] divide-x divide-[var(--color-rule)]">
+                        {[['รายการ', s.count, false], ['ยังไม่พร้อม', s.notReady, s.notReady > 0], [NEGATIVE_LABEL, s.negative, s.negative > 0]].map(([l, n, warn]) => (
+                            <div key={l} className="px-4 py-3 min-w-0">
+                                <span className="block text-[14px] leading-6 text-[var(--color-neutral)]">{l}</span>
+                                <span className={`block font-mono tabular-nums text-[24px] leading-8 font-medium ${warn ? 'text-[var(--brand-plum)]' : ''}`}>{n}</span>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
+                <div className="shrink-0 px-4 py-3 border-b border-[var(--color-rule)] space-y-2 text-[16px] leading-7">
+                    {live ? (
+                        <>
+                            <p>ยอดคงเหลือของแต่ละรายการจะลดลงเท่ายอดรอตัดในรอบถัดไป ภายใน 5 นาที จากนั้นขยับตามยอดขาย</p>
+                            {!posting && <p className="font-bold text-[var(--brand-plum)]">ระบบตัดจริงยังปิดอยู่ ยังไม่มีอะไรถูกตัดจนกว่าจะเปิดระบบ</p>}
+                            {s.notReady > 0 && <p className="text-[var(--color-muted)]">{s.notReady} รายการยังไม่พร้อม ยอดหลังตัดอาจไม่ตรงของจริง ควรนับก่อน</p>}
+                        </>
+                    ) : (
+                        <p>หยุดตัดรายการเหล่านี้ ยอดที่ตัดไปแล้วไม่คืน ยอดคงเหลือจะกลับมาขยับเฉพาะตอนรับของ เบิก และนับ</p>
+                    )}
+                </div>
+
+                <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--color-paper-3)]">
+                    {confirm.rows.map(r => {
+                        const meta = READINESS[r.readiness.state];
+                        return (
+                            <li key={r.stock_item_id} className="px-4 py-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 items-start">
+                                <span className="min-w-0">
+                                    <span className="block font-bold text-[16px] leading-7">{r.name}</span>
+                                    {live && (r.readiness.state !== 'ready' || r.readiness.willGoNegative) && (
+                                        <span className="block text-[14px] leading-6 text-[var(--color-muted)]">
+                                            {[r.readiness.state !== 'ready' ? meta.label : null, r.readiness.willGoNegative ? NEGATIVE_LABEL : null].filter(Boolean).join(' · ')}
+                                        </span>
+                                    )}
+                                </span>
+                                {live ? (
+                                    <span className="text-right text-[16px] leading-7">
+                                        <span className="block"><Q>{pendingText(r, fmtQty)}</Q></span>
+                                        <span className="block text-[14px] leading-6 text-[var(--color-muted)]">
+                                            เหลือ <span className={`${r.readiness.willGoNegative ? 'font-bold text-[var(--brand-plum)]' : ''}`}><Q>{fmtQty(r.projected_qty, r)}</Q></span>
+                                        </span>
+                                    </span>
+                                ) : (
+                                    <span className="text-right text-[16px] leading-7"><Q>{fmtQty(r.current_quantity, r)}</Q></span>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+
+                <footer className="shrink-0 grid grid-cols-2 gap-2 px-4 py-3 border-t border-[var(--color-rule)]">
+                    <button type="button" onClick={onCancel} disabled={busy} className={BTN_OUTLINE}>ยกเลิก</button>
+                    <button type="button" onClick={onConfirm} disabled={busy} className={live ? BTN_PRIMARY : BTN_PLUM}>
+                        {busy ? 'กำลังบันทึก...' : live ? 'ยืนยันเปิดตัดจริง' : 'ยืนยันกลับเป็นโหมดเงา'}
+                    </button>
+                </footer>
+            </div>
+        </div>,
+        document.body
+    );
+}
