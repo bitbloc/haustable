@@ -5,7 +5,8 @@
 -- keep writing only sale_stock_shadow rows, exactly as before. A separate poster
 -- (post_sale_stock_usage, pg_cron every 5 minutes, and inside every stock count) reads those
 -- rows afterwards and posts their net usage to stock_transactions through post_stock_movement.
--- An order can therefore never fail or wait because of the ledger.
+-- An order can therefore never fail because of the ledger. What it can and cannot wait for is
+-- under "Waiting" below.
 --
 -- Applying this migration changes no behaviour: the global switch
 -- (stock_deduction_settings.live_posting) is left false and no item is flagged live.
@@ -29,9 +30,11 @@
 --    recomputed recipes and items going live days after their last count from deducting twice.
 --
 -- 2. Functions
+--      post_stock_movement            production source, its stock_items lock is now
+--                                     FOR NO KEY UPDATE (was FOR UPDATE); nothing else changed
 --      post_sale_stock_usage(p_item_ids uuid[], p_wait boolean)  internal poster (cron, counts)
---      set_stock_live_deduction(p_item_ids uuid[], p_live boolean) back office, per item switch
---      set_stock_live_posting(p_enabled boolean)                   back office, global switch
+--      set_stock_live_deduction(p_item_ids uuid[], p_live boolean) owner / admin, per item switch
+--      set_stock_live_posting(p_enabled boolean)                   owner / admin, global switch
 --      stock_live_posting_enabled()                                read the global switch
 --      stock_live_deduction_status()                               back office, read only
 --      submit_stock_count             posts pending sales of each counted item first
@@ -47,6 +50,26 @@
 --    poster rows and every output is identical to before.
 --
 -- 3. pg_cron job 'stock-sale-post' every 5 minutes (skipped where pg_cron is absent).
+--
+-- Waiting (row locks on stock_items and sale_stock_shadow):
+--    * A POS insert of shadow rows takes FOR KEY SHARE on the stock item through the foreign
+--      key. The poster, post_stock_movement and set_stock_live_deduction lock stock_items rows
+--      FOR NO KEY UPDATE, which does not conflict with FOR KEY SHARE (none of them changes a
+--      key column), so a POS order never waits for them when it records a sale.
+--    * The poster never waits for a POS transaction: shadow rows are locked SKIP LOCKED, and in
+--      cron mode the stock item is too.
+--    * A POS edit or void of a line already sold updates its shadow rows (voided_at). If a
+--      poster run is settling those same rows at that moment, that POS statement waits until
+--      the poster's transaction commits. One run is one short transaction (at most 150 items,
+--      a few ledger rows each), but nothing on the POS side bounds this wait.
+--    * Writers still serialise on the stock item row (FOR NO KEY UPDATE conflicts with itself
+--      and with FOR UPDATE): the poster inside a stock count (p_wait) waits up to 2s for a
+--      receipt, production or another count holding the item, then gives up on that item
+--      (logged; the count still runs and absorbs the sale).
+--    * Unchanged by this file: submit_stock_count, receive_stock and produce_prep keep their own
+--      FOR UPDATE on stock_items, so a POS sale of an item being counted or received waits for
+--      that transaction, as before. The poster step inside a count makes the count's
+--      transaction a little longer.
 --
 -- Locks: ADD COLUMN with a NULL / constant default is a catalog change (no rewrite), but it
 -- takes ACCESS EXCLUSIVE on stock_items, sale_stock_shadow and stock_deduction_settings until
@@ -116,6 +139,93 @@ COMMENT ON COLUMN public.sale_stock_shadow.ledger_state IS
   'NULL = not settled | posted = in the ledger (post_batch = stock_transactions.ref_id, ref_type sale_post) | absorbed = sold before a later count, nothing posted | reversed = posted, then voided; reverse_batch set when stock was given back through the ledger, NULL when a count already covered it.';
 
 -- ---------------------------------------------------------------------------
+-- 1b. post_stock_movement: lock the stock item FOR NO KEY UPDATE
+--     (production source of 2026-11-28, identical to 20261124100000_stock_writer_role_guard.sql;
+--     the only change is the marked lock. Grants are kept by CREATE OR REPLACE.)
+-- ---------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.post_stock_movement(p_item_id uuid, p_mode text, p_quantity numeric, p_reason text DEFAULT NULL::text, p_performed_by text DEFAULT 'Staff'::text, p_note text DEFAULT NULL::text, p_ref_type text DEFAULT NULL::text, p_ref_id text DEFAULT NULL::text, p_shift_id text DEFAULT NULL::text, p_occurred_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+    v_old NUMERIC;
+    v_new NUMERIC;
+    v_delta NUMERIC;
+    v_type TEXT;
+    v_reason TEXT;
+    v_tx_id UUID;
+BEGIN
+    PERFORM public.assert_stock_writer();
+    IF p_mode NOT IN ('delta', 'set') THEN
+        RAISE EXCEPTION 'post_stock_movement: p_mode must be delta or set, got %', p_mode;
+    END IF;
+    IF p_quantity IS NULL THEN
+        RAISE EXCEPTION 'post_stock_movement: p_quantity is required';
+    END IF;
+
+    -- Retry of an automatic movement that was already posted: return it unchanged.
+    IF p_ref_type IS NOT NULL AND p_ref_id IS NOT NULL THEN
+        SELECT id, balance_after, quantity_change INTO v_tx_id, v_new, v_delta
+        FROM public.stock_transactions
+        WHERE ref_type = p_ref_type AND ref_id = p_ref_id AND stock_item_id = p_item_id
+          AND reason = COALESCE(p_reason, CASE WHEN p_mode = 'set' THEN 'count_adjust' ELSE 'adjust' END);
+        IF FOUND THEN
+            RETURN jsonb_build_object('success', true, 'duplicate', true, 'transaction_id', v_tx_id,
+                                      'new_quantity', v_new, 'quantity_change', v_delta);
+        END IF;
+    END IF;
+
+    SELECT COALESCE(current_quantity, 0)::numeric INTO v_old
+    -- [live deduction] was FOR UPDATE, which conflicts with the FOR KEY SHARE a POS insert into
+    -- sale_stock_shadow takes on this row. NO KEY UPDATE still serialises writers.
+    FROM public.stock_items WHERE id = p_item_id FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'post_stock_movement: stock item % not found', p_item_id;
+    END IF;
+
+    IF p_mode = 'set' THEN
+        v_new := round(p_quantity, 4);
+        v_delta := v_new - v_old;
+        v_type := 'set';
+        v_reason := COALESCE(p_reason, 'count_adjust');
+    ELSE
+        v_delta := round(p_quantity, 4);
+        v_new := v_old + v_delta;
+        v_type := CASE WHEN v_delta >= 0 THEN 'in' ELSE 'out' END;
+        v_reason := COALESCE(p_reason, 'adjust');
+    END IF;
+
+    IF v_reason NOT IN ('opening', 'purchase', 'sale', 'sale_void', 'waste', 'staff_meal',
+                        'production_in', 'production_out', 'transfer', 'count_adjust', 'adjust') THEN
+        RAISE EXCEPTION 'post_stock_movement: unknown reason %', v_reason;
+    END IF;
+
+    -- Tell the compatibility triggers this change is already being recorded here.
+    PERFORM set_config('stock.ledger_writer', '1', true);
+
+    UPDATE public.stock_items
+    SET current_quantity = v_new, updated_at = now()
+    WHERE id = p_item_id;
+
+    INSERT INTO public.stock_transactions
+        (stock_item_id, transaction_type, quantity_change, balance_after, reason,
+         performed_by, note, ref_type, ref_id, shift_id, occurred_at)
+    VALUES
+        (p_item_id, v_type, v_delta, v_new, v_reason,
+         COALESCE(p_performed_by, 'Staff'), p_note, p_ref_type, p_ref_id, p_shift_id, COALESCE(p_occurred_at, now()))
+    RETURNING id INTO v_tx_id;
+
+    PERFORM set_config('stock.ledger_writer', '', true);
+
+    RETURN jsonb_build_object('success', true, 'transaction_id', v_tx_id,
+                              'old_quantity', v_old, 'new_quantity', v_new, 'quantity_change', v_delta);
+END;
+$function$;
+
+-- ---------------------------------------------------------------------------
 -- 2. The poster
 -- ---------------------------------------------------------------------------
 
@@ -127,7 +237,8 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO 'public'
 -- Backstop only: the poster never waits on a shadow row (SKIP LOCKED), and in cron mode
--- never on a stock item either. This bounds the one wait it can have (p_wait = true).
+-- never on a stock item either. This bounds the one wait it can have (p_wait = true: another
+-- writer such as a receipt or a count holding the item).
 SET lock_timeout TO '2s'
 AS $function$
 DECLARE
@@ -184,15 +295,18 @@ BEGIN
         EXIT WHEN v_candidates > c_max_items;
 
         BEGIN
-            -- The stock item: skip it this run if someone holds it (cron), or wait (count).
+            -- The stock item: skip it this run if another writer holds it (cron), or wait
+            -- (count). NO KEY UPDATE, not UPDATE: it does not conflict with the FOR KEY SHARE a
+            -- POS insert into sale_stock_shadow takes on this row, so sales are never held up
+            -- by it; it still conflicts with other writers' NO KEY UPDATE / UPDATE.
             IF COALESCE(p_wait, false) THEN
                 SELECT si.deduct_live_since INTO v_since
                 FROM public.stock_items si WHERE si.id = v_id
-                FOR UPDATE;
+                FOR NO KEY UPDATE;
             ELSE
                 SELECT si.deduct_live_since INTO v_since
                 FROM public.stock_items si WHERE si.id = v_id
-                FOR UPDATE SKIP LOCKED;
+                FOR NO KEY UPDATE SKIP LOCKED;
             END IF;
             IF NOT FOUND THEN
                 v_skipped := v_skipped + 1;
@@ -209,6 +323,8 @@ BEGIN
             -- Shadow rows: SKIP LOCKED always. The order trigger locks rows of one order line
             -- across several items, the poster rows of one item across several lines: waiting
             -- here could deadlock with a POS order. A skipped row is settled on a later run.
+            -- The other direction is not free: a POS void of a line whose rows are locked here
+            -- waits until this run commits (see "Waiting" in the header).
             WITH locked AS (
                 SELECT s.id, s.source, s.quantity, s.sold_at, s.voided_at, s.posted_at
                 FROM public.sale_stock_shadow s
@@ -332,7 +448,11 @@ DECLARE
     v_out JSONB := '[]'::jsonb;
     v_changed INT := 0;
 BEGIN
-    PERFORM public.assert_stock_writer();
+    -- Owner / admin only (moves real balances); internal callers with no JWT and the service
+    -- role pass, as in assert_stock_writer.
+    IF NOT (COALESCE(auth.role(), '') IN ('', 'service_role') OR public.is_admin()) THEN
+        RAISE EXCEPTION 'Not authorized: owner/admin login required' USING ERRCODE = '42501';
+    END IF;
     IF p_item_ids IS NULL OR cardinality(p_item_ids) = 0 OR p_live IS NULL THEN
         RETURN jsonb_build_object('success', false, 'code', 'NO_ITEMS');
     END IF;
@@ -342,7 +462,7 @@ BEGIN
         SELECT si.id, si.name, si.item_type, si.prep_mode, si.deduct_live_since
         INTO v_item
         FROM public.stock_items si WHERE si.id = v_req
-        FOR UPDATE;
+        FOR NO KEY UPDATE;   -- only deduct_live_since changes; POS inserts are not held up
 
         v_since := NULL;
         IF NOT FOUND THEN
@@ -391,7 +511,7 @@ REVOKE ALL ON FUNCTION public.set_stock_live_deduction(uuid[], boolean) FROM PUB
 GRANT EXECUTE ON FUNCTION public.set_stock_live_deduction(uuid[], boolean) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.set_stock_live_deduction(uuid[], boolean) IS
-  'Back office: switch live deduction on (deduct_live_since = last count, else now) or off (NULL) for raw / stocked-prep items. Returns one result per item.';
+  'Owner / admin: switch live deduction on (deduct_live_since = last count, else now) or off (NULL) for raw / stocked-prep items. Returns one result per item.';
 
 CREATE OR REPLACE FUNCTION public.set_stock_live_posting(p_enabled boolean)
 RETURNS jsonb
@@ -402,7 +522,9 @@ AS $function$
 DECLARE
     v_now BOOLEAN;
 BEGIN
-    PERFORM public.assert_stock_writer();
+    IF NOT (COALESCE(auth.role(), '') IN ('', 'service_role') OR public.is_admin()) THEN
+        RAISE EXCEPTION 'Not authorized: owner/admin login required' USING ERRCODE = '42501';
+    END IF;
     IF p_enabled IS NULL THEN
         RETURN jsonb_build_object('success', false, 'code', 'NO_VALUE');
     END IF;
@@ -423,7 +545,7 @@ REVOKE ALL ON FUNCTION public.set_stock_live_posting(boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_stock_live_posting(boolean) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.set_stock_live_posting(boolean) IS
-  'Back office: global switch for live stock deduction (stock_deduction_settings.live_posting).';
+  'Owner / admin: global switch for live stock deduction (stock_deduction_settings.live_posting).';
 
 CREATE OR REPLACE FUNCTION public.stock_live_posting_enabled()
 RETURNS boolean

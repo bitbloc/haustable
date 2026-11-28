@@ -63,6 +63,9 @@ async function freshDb() {
         async asStaff() { await pg.exec(`SET test.role = 'authenticated'; SET test.staff = '1'; SET test.admin = '1';`); },
         async asCron() { await pg.exec(`SET test.role = ''; SET test.staff = ''; SET test.admin = '';`); },
         async asCustomer() { await pg.exec(`SET test.role = 'authenticated'; SET test.staff = ''; SET test.admin = '';`); },
+        // Back-office staff who is not owner / admin (staff, cashier, kitchen).
+        async asBackoffice() { await pg.exec(`SET test.role = 'authenticated'; SET test.staff = '1'; SET test.admin = '';`); },
+        async asServiceRole() { await pg.exec(`SET test.role = 'service_role'; SET test.staff = ''; SET test.admin = '';`); },
     };
     await db.q(`INSERT INTO stock_items (id, name, category, unit, track_mode, cost_price) VALUES
         ($1, 'Item A', 'Bar', 'bottle', 'daily', 10),
@@ -218,7 +221,7 @@ await test('0. migration re-runs cleanly; cron job scheduled once; nothing switc
     eq('mode still shadow', await db.val(`SELECT mode FROM stock_deduction_settings`), 'shadow');
     await db.asCustomer();
     let denied = false;
-    try { await db.val(`SELECT public.set_stock_live_posting(true)`); } catch (e) { denied = /back-office/.test(e.message); }
+    try { await db.val(`SELECT public.set_stock_live_posting(true)`); } catch (e) { denied = /owner\/admin/.test(e.message); }
     check('non-staff cannot flip the switch', denied);
     await db.asStaff();
 });
@@ -513,6 +516,55 @@ await test('15. status view: pending, projected, accuracy between counts', async
     eq('after going live: pending 0, balance 19', [s2.pending_qty, s2.current_quantity].map(Number), [0, 19]);
     eq('accuracy unchanged by posting', [s2.actual_between_counts, s2.shadow_between_counts].map(Number), [5, 4]);
     eq('global flag function', await db.val(`SELECT public.stock_live_posting_enabled()`), true);
+});
+
+await test('16. only owner / admin (or internal callers) may switch; status stays open to back office', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await sale(db, 1, 2);
+    const refused = async (sql) => {
+        try { await db.val(sql); return false; } catch (e) { return /owner\/admin/.test(e.message) ? true : e.message; }
+    };
+    await db.asBackoffice();
+    eq('back office, not admin: set_stock_live_deduction refused', await refused(`SELECT public.set_stock_live_deduction(ARRAY['${A}']::uuid[], true)`), true);
+    eq('back office, not admin: set_stock_live_posting refused', await refused(`SELECT public.set_stock_live_posting(true)`), true);
+    check('back office, not admin: status still readable',
+        (await db.q(`SELECT * FROM public.stock_live_deduction_status()`)).some((x) => x.stock_item_id === A));
+    await db.asStaff();                                   // staff + admin
+    eq('nothing changed by the refused calls', [await db.val(`SELECT deduct_live_since FROM stock_items WHERE id = $1`, [A]),
+        await db.val(`SELECT live_posting FROM stock_deduction_settings`)], [null, false]);
+    eq('admin: item goes live', (await db.val(`SELECT public.set_stock_live_deduction(ARRAY['${A}']::uuid[], true)`)).items[0].status, 'live');
+    eq('admin: switch on', (await db.val(`SELECT public.set_stock_live_posting(true)`)).live_posting, true);
+    await db.asServiceRole();
+    eq('service role: switch off', (await db.val(`SELECT public.set_stock_live_posting(false)`)).live_posting, false);
+    await db.asCron();
+    eq('no JWT (SQL editor / cron): item back to shadow', (await db.val(`SELECT public.set_stock_live_deduction(ARRAY['${A}']::uuid[], false)`)).items[0].status, 'shadow');
+    await db.asStaff();
+});
+
+await test('17. lock strength: no FOR UPDATE on stock_items in the poster / post_stock_movement / item switch', async () => {
+    const db = await freshDb();
+    const src = async (sig) => db.val(`SELECT prosrc FROM pg_proc WHERE oid = $1::regprocedure`, [sig]);
+    for (const sig of ['public.post_sale_stock_usage(uuid[],boolean)',
+                       'public.post_stock_movement(uuid,text,numeric,text,text,text,text,text,text,timestamptz)',
+                       'public.set_stock_live_deduction(uuid[],boolean)']) {
+        // statements that lock a stock_items row (shadow-row locks stay FOR UPDATE SKIP LOCKED)
+        const stmts = (await src(sig)).replace(/--[^\n]*/g, '').split(';')
+            .filter((x) => /FROM\s+public\.stock_items\b/i.test(x) && /\bFOR\s+(NO\s+KEY\s+)?UPDATE/i.test(x));
+        check(`${sig}: locks stock_items`, stmts.length > 0);
+        check(`${sig}: every stock_items lock is FOR NO KEY UPDATE`,
+            stmts.every((x) => /FOR\s+NO\s+KEY\s+UPDATE/i.test(x)), stmts.join(' | '));
+    }
+    // post_stock_movement = the fixture's production source with only the lock changed.
+    const block = (text) => {
+        const s = text.indexOf('CREATE OR REPLACE FUNCTION public.post_stock_movement(');
+        return text.slice(s, text.indexOf('$function$;', s)).split('\n')
+            .filter((l) => !/^\s*--/.test(l)).join('\n');
+    };
+    eq('post_stock_movement: only the lock differs from production',
+        block(MIGRATION), block(BASE).replace('FOR UPDATE;', 'FOR NO KEY UPDATE;'));
+    check('submit_stock_count keeps its own FOR UPDATE',
+        /FOR UPDATE/.test(await src('public.submit_stock_count(text,jsonb,text,text,boolean,date)')));
 });
 
 // ---------------------------------------------------------------------------
