@@ -146,7 +146,11 @@ export const filterLiveRows = (rows = [], { filter = 'all', category = 'all' } =
     rows.filter(r => (LIVE_FILTERS[filter] || LIVE_FILTERS.all)(r)
         && (category === 'all' || (r.category || '') === category));
 
-/** Counts per state, for the summary strip and the filter labels. */
+/**
+ * Counts per state, for the summary strip and the filter labels.
+ * negative counts live items only: for an item that is not live, projected_qty is the balance
+ * after a back-post the owner may never choose (going live starts from now by default).
+ */
 export const summarizeLiveRows = (rows = []) => {
     const out = { total: rows.length, live: 0, ready: 0, negative: 0, notReady: 0 };
     for (const r of rows) {
@@ -154,7 +158,7 @@ export const summarizeLiveRows = (rows = []) => {
         if (s === 'live') out.live += 1;
         else if (s === 'ready') out.ready += 1;
         else out.notReady += 1;
-        if (r.readiness?.willGoNegative) out.negative += 1;
+        if (s === 'live' && r.readiness?.willGoNegative) out.negative += 1;
     }
     return out;
 };
@@ -171,13 +175,66 @@ export const splitSelection = (rows = [], selectedIds = new Set()) => {
     };
 };
 
-/** What the confirm step says before items go live. */
-export const summarizeGoLive = (rows = []) => ({
+/**
+ * Where an item starts when it goes live (set_stock_live_deduction p_from_last_count,
+ * supabase/migrations/20261129090000_stock_live_start_from_now.sql). 'now' is the default.
+ */
+export const START_OPTIONS = Object.freeze({
+    now: {
+        fromLastCount: false,
+        label: 'เริ่มตัดจากตอนนี้',
+        note: 'ยอดคงเหลือไม่เปลี่ยน ตัดเฉพาะยอดขายหลังจากนี้'
+    },
+    last_count: {
+        fromLastCount: true,
+        label: 'หักย้อนถึงการนับครั้งล่าสุด',
+        note: 'หักยอดขายตั้งแต่นับครั้งล่าสุดออกจากยอดคงเหลือ แล้วตัดตามยอดขายต่อ'
+    }
+});
+export const DEFAULT_START = 'now';
+
+/** Copy for the dialog and the rows when items are not live yet. */
+export const SINCE_COUNT_LABEL = 'ขายหลังนับ';
+export const IF_BACKPOST_LABEL = 'ถ้าหักย้อน';
+export const NEGATIVE_IF_BACKPOST_LABEL = 'หักย้อนแล้วติดลบ';
+
+/**
+ * What the confirm step says before items go live, for the chosen start.
+ * From now nothing earlier is posted, so nothing can go negative because of going live:
+ * negative and withPending are 0.
+ */
+export const summarizeGoLive = (rows = [], { fromLastCount = false } = {}) => ({
     count: rows.length,
     notReady: rows.filter(r => r.readiness?.state !== 'ready').length,
-    negative: rows.filter(r => r.readiness?.willGoNegative).length,
-    withPending: rows.filter(r => Math.abs(num(r.pending_qty) || 0) > EPS).length
+    negative: fromLastCount ? rows.filter(r => r.readiness?.willGoNegative).length : 0,
+    withPending: fromLastCount ? rows.filter(r => Math.abs(num(r.pending_qty) || 0) > EPS).length : 0
 });
+
+/**
+ * The line shown after items were switched live. True in every combination: with the global
+ * switch off nothing is deducted, whatever the start.
+ */
+export const afterGoLiveLine = ({ posting, fromLastCount }) => {
+    if (!posting) {
+        return fromLastCount
+            ? 'เลือกไว้แล้ว แต่ระบบตัดจริงยังปิดอยู่ ยังไม่มีการตัดสต๊อกจนกว่าจะเปิดระบบ เมื่อเปิดแล้วจะหักยอดขายตั้งแต่นับครั้งล่าสุด'
+            : 'เลือกไว้แล้ว ตั้งจุดเริ่มเป็นตอนนี้แล้ว แต่ระบบตัดจริงยังปิดอยู่ ยังไม่มีการตัดสต๊อกจนกว่าจะเปิดระบบ เมื่อเปิดแล้วจะตัดยอดขายตั้งแต่ตอนนี้';
+    }
+    return fromLastCount
+        ? 'ยอดคงเหลือจะลดตามยอดขายตั้งแต่นับครั้งล่าสุด ภายใน 5 นาที จากนั้นขยับตามยอดขาย'
+        : 'ยอดคงเหลือไม่เปลี่ยน ตัดเฉพาะยอดขายหลังจากนี้ ยอดขายใหม่จะเข้าคลังภายใน 5 นาที';
+};
+
+/**
+ * The line in the global switch confirm. liveCount = items already switched live.
+ * Live items start at their own point (now or the last count), so it speaks of what is
+ * waiting to be deducted, which the table shows per item.
+ */
+export const postingConfirmLine = (turnOn, liveCount) => {
+    if (!turnOn) return 'ปิดแล้วหยุดตัดทุกรายการ ยอดที่ตัดไปแล้วไม่คืน ยอดขายระหว่างปิดจะถูกตัดเมื่อเปิดอีกครั้ง ถ้ายังไม่ได้นับใหม่';
+    if (!(liveCount > 0)) return 'ยังไม่มีรายการที่เลือกไว้ เปิดแล้วจะยังไม่มีอะไรถูกตัด';
+    return `เมื่อเปิดระบบ ยอดคงเหลือของ ${liveCount} รายการที่เลือกไว้จะลดตามยอดรอตัดในตาราง ภายใน 5 นาที จากนั้นขยับตามยอดขาย`;
+};
 
 export const SWITCH_STATUS = Object.freeze({
     live: { label: 'เปิดตัดจริงแล้ว', ok: true },
@@ -227,6 +284,13 @@ export const classifyLiveRpcError = (error) => {
     }
     return 'other';
 };
+
+/**
+ * Going live with a start option on a database without the three-argument
+ * set_stock_live_deduction. The panel never retries with two arguments: on an old database
+ * that call back-posts from the last count, which the owner may not have chosen.
+ */
+export const START_OPTION_NEEDS_UPDATE = 'ฐานข้อมูลต้องอัปเดตก่อน จึงจะเลือกจุดเริ่มตัดได้ ยังไม่มีรายการใดถูกเปลี่ยน';
 
 /**
  * Is this item's balance moving with sales right now? Needs both the item flag and the

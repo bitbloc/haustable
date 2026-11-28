@@ -7,7 +7,9 @@ import { supabase } from '../../lib/supabaseClient';
 import {
     READINESS, NEGATIVE_LABEL, READY_COUNT_DAYS, READY_RATIO_MIN, READY_RATIO_MAX,
     withReadiness, filterLiveRows, summarizeLiveRows, splitSelection, summarizeGoLive,
-    describeSwitchResult, classifyLiveRpcError, relativeCountTime, formatRatio
+    describeSwitchResult, classifyLiveRpcError, relativeCountTime, formatRatio,
+    START_OPTIONS, DEFAULT_START, SINCE_COUNT_LABEL, IF_BACKPOST_LABEL, NEGATIVE_IF_BACKPOST_LABEL,
+    afterGoLiveLine, postingConfirmLine, START_OPTION_NEEDS_UPDATE
 } from '../../utils/stockLiveDeduction';
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] focus-visible:-outline-offset-2 active:translate-y-px motion-reduce:active:translate-y-0';
@@ -40,7 +42,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
     const [category, setCategory] = useState('all');
     const [selected, setSelected] = useState(() => new Set());
     const [busy, setBusy] = useState(false);
-    const [confirm, setConfirm] = useState(null); // { kind: 'live' | 'shadow', rows }
+    const [confirm, setConfirm] = useState(null); // { kind: 'live' | 'shadow', rows, needsUpdate? }
     const [postingConfirm, setPostingConfirm] = useState(null); // true = turn on, false = turn off
     const [result, setResult] = useState(null);
     const [now, setNow] = useState(() => new Date());
@@ -114,21 +116,30 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
         }
     };
 
-    const runSwitch = async (kind, list) => {
+    const runSwitch = async (kind, list, start = DEFAULT_START) => {
         if (busy || !list.length) return;
+        const live = kind === 'live';
+        const fromLastCount = !!START_OPTIONS[start]?.fromLastCount;
         setBusy(true);
-        const { data, error } = await supabase.rpc('set_stock_live_deduction', {
-            p_item_ids: list.map(r => r.stock_item_id),
-            p_live: kind === 'live'
-        });
+        // Going live always names its start. Switching off keeps the two-argument shape, which
+        // means the same on every database version.
+        const args = { p_item_ids: list.map(r => r.stock_item_id), p_live: live };
+        if (live) args.p_from_last_count = fromLastCount;
+        const { data, error } = await supabase.rpc('set_stock_live_deduction', args);
         setBusy(false);
+        if (error && live && classifyLiveRpcError(error) === 'missing') {
+            // Database without the start option: no fallback to the two-argument call (on an
+            // old database it back-posts from the last count). Nothing was changed.
+            setConfirm(c => (c ? { ...c, needsUpdate: true } : c));
+            return;
+        }
         setConfirm(null);
         if (error) { refused(error); return; }
         if (data?.success === false) {
             toast.error('ไม่มีรายการที่เลือก');
             return;
         }
-        setResult({ kind, ...describeSwitchResult(data, namesById) });
+        setResult({ kind, fromLastCount: live ? (data?.from_last_count ?? fromLastCount) : false, ...describeSwitchResult(data, namesById) });
         setSelected(new Set());
         load();
     };
@@ -213,11 +224,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
                 {postingConfirm !== null && (
                     <div className="px-4 py-3 border-t border-[var(--color-rule)] bg-[var(--color-paper)] flex flex-col md:flex-row md:items-center gap-3">
                         <p className="text-[16px] leading-7 min-w-0 md:flex-1">
-                            {postingConfirm
-                                ? summary.live > 0
-                                    ? `เปิดแล้ว ยอดคงเหลือของ ${summary.live} รายการที่เลือกไว้จะลดตามยอดขายตั้งแต่นับครั้งล่าสุด ภายใน 5 นาที`
-                                    : 'ยังไม่มีรายการที่เลือกไว้ เปิดแล้วจะยังไม่มีอะไรถูกตัด'
-                                : 'ปิดแล้วหยุดตัดทุกรายการ ยอดที่ตัดไปแล้วไม่คืน ยอดขายระหว่างปิดจะถูกตัดเมื่อเปิดอีกครั้ง ถ้ายังไม่ได้นับใหม่'}
+                            {postingConfirmLine(postingConfirm, summary.live)}
                         </p>
                         <div className="flex gap-2 shrink-0">
                             <button type="button" disabled={busy} onClick={() => runPosting(postingConfirm)} className={`flex-1 md:flex-none ${BTN_PLUM}`}>
@@ -274,9 +281,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
                     </ul>
                     {result.kind === 'live' && result.changed > 0 && (
                         <p className="px-4 py-3 border-t border-[var(--color-rule)] text-[14px] leading-6 text-[var(--color-muted)]">
-                            {posting
-                                ? 'ยอดรอตัดจะเข้าคลังในรอบถัดไป ภายใน 5 นาที'
-                                : 'ระบบตัดจริงยังปิดอยู่ ยังไม่มีการตัดจนกว่าจะเปิดระบบ'}
+                            {afterGoLiveLine({ posting, fromLastCount: result.fromLastCount })}
                         </p>
                     )}
                 </section>
@@ -382,7 +387,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
                     busy={busy}
                     fmtQty={fmtQty}
                     onCancel={() => setConfirm(null)}
-                    onConfirm={() => runSwitch(confirm.kind, confirm.rows)}
+                    onConfirm={(start) => runSwitch(confirm.kind, confirm.rows, start)}
                 />
             )}
         </div>
@@ -426,16 +431,30 @@ function AccuracyCell({ row, fmtQty }) {
     );
 }
 
+const hasPending = (row) => Math.abs(Number(row.pending_qty) || 0) >= 0.00005;
+
+/**
+ * Live item: balance → balance after what is waiting to be posted.
+ * Not live yet: projected_qty is the balance only if the owner chooses to back-post, so it
+ * is labelled that way (and left out when there is nothing to back-post).
+ */
 function BalanceCell({ row, fmtQty }) {
     const after = Number(row.projected_qty);
     const neg = after < -0.00005;
+    const live = !!row.deduct_live_since;
     return (
         <span className="block">
             <span className="block"><Q>{fmtQty(row.current_quantity, row)}</Q></span>
-            <span className="block xl:whitespace-nowrap">
-                <span className="text-[var(--color-neutral)]">→ </span>
-                <span className={`${neg ? 'font-bold text-[var(--brand-plum)]' : 'font-medium'}`}><Q>{fmtQty(row.projected_qty, row)}</Q></span>
-            </span>
+            {live ? (
+                <span className="block xl:whitespace-nowrap">
+                    <span className="text-[var(--color-neutral)]">→ </span>
+                    <span className={`${neg ? 'font-bold text-[var(--brand-plum)]' : 'font-medium'}`}><Q>{fmtQty(row.projected_qty, row)}</Q></span>
+                </span>
+            ) : hasPending(row) && (
+                <span className="block text-[14px] leading-6 text-[var(--color-muted)] xl:whitespace-nowrap">
+                    {IF_BACKPOST_LABEL} <span className={neg ? 'font-bold text-[var(--brand-plum)]' : ''}><Q>{fmtQty(row.projected_qty, row)}</Q></span>
+                </span>
+            )}
         </span>
     );
 }
@@ -446,13 +465,28 @@ const pendingText = (row, fmtQty) => {
     return `${p > 0 ? '-' : '+'}${fmtQty(Math.abs(p), row)}`;
 };
 
+/** Live: what is waiting to be posted. Not live: sales since the last count, not deducted. */
+function PendingCell({ row, fmtQty }) {
+    return (
+        <span className="block">
+            <span className="block"><Q>{pendingText(row, fmtQty)}</Q></span>
+            {!row.deduct_live_since && (
+                <span className="block text-[14px] leading-6 text-[var(--color-muted)]">{SINCE_COUNT_LABEL}</span>
+            )}
+        </span>
+    );
+}
+
 function StateCell({ row }) {
     const meta = READINESS[row.readiness.state];
+    const live = !!row.deduct_live_since;
     return (
         <span className="flex flex-col items-start gap-1">
             <span className="flex flex-wrap gap-1">
                 <span className={tagClass(meta.tone)}>{meta.label}</span>
-                {row.readiness.willGoNegative && <span className={NEG_TAG}>{NEGATIVE_LABEL}</span>}
+                {row.readiness.willGoNegative && (live
+                    ? <span className={NEG_TAG}>{NEGATIVE_LABEL}</span>
+                    : <span className={tagClass('plum')}>{NEGATIVE_IF_BACKPOST_LABEL}</span>)}
             </span>
             <span className="text-[14px] leading-6 text-[var(--color-muted)]">{row.readiness.reason}</span>
         </span>
@@ -509,7 +543,7 @@ function LiveTable({ rows, selected, toggle, locked, allShownSelected, toggleAll
                             <td className={td}><CountCell row={r} now={now} /></td>
                             <td className={`${td} text-right whitespace-nowrap`}><Q>{fmtQty(r.usage_14d, r)}</Q></td>
                             <td className={td}><AccuracyCell row={r} fmtQty={fmtQty} /></td>
-                            <td className={`${td} text-right whitespace-nowrap`}><Q>{pendingText(r, fmtQty)}</Q></td>
+                            <td className={`${td} text-right whitespace-nowrap`}><PendingCell row={r} fmtQty={fmtQty} /></td>
                             <td className={td}><BalanceCell row={r} fmtQty={fmtQty} /></td>
                             <td className={`${td} min-w-[11rem]`}><StateCell row={r} /></td>
                         </tr>
@@ -551,7 +585,7 @@ function LiveCards({ rows, selected, toggle, locked, fmtQty, catLabel, now }) {
                                     <dd className={value}><AccuracyCell row={r} fmtQty={fmtQty} /></dd>
                                 </div>
                                 <div>
-                                    <dt className={label}>รอตัด · คงเหลือ</dt>
+                                    <dt className={label}>{r.deduct_live_since ? 'รอตัด · คงเหลือ' : `${SINCE_COUNT_LABEL} · คงเหลือ`}</dt>
                                     <dd className={value}>
                                         <span className="block"><Q>{pendingText(r, fmtQty)}</Q></span>
                                         <BalanceCell row={r} fmtQty={fmtQty} />
@@ -566,9 +600,37 @@ function LiveCards({ rows, selected, toggle, locked, fmtQty, catLabel, now }) {
     );
 }
 
+function StartOption({ id, value, checked, onChange, disabled }) {
+    const opt = START_OPTIONS[value];
+    return (
+        <label htmlFor={id} className={`flex items-start gap-3 min-h-[48px] px-4 py-3 ${checked ? 'bg-[var(--color-paper-2)]' : 'bg-[var(--color-paper)] hover:bg-[var(--color-paper-2)]'} ${disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}>
+            <input
+                id={id}
+                type="radio"
+                name="live-start"
+                value={value}
+                checked={checked}
+                disabled={disabled}
+                onChange={() => onChange(value)}
+                className={`mt-1 w-5 h-5 shrink-0 accent-[var(--color-ink)] cursor-pointer ${FOCUS}`}
+            />
+            <span className="min-w-0">
+                <span className="block font-bold text-[16px] leading-7">{opt.label}</span>
+                <span className="block text-[14px] leading-6 text-[var(--color-muted)]">{opt.note}</span>
+            </span>
+        </label>
+    );
+}
+
 function ConfirmDialog({ confirm, posting, busy, fmtQty, onCancel, onConfirm }) {
     const live = confirm.kind === 'live';
-    const s = summarizeGoLive(confirm.rows);
+    const [start, setStart] = useState(DEFAULT_START);
+    const fromLastCount = live && START_OPTIONS[start].fromLastCount;
+    const s = summarizeGoLive(confirm.rows, { fromLastCount });
+    const needsUpdate = !!confirm.needsUpdate;
+    const tiles = fromLastCount
+        ? [['รายการ', s.count, false], ['ยังไม่พร้อม', s.notReady, s.notReady > 0], [NEGATIVE_LABEL, s.negative, s.negative > 0]]
+        : [['รายการ', s.count, false], ['ยังไม่พร้อม', s.notReady, s.notReady > 0]];
 
     useEffect(() => {
         const onKey = (e) => { if (e.key === 'Escape' && !busy) onCancel(); };
@@ -591,9 +653,22 @@ function ConfirmDialog({ confirm, posting, busy, fmtQty, onCancel, onConfirm }) 
                     </h2>
                 </header>
 
+                {/* One scroll area between header and footer: on a phone the start options and
+                    notes would otherwise leave the item list one row high. */}
+                <div className="flex-1 min-h-0 overflow-y-auto">
                 {live && (
-                    <div className="shrink-0 grid grid-cols-3 border-b border-[var(--color-rule)] divide-x divide-[var(--color-rule)]">
-                        {[['รายการ', s.count, false], ['ยังไม่พร้อม', s.notReady, s.notReady > 0], [NEGATIVE_LABEL, s.negative, s.negative > 0]].map(([l, n, warn]) => (
+                    <fieldset className="shrink-0 border-b border-[var(--color-rule)] divide-y divide-[var(--color-rule)]">
+                        <legend className="sr-only">เริ่มตัดจากไหน</legend>
+                        {Object.keys(START_OPTIONS).map(key => (
+                            <StartOption key={key} id={`live-start-${key}`} value={key} checked={start === key}
+                                onChange={setStart} disabled={busy} />
+                        ))}
+                    </fieldset>
+                )}
+
+                {live && (
+                    <div className={`shrink-0 grid ${tiles.length === 3 ? 'grid-cols-3' : 'grid-cols-2'} border-b border-[var(--color-rule)] divide-x divide-[var(--color-rule)]`}>
+                        {tiles.map(([l, n, warn]) => (
                             <div key={l} className="px-4 py-3 min-w-0">
                                 <span className="block text-[14px] leading-6 text-[var(--color-neutral)]">{l}</span>
                                 <span className={`block font-mono tabular-nums text-[24px] leading-8 font-medium ${warn ? 'text-[var(--brand-plum)]' : ''}`}>{n}</span>
@@ -605,29 +680,45 @@ function ConfirmDialog({ confirm, posting, busy, fmtQty, onCancel, onConfirm }) 
                 <div className="shrink-0 px-4 py-3 border-b border-[var(--color-rule)] space-y-2 text-[16px] leading-7">
                     {live ? (
                         <>
-                            <p>ยอดคงเหลือของแต่ละรายการจะลดลงเท่ายอดรอตัดในรอบถัดไป ภายใน 5 นาที จากนั้นขยับตามยอดขาย</p>
+                            <p>
+                                {fromLastCount
+                                    ? 'ยอดคงเหลือของแต่ละรายการจะลดลงเท่ายอดขายหลังนับในรอบถัดไป ภายใน 5 นาที จากนั้นขยับตามยอดขาย'
+                                    : 'ยอดขายก่อนหน้านี้ไม่ถูกตัด ยอดขายหลังยืนยันจะเข้าคลังทุก 5 นาที'}
+                            </p>
                             {!posting && <p className="font-bold text-[var(--brand-plum)]">ระบบตัดจริงยังปิดอยู่ ยังไม่มีอะไรถูกตัดจนกว่าจะเปิดระบบ</p>}
-                            {s.notReady > 0 && <p className="text-[var(--color-muted)]">{s.notReady} รายการยังไม่พร้อม ยอดหลังตัดอาจไม่ตรงของจริง ควรนับก่อน</p>}
+                            {s.notReady > 0 && (
+                                <p className="text-[var(--color-muted)]">
+                                    {fromLastCount
+                                        ? `${s.notReady} รายการยังไม่พร้อม ยอดหลังตัดอาจไม่ตรงของจริง ควรนับก่อน`
+                                        : `${s.notReady} รายการยังไม่พร้อม ยอดที่ตัดต่อจากนี้อาจไม่ตรงของจริง ควรนับก่อน`}
+                                </p>
+                            )}
+                            {needsUpdate && <p role="status" className="font-bold">{START_OPTION_NEEDS_UPDATE}</p>}
                         </>
                     ) : (
                         <p>หยุดตัดรายการเหล่านี้ ยอดที่ตัดไปแล้วไม่คืน ยอดคงเหลือจะกลับมาขยับเฉพาะตอนรับของ เบิก และนับ</p>
                     )}
                 </div>
 
-                <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--color-paper-3)]">
+                <ul className="divide-y divide-[var(--color-paper-3)]">
                     {confirm.rows.map(r => {
                         const meta = READINESS[r.readiness.state];
                         return (
                             <li key={r.stock_item_id} className="px-4 py-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 items-start">
                                 <span className="min-w-0">
                                     <span className="block font-bold text-[16px] leading-7">{r.name}</span>
-                                    {live && (r.readiness.state !== 'ready' || r.readiness.willGoNegative) && (
+                                    {live && (r.readiness.state !== 'ready' || (fromLastCount && r.readiness.willGoNegative)) && (
                                         <span className="block text-[14px] leading-6 text-[var(--color-muted)]">
-                                            {[r.readiness.state !== 'ready' ? meta.label : null, r.readiness.willGoNegative ? NEGATIVE_LABEL : null].filter(Boolean).join(' · ')}
+                                            {[r.readiness.state !== 'ready' ? meta.label : null, fromLastCount && r.readiness.willGoNegative ? NEGATIVE_LABEL : null].filter(Boolean).join(' · ')}
                                         </span>
                                     )}
                                 </span>
-                                {live ? (
+                                {live && !fromLastCount ? (
+                                    <span className="text-right text-[16px] leading-7">
+                                        <span className="block"><Q>{fmtQty(r.current_quantity, r)}</Q></span>
+                                        <span className="block text-[14px] leading-6 text-[var(--color-muted)]">ไม่เปลี่ยน</span>
+                                    </span>
+                                ) : live ? (
                                     <span className="text-right text-[16px] leading-7">
                                         <span className="block"><Q>{pendingText(r, fmtQty)}</Q></span>
                                         <span className="block text-[14px] leading-6 text-[var(--color-muted)]">
@@ -641,10 +732,11 @@ function ConfirmDialog({ confirm, posting, busy, fmtQty, onCancel, onConfirm }) 
                         );
                     })}
                 </ul>
+                </div>
 
                 <footer className="shrink-0 grid grid-cols-2 gap-2 px-4 py-3 border-t border-[var(--color-rule)]">
                     <button type="button" onClick={onCancel} disabled={busy} className={BTN_OUTLINE}>ยกเลิก</button>
-                    <button type="button" onClick={onConfirm} disabled={busy} className={live ? BTN_PRIMARY : BTN_PLUM}>
+                    <button type="button" onClick={() => onConfirm(start)} disabled={busy || needsUpdate} className={live ? BTN_PRIMARY : BTN_PLUM}>
                         {busy ? 'กำลังบันทึก...' : live ? 'ยืนยันเปิดตัดจริง' : 'ยืนยันกลับเป็นโหมดเงา'}
                     </button>
                 </footer>
