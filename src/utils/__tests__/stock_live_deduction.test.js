@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
     accuracyOf, liveReadiness, relativeCountTime, formatRatio, withReadiness, filterLiveRows,
     summarizeLiveRows, splitSelection, summarizeGoLive, describeSwitchResult, classifyLiveRpcError,
-    isLiveDeducted, daysSince
+    isLiveDeducted, daysSince, START_OPTIONS, DEFAULT_START, afterGoLiveLine, postingConfirmLine,
+    START_OPTION_NEEDS_UPDATE
 } from '../stockLiveDeduction';
 
 // Made-up rows. now = 2026-11-28 15:00 Bangkok.
@@ -116,8 +117,10 @@ describe('filters, summary and selection', () => {
         expect(filterLiveRows(rows, { filter: 'all', category: 'bar' }).map(r => r.stock_item_id)).toEqual(['r1', 'l1', 'c1']);
         expect(filterLiveRows(rows, { filter: 'unknown' })).toHaveLength(4);
     });
-    it('summarizes counts', () => {
-        expect(summarizeLiveRows(rows)).toEqual({ total: 4, live: 1, ready: 2, negative: 1, notReady: 1 });
+    it('summarizes counts; negative counts live items only', () => {
+        expect(summarizeLiveRows(rows)).toEqual({ total: 4, live: 1, ready: 2, negative: 0, notReady: 1 });
+        const withLiveNeg = withReadiness([...rows, row({ stock_item_id: 'l2', deduct_live_since: hoursAgo(2), projected_qty: -3 })], NOW);
+        expect(summarizeLiveRows(withLiveNeg).negative).toBe(1);
     });
     it('splits a selection into go-live and back-to-shadow', () => {
         const { toLive, toShadow } = splitSelection(rows, new Set(['r2', 'l1', 'c1']));
@@ -126,7 +129,53 @@ describe('filters, summary and selection', () => {
     });
     it('summarizes the go-live confirm', () => {
         const { toLive } = splitSelection(rows, new Set(['r1', 'r2', 'c1']));
-        expect(summarizeGoLive(toLive)).toEqual({ count: 3, notReady: 1, negative: 1, withPending: 2 });
+        expect(summarizeGoLive(toLive, { fromLastCount: true })).toEqual({ count: 3, notReady: 1, negative: 1, withPending: 2 });
+    });
+    it('from now (the default): nothing goes negative because of going live', () => {
+        const { toLive } = splitSelection(rows, new Set(['r1', 'r2', 'c1']));
+        expect(summarizeGoLive(toLive)).toEqual({ count: 3, notReady: 1, negative: 0, withPending: 0 });
+        expect(summarizeGoLive(toLive, { fromLastCount: false })).toEqual(summarizeGoLive(toLive));
+    });
+});
+
+describe('start option and the lines around switching', () => {
+    it('two options, from now is the default', () => {
+        expect(DEFAULT_START).toBe('now');
+        expect(START_OPTIONS.now).toMatchObject({ fromLastCount: false, label: 'เริ่มตัดจากตอนนี้', note: 'ยอดคงเหลือไม่เปลี่ยน ตัดเฉพาะยอดขายหลังจากนี้' });
+        expect(START_OPTIONS.last_count).toMatchObject({ fromLastCount: true, label: 'หักย้อนถึงการนับครั้งล่าสุด' });
+    });
+    it('switch off, from now: selected, start set to now, nothing deducted yet', () => {
+        const line = afterGoLiveLine({ posting: false, fromLastCount: false });
+        expect(line).toContain('ระบบตัดจริงยังปิดอยู่');
+        expect(line).toContain('ยังไม่มีการตัดสต๊อกจนกว่าจะเปิดระบบ');
+        expect(line).toContain('ตั้งจุดเริ่มเป็นตอนนี้แล้ว');
+        expect(line).not.toContain('ภายใน 5 นาที');
+    });
+    it('switch off, from last count: nothing deducted until on', () => {
+        const line = afterGoLiveLine({ posting: false, fromLastCount: true });
+        expect(line).toContain('ยังไม่มีการตัดสต๊อกจนกว่าจะเปิดระบบ');
+        expect(line).toContain('ตั้งแต่นับครั้งล่าสุด');
+        expect(line).not.toContain('ภายใน 5 นาที');
+    });
+    it('switch on, from now: later sales only, within 5 minutes', () => {
+        expect(afterGoLiveLine({ posting: true, fromLastCount: false }))
+            .toBe('ยอดคงเหลือไม่เปลี่ยน ตัดเฉพาะยอดขายหลังจากนี้ ยอดขายใหม่จะถูกตัดจากสต๊อกภายใน 5 นาที');
+    });
+    it('switch on, from last count: balances drop by sales since the count', () => {
+        expect(afterGoLiveLine({ posting: true, fromLastCount: true }))
+            .toBe('ยอดคงเหลือจะลดตามยอดขายตั้งแต่นับครั้งล่าสุด ภายใน 5 นาที จากนั้นขยับตามยอดขาย');
+    });
+    it('global switch confirm never claims a back-post or that it is already on', () => {
+        const on = postingConfirmLine(true, 191);
+        expect(on).toContain('191');
+        expect(on).not.toContain('นับครั้งล่าสุด');
+        expect(on.startsWith('เปิดแล้ว')).toBe(false);
+        expect(postingConfirmLine(true, 0)).toContain('ยังไม่มีรายการที่เลือกไว้');
+        expect(postingConfirmLine(false, 3)).toContain('ปิดแล้วหยุดตัดทุกรายการ');
+    });
+    it('a missing three-argument function reads as missing (no fallback is made)', () => {
+        expect(classifyLiveRpcError({ code: 'PGRST202', message: 'Could not find the function public.set_stock_live_deduction(p_from_last_count, p_item_ids, p_live) in the schema cache' })).toBe('missing');
+        expect(START_OPTION_NEEDS_UPDATE).toContain('ฐานข้อมูลต้องอัปเดตก่อน');
     });
 });
 
