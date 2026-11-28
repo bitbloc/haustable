@@ -8,6 +8,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import { buildStockClosingCardPayload, buildStockClosingMessage } from './stockClosing.ts'
+import { buildStockLiveAlertMessage, buildStockLiveSummaryMessage, decideStockLiveAlerts } from './stockLive.ts'
+import type { StockLiveAlert, StockLiveSummary } from './stockLive.ts'
 import { formatAlignedItemsPre } from './textFormat.ts'
 import {
   renderDailySummaryCardSvg,
@@ -762,6 +764,17 @@ const shopDayOf = (d: Date) => {
   return `${b.getUTCFullYear()}-${pad(b.getUTCMonth() + 1)}-${pad(b.getUTCDate())}`
 }
 
+// Same "abnormal" thresholds as Stock Recon (Admin can change them there)
+async function loadVarianceThresholds() {
+  const { data: th } = await supabase.from('app_settings').select('key, value')
+    .in('key', ['stock_variance_percent', 'stock_variance_baht'])
+  const thVal = (k: string, d: number) => {
+    const v = Number(((th || []).find((x: any) => x.key === k) || {}).value)
+    return Number.isFinite(v) && v >= 0 ? v : d
+  }
+  return { percent: thVal('stock_variance_percent', 5), baht: thVal('stock_variance_baht', 100) }
+}
+
 async function sendStockClosing(s: Settings, day: string, sessionId?: string) {
   const { data: sessions } = await supabase.from('stock_count_sessions')
     .select('id, performed_by, created_at, line_count')
@@ -779,16 +792,8 @@ async function sendStockClosing(s: Settings, day: string, sessionId?: string) {
     (i.track_mode ?? 'weekly') !== 'none' &&
     (i.item_type === 'raw' || (i.item_type === 'prep' && (i.prep_mode ?? 'stocked') === 'stocked')))
 
-  // Same "abnormal" thresholds as Stock Recon (Admin can change them there)
-  const { data: th } = await supabase.from('app_settings').select('key, value')
-    .in('key', ['stock_variance_percent', 'stock_variance_baht'])
-  const thVal = (k: string, d: number) => {
-    const v = Number(((th || []).find((x: any) => x.key === k) || {}).value)
-    return Number.isFinite(v) && v >= 0 ? v : d
-  }
-
   const input = {
-    thresholds: { percent: thVal('stock_variance_percent', 5), baht: thVal('stock_variance_baht', 100) },
+    thresholds: await loadVarianceThresholds(),
     day,
     session,
     round: idx + 1,
@@ -824,6 +829,96 @@ async function onStockSummaryNow(s: Settings, p: any) {
     return 'sent'
   }
   return result
+}
+
+// ---------- live stock deduction ----------
+// stock_live_summary() (migration 20261128230000) is the single source. Until that migration
+// is applied the RPC is missing: every step here then ends quietly as 'skipped'.
+
+const STOCK_LIVE_STATE_KEY = 'telegram_stock_live_alert_state'
+const STOCK_LIVE_DIGEST_KEY = 'telegram_last_stock_live_summary'
+
+async function loadStockLiveSummary(day?: string): Promise<StockLiveSummary | null> {
+  const { data, error } = await supabase.rpc('stock_live_summary', day ? { p_day: day } : {})
+  if (error || !data) {
+    if (error) console.warn('[telegram-report] stock_live_summary unavailable:', error.code, error.message)
+    return null
+  }
+  return data as StockLiveSummary
+}
+
+const isLiveOn = (summary: StockLiveSummary | null) => !!summary && summary.live_posting && summary.live_items > 0
+
+const stockLiveButtons = (alert: StockLiveAlert) =>
+  alert.type === 'negative' ? [[btn('รับของ', '/staff/stock/receive')]] : [[btn('ตัดจริง', '/admin/stock-recon')]]
+
+// Every tick: alerts for the current shop day. The state is saved before sending, as
+// onDailyTick marks first, so an overlapping tick does not send the same alert twice.
+async function stockLiveAlertsTick(s: Settings, summary: StockLiveSummary) {
+  let state = null
+  try { state = JSON.parse(s[STOCK_LIVE_STATE_KEY] || 'null') } catch { state = null }
+  const now = new Date()
+  const { alerts, nextState } = decideStockLiveAlerts({ summary, state, now })
+  const saved = JSON.stringify(nextState)
+  if (saved !== s[STOCK_LIVE_STATE_KEY]) await saveSetting(STOCK_LIVE_STATE_KEY, saved)
+  for (const alert of alerts) {
+    await sendTelegram(s.telegram_chat_id, buildStockLiveAlertMessage(alert, summary, now), { buttons: stockLiveButtons(alert) })
+  }
+  return alerts.length ? 'sent' : 'skipped'
+}
+
+async function sendStockLiveDigest(s: Settings, summary: StockLiveSummary) {
+  const text = buildStockLiveSummaryMessage({ summary, thresholds: await loadVarianceThresholds() })
+  await sendTelegram(s.telegram_chat_id, text, {
+    silent: true,
+    buttons: [[btn('ตัดจริง (Recon)', '/admin/stock-recon'), btn('คลังสต๊อก', '/staff/stock')]],
+  })
+}
+
+// Once a day at telegram_daily_summary_time, for the shop day that holds the minute before it.
+async function stockLiveDigestTick(s: Settings, liveNow: boolean) {
+  const end = latestScheduledEnd(s.telegram_daily_summary_time)
+  const key = end.toISOString()
+  if (s[STOCK_LIVE_DIGEST_KEY] === key) return 'already_sent'
+  // Mark first (also while off, so switching on later does not send a digest of a past day).
+  await saveSetting(STOCK_LIVE_DIGEST_KEY, key)
+  if (!liveNow) return 'skipped'
+  const summary = await loadStockLiveSummary(shopDayOf(new Date(end.getTime() - 60_000)))
+  if (!isLiveOn(summary)) return 'skipped'
+  await sendStockLiveDigest(s, summary!)
+  return 'sent'
+}
+
+async function onStockLiveTick(s: Settings) {
+  if (!flag(s, 'telegram_notify_stock_live')) return 'skipped'
+  const summary = await loadStockLiveSummary()
+  if (!summary) return 'skipped'
+  const [alerts, digest] = await Promise.allSettled([
+    stockLiveAlertsTick(s, summary),
+    stockLiveDigestTick(s, isLiveOn(summary)),
+  ])
+  for (const r of [alerts, digest]) if (r.status === 'rejected') console.error('[telegram-report] stock live:', r.reason)
+  return [alerts, digest].some((r) => r.status === 'fulfilled' && r.value === 'sent') ? 'sent' : 'skipped'
+}
+
+// Admin "send now": digest of the current shop day.
+async function onStockLiveSummaryNow(s: Settings) {
+  const summary = await loadStockLiveSummary()
+  if (!isLiveOn(summary)) {
+    await sendTelegram(s.telegram_chat_id, 'ตัดสต๊อกจริงยังไม่ได้เปิดใช้ ยังไม่มีอะไรให้สรุป')
+    return 'sent'
+  }
+  await sendStockLiveDigest(s, summary!)
+  return 'sent'
+}
+
+// daily_tick: the sales summary exactly as before, and the live stock step on its own.
+// One failing does not stop the other; a sales summary failure is still reported as before.
+async function onTick(s: Settings) {
+  const [daily, stockLive] = await Promise.allSettled([onDailyTick(s), onStockLiveTick(s)])
+  if (stockLive.status === 'rejected') console.error('[telegram-report] stock live step failed:', stockLive.reason)
+  if (daily.status === 'rejected') throw daily.reason
+  return daily.value
 }
 
 async function onDailySummaryNow(s: Settings) {
@@ -865,7 +960,7 @@ async function isAdminCaller(req: Request) {
 }
 
 const HOOK_EVENTS = new Set(['table_opened', 'items_added', 'bill_paid', 'online_order', 'shift_closed', 'daily_tick', 'stock_closing'])
-const ADMIN_EVENTS = new Set(['test', 'daily_summary_now', 'stock_summary_now', 'discover_chats', 'preview_card'])
+const ADMIN_EVENTS = new Set(['test', 'daily_summary_now', 'stock_summary_now', 'stock_live_summary_now', 'discover_chats', 'preview_card'])
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -918,10 +1013,11 @@ serve(async (req) => {
       case 'bill_paid': result = await onBillPaid(s, payload); break
       case 'online_order': result = await onOnlineOrder(s, payload); break
       case 'shift_closed': result = await onShiftClosed(s, payload); break
-      case 'daily_tick': result = await onDailyTick(s); break
+      case 'daily_tick': result = await onTick(s); break
       case 'daily_summary_now': result = await onDailySummaryNow(s); break
       case 'stock_closing': result = await onStockClosing(s, payload); break
       case 'stock_summary_now': result = await onStockSummaryNow(s, payload); break
+      case 'stock_live_summary_now': result = await onStockLiveSummaryNow(s); break
       case 'test': {
         const nowText = fmtDateTime(new Date().toISOString())
         const svg = renderTestCardSvg(nowText)
