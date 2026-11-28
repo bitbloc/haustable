@@ -1,5 +1,6 @@
 // SQL-level tests for supabase/migrations/20261128150000_stock_live_deduction.sql and
-// 20261128230000_stock_live_summary.sql (cases 18+) on PGlite
+// 20261128230000_stock_live_summary.sql (cases 18+) and
+// 20261129090000_stock_live_start_from_now.sql (cases 26+) on PGlite
 // (Postgres compiled to WebAssembly, in process). Not a vitest file on purpose: it needs
 // PGlite, which is not a project dependency.
 //
@@ -26,6 +27,7 @@ const RECON_PRE = read('supabase/tests/fixtures/stock_live_deduction_recon_pre.s
 const MIGRATION = read('supabase/migrations/20261128150000_stock_live_deduction.sql');
 const SUMMARY = read('supabase/migrations/20261128230000_stock_live_summary.sql');
 const CRON_JOB = read('supabase/migrations/20261128233000_stock_live_cron_job.sql');
+const START_FROM_NOW = read('supabase/migrations/20261129090000_stock_live_start_from_now.sql');
 
 async function loadPGlite() {
     for (const dir of [process.env.PGLITE_DIR, root, process.cwd()].filter(Boolean)) {
@@ -59,6 +61,7 @@ async function freshDb() {
         .replaceAll('public.stock_shadow_carryover(', 'public.stock_shadow_carryover_pre('));
     await pg.exec(MIGRATION);
     await pg.exec(SUMMARY);
+    await pg.exec(START_FROM_NOW);
     const db = {
         pg,
         async q(sql, params = []) { return (await pg.query(sql, params)).rows; },
@@ -117,8 +120,15 @@ async function poster(db, items = null) {
     await sleep(3);
     return r;
 }
+// Cases 1-25 were written for going live with a back-post from the last count: they ask for it
+// explicitly. goLiveNow is the default start (from now) of 20261129090000.
 async function goLive(db, items, posting = true) {
-    const r = await db.val(`SELECT public.set_stock_live_deduction($1::uuid[], true)`, [items]);
+    const r = await db.val(`SELECT public.set_stock_live_deduction(p_item_ids => $1::uuid[], p_live => true, p_from_last_count => true)`, [items]);
+    if (posting) await db.val(`SELECT public.set_stock_live_posting(true)`);
+    return r;
+}
+async function goLiveNow(db, items, posting = true) {
+    const r = await db.val(`SELECT public.set_stock_live_deduction(p_item_ids => $1::uuid[], p_live => true, p_from_last_count => false)`, [items]);
     if (posting) await db.val(`SELECT public.set_stock_live_posting(true)`);
     return r;
 }
@@ -218,6 +228,8 @@ async function buildHistory(db) {
 await test('0. migration re-runs cleanly; cron job scheduled once; nothing switched on', async () => {
     const db = await freshDb();
     await db.pg.exec(MIGRATION);
+    await db.pg.exec(START_FROM_NOW);   // after a re-run of the base file, this file drops its overload again
+    await db.pg.exec(START_FROM_NOW);
     // The fixture gives cron.schedule two signatures, as pg_cron has: a to_regproc() guard
     // would skip the block. The repair file re-schedules and never duplicates the job.
     await db.pg.exec(CRON_JOB);
@@ -555,7 +567,7 @@ await test('17. lock strength: no FOR UPDATE on stock_items in the poster / post
     const src = async (sig) => db.val(`SELECT prosrc FROM pg_proc WHERE oid = $1::regprocedure`, [sig]);
     for (const sig of ['public.post_sale_stock_usage(uuid[],boolean)',
                        'public.post_stock_movement(uuid,text,numeric,text,text,text,text,text,text,timestamptz)',
-                       'public.set_stock_live_deduction(uuid[],boolean)']) {
+                       'public.set_stock_live_deduction(uuid[],boolean,boolean)']) {
         // statements that lock a stock_items row (shadow-row locks stay FOR UPDATE SKIP LOCKED)
         const stmts = (await src(sig)).replace(/--[^\n]*/g, '').split(';')
             .filter((x) => /FROM\s+public\.stock_items\b/i.test(x) && /\bFOR\s+(NO\s+KEY\s+)?UPDATE/i.test(x));
@@ -722,6 +734,122 @@ await test('25. summary: back office and service role only', async () => {
     eq('grants', await db.q(`SELECT r.rolname, has_function_privilege(r.rolname, 'public.stock_live_summary(date)', 'EXECUTE') AS ok
         FROM pg_roles r WHERE r.rolname IN ('anon', 'authenticated', 'service_role') ORDER BY 1`),
         [{ rolname: 'anon', ok: false }, { rolname: 'authenticated', ok: true }, { rolname: 'service_role', ok: true }]);
+});
+
+// ---------------------------------------------------------------------------
+// Start option (20261129090000_stock_live_start_from_now.sql)
+// ---------------------------------------------------------------------------
+
+const status = async (db, item) => (await db.q(`SELECT * FROM public.stock_live_deduction_status()`)).find((x) => x.stock_item_id === item);
+
+await test('26. default start (from now): earlier sales stay unsettled, balance unchanged, later sale posted once', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await sale(db, 1, 2);                                   // A 2 since the count, before going live
+    const s0 = await status(db, A);
+    eq('not live: pending = sales since the count, projected = balance after a back-post', [s0.pending_qty, s0.projected_qty].map(Number), [2, 18]);
+    const lastCount = await db.val(`SELECT MAX(created_at) FROM stock_transactions WHERE stock_item_id = $1 AND reason = 'count_adjust'`, [A]);
+    await sleep(5);
+    const g = await goLiveNow(db, [A]);
+    eq('result: live, from_last_count false', [g.items[0].status, g.from_last_count, g.changed], ['live', false, 1]);
+    const since = await db.val(`SELECT deduct_live_since FROM stock_items WHERE id = $1`, [A]);
+    check('deduct_live_since is after the last count (now, not the count)', new Date(since) > new Date(lastCount));
+    const s1 = await status(db, A);
+    eq('live from now: nothing waiting, projected = balance', [s1.pending_qty, s1.projected_qty].map(Number), [0, 20]);
+    eq('summary: no pending rows', (await summary(db)).pending.rows, 0);
+    const r1 = await poster(db);
+    eq('run 1 posts nothing', [r1.items, r1.rows_posted, r1.rows_absorbed, r1.ledger_rows], [0, 0, 0, 0]);
+    close('balance unchanged 20', await qty(db, A), 20);
+    eq('earlier row stays unsettled', (await shadow(db, A)).map((x) => x.ledger_state), [null]);
+    await sale(db, 1, 1);                                   // after going live
+    eq('status: 1 waiting', Number((await status(db, A)).pending_qty), 1);
+    const r2 = await poster(db);
+    eq('run 2: one row posted, one ledger row', [r2.items, r2.rows_posted, r2.ledger_rows], [1, 1, 1]);
+    eq('A ledger rows', (await postRows(db, A)).map((x) => [x.reason, Number(x.q)]), [['sale', -1]]);
+    close('balance 19', await qty(db, A), 19);
+    const r3 = await poster(db);
+    eq('run 3 posts nothing', [r3.items, r3.ledger_rows], [0, 0]);
+    eq('states: earlier unsettled, later posted', (await shadow(db, A)).map((x) => [Number(x.q), x.ledger_state]), [[2, null], [1, 'posted']]);
+    close('ledger sum = balance', await ledgerSum(db, A), await qty(db, A));
+    const again = (await goLive(db, [A], false)).items[0];
+    eq('already live keeps its start', [again.status, new Date(again.deduct_live_since).getTime()], ['already_live', new Date(since).getTime()]);
+});
+
+await test('27. two-argument call shape (deployed web app) and NULL mean from now', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await count(db, B, 10);
+    await count(db, C, 5);
+    await sale(db, 1, 2);                                   // A 2, B 1 before going live
+    await sale(db, 4, 1);                                   // C net -0.5
+    const named = await db.val(`SELECT public.set_stock_live_deduction(p_item_ids => $1::uuid[], p_live => true)`, [[A]]);
+    const positional = await db.val(`SELECT public.set_stock_live_deduction($1::uuid[], true)`, [[B]]);
+    const asNull = await db.val(`SELECT public.set_stock_live_deduction($1::uuid[], true, NULL)`, [[C]]);
+    eq('from_last_count false for all three', [named.from_last_count, positional.from_last_count, asNull.from_last_count], [false, false, false]);
+    eq('all live', [named, positional, asNull].map((r) => r.items[0].status), ['live', 'live', 'live']);
+    await db.val(`SELECT public.set_stock_live_posting(true)`);
+    const r = await poster(db);
+    eq('nothing posted', [r.items, r.ledger_rows], [0, 0]);
+    eq('balances unchanged', [await qty(db, A), await qty(db, B), await qty(db, C)], [20, 10, 5]);
+    const off = await db.val(`SELECT public.set_stock_live_deduction($1::uuid[], false)`, [[A]]);
+    eq('switching off unchanged', [off.items[0].status, off.items[0].deduct_live_since], ['shadow', null]);
+    const back = await db.val(`SELECT public.set_stock_live_deduction($1::uuid[], true, true)`, [[A]]);
+    eq('explicit back-post', back.from_last_count, true);
+    await poster(db);
+    close('back-post: A 20 - 2', await qty(db, A), 18);
+    await db.q(`INSERT INTO stock_items (id, name, category, unit, item_type, prep_mode) VALUES
+        ('00000000-0000-4000-8000-0000000000d1', 'Menu prep', 'Kitchen', 'g', 'prep', 'passthrough')`);
+    eq('not_stocked unchanged', (await db.val(`SELECT public.set_stock_live_deduction(ARRAY['00000000-0000-4000-8000-0000000000d1']::uuid[], true)`)).items[0].status, 'not_stocked');
+    eq('no items', await db.val(`SELECT public.set_stock_live_deduction(ARRAY[]::uuid[], true)`), { success: false, code: 'NO_ITEMS' });
+});
+
+await test('28. exactly one set_stock_live_deduction after the migration; guard, grants, comment', async () => {
+    const db = await freshDb();
+    eq('one function', await db.q(`SELECT p.oid::regprocedure::text AS sig, pg_get_function_arguments(p.oid) AS args
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = 'set_stock_live_deduction'`),
+        [{ sig: 'set_stock_live_deduction(uuid[],boolean,boolean)', args: 'p_item_ids uuid[], p_live boolean, p_from_last_count boolean DEFAULT false' }]);
+    eq('grants', await db.q(`SELECT r.rolname, has_function_privilege(r.rolname, 'public.set_stock_live_deduction(uuid[],boolean,boolean)', 'EXECUTE') AS ok
+        FROM pg_roles r WHERE r.rolname IN ('anon', 'authenticated', 'service_role') ORDER BY 1`),
+        [{ rolname: 'anon', ok: false }, { rolname: 'authenticated', ok: true }, { rolname: 'service_role', ok: true }]);
+    check('security definer, search_path public', (await db.one(`SELECT prosecdef, proconfig::text AS cfg FROM pg_proc
+        WHERE oid = 'public.set_stock_live_deduction(uuid[],boolean,boolean)'::regprocedure`)).prosecdef === true);
+    check('comment set', /p_from_last_count/.test(await db.val(`SELECT obj_description('public.set_stock_live_deduction(uuid[],boolean,boolean)'::regprocedure, 'pg_proc')`) || ''));
+    await db.asBackoffice();
+    let denied = false;
+    try { await db.val(`SELECT public.set_stock_live_deduction(ARRAY['${A}']::uuid[], true, true)`); } catch (e) { denied = /owner\/admin/.test(e.message); }
+    check('back office, not admin: refused with the three-argument call', denied);
+    await db.asStaff();
+    eq('nothing changed', await db.val(`SELECT deduct_live_since FROM stock_items WHERE id = $1`, [A]), null);
+});
+
+await test('29. reconciliation for a from-now item == shadow-only reconciliation (two databases, same history)', async () => {
+    const live = await freshDb();
+    const shadowOnly = await freshDb();
+    for (const db of [live, shadowOnly]) await buildHistory(db);
+    // live db: A goes live "from now" at D-1 12:30, between the D-1 sale (12:00) and its waste (13:00)
+    const g = await goLiveNow(live, [A]);
+    eq('from now', g.from_last_count, false);
+    await live.q(`UPDATE stock_items SET deduct_live_since = ${T.at(-1, 7.5)} WHERE id = $1`, [A]);
+    const r1 = await poster(live);
+    eq('run at D-1 20:00: only the waste after the start is posted, nothing absorbed',
+        [r1.rows_posted, r1.rows_absorbed, r1.ledger_rows], [1, 0, 1]);
+    await live.q(`UPDATE stock_transactions SET created_at = ${T.at(-1, 15)} WHERE ref_type = 'sale_post'`);
+    await live.q(`UPDATE sale_stock_shadow SET posted_at = ${T.at(-1, 15)} WHERE posted_at IS NOT NULL`);
+    for (const db of [live, shadowOnly]) await sale(db, 1, 2);   // today
+    const r2 = await poster(live);
+    eq('run now: today posted', [r2.rows_posted, r2.ledger_rows], [1, 1]);
+    eq('live ledger: waste -1 (D-1), sale -2 (today)', (await postRows(live, A)).map((x) => [x.reason, Number(x.q)]), [['waste', -1], ['sale', -2]]);
+    const unsettled = await live.val(`SELECT COUNT(*) FROM sale_stock_shadow WHERE stock_item_id = $1 AND ledger_state IS NULL AND voided_at IS NULL`, [A]);
+    check('sales before the start stay unsettled', Number(unsettled) > 0, unsettled);
+    close('live ledger sum = balance', await ledgerSum(live, A), await qty(live, A));
+    close('live balance = shadow balance - posted usage', await qty(live, A), (await qty(shadowOnly, A)) - 3);
+    const diffs = await diffRecon(live, [-3, -2, -1, 0], { other: shadowOnly, skip: ['opening_source', 'raw_opening_qty', 'prior_shadow_usage'] });
+    check('recon + carryover numbers equal, days D-3..D', diffs.length === 0, JSON.stringify(diffs).slice(0, 2000));
+    const carry = (await reconRows(live, 'stock_shadow_carryover', 0)).find((x) => x.stock_item_id === A);
+    const carryS = (await reconRows(shadowOnly, 'stock_shadow_carryover', 0)).find((x) => x.stock_item_id === A);
+    eq('carryover: raw - prior equal in both', Number(carry.raw_opening_qty) - Number(carry.prior_shadow_usage),
+        Number(carryS.raw_opening_qty) - Number(carryS.prior_shadow_usage));
 });
 
 // ---------------------------------------------------------------------------
