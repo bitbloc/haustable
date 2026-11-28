@@ -159,7 +159,7 @@ describe('start option and the lines around switching', () => {
     });
     it('switch on, from now: later sales only, within 5 minutes', () => {
         expect(afterGoLiveLine({ posting: true, fromLastCount: false }))
-            .toBe('ยอดคงเหลือไม่เปลี่ยน ตัดเฉพาะยอดขายหลังจากนี้ ยอดขายใหม่จะเข้าคลังภายใน 5 นาที');
+            .toBe('ยอดคงเหลือไม่เปลี่ยน ตัดเฉพาะยอดขายหลังจากนี้ ยอดขายใหม่จะถูกตัดจากสต๊อกภายใน 5 นาที');
     });
     it('switch on, from last count: balances drop by sales since the count', () => {
         expect(afterGoLiveLine({ posting: true, fromLastCount: true }))
