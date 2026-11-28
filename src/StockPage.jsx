@@ -7,6 +7,7 @@ import { stockStatus, STOCK_STATUS_LABEL, packCapacity } from './utils/stockUtil
 import { qtyInWords, displayUnit, shopDayOf, addDays } from './utils/stockCount';
 import { stockHealth } from './utils/stockHealth';
 import { buildStockPriorityQueue } from './utils/stockReports';
+import { isLiveDeducted } from './utils/stockLiveDeduction';
 import { logStaffActivity } from './utils/auditLogger';
 import { postStockMovement, recordSpotCount, STOCK_REASONS } from './utils/stockLedger';
 
@@ -63,6 +64,7 @@ export default function StockPage() {
     const [recipeCounts, setRecipeCounts] = useState({});
     const [shadowByItem, setShadowByItem] = useState({});
     const [lastCountByItem, setLastCountByItem] = useState({});
+    const [livePosting, setLivePosting] = useState(false); // global live-deduction switch
     const [showPriority, setShowPriority] = useState(true);
 
     // Track items currently being adjusted to prevent realtime flicker
@@ -119,6 +121,10 @@ export default function StockPage() {
         try {
             const since7d = addDays(shopDayOf(new Date()), -6);
             const since14dIso = new Date(`${addDays(shopDayOf(new Date()), -13)}T05:00:00+07:00`).toISOString();
+            // Live deduction: false when the switch is off or not installed (RPC missing).
+            supabase.rpc('stock_live_posting_enabled').then(({ data, error }) => {
+                setLivePosting(!error && data === true);
+            });
             const [recRes, shadowRes, countRes] = await Promise.all([
                 fetchAllRows(() => supabase.from('recipe_ingredients').select('ingredient_id')),
                 supabase.from('sale_stock_shadow_daily')
@@ -789,8 +795,8 @@ export default function StockPage() {
 
     const healthSummary = useMemo(() => stockHealth(items, recipeCounts), [items, recipeCounts]);
     const priorityQueue = useMemo(
-        () => buildStockPriorityQueue({ items, shadowByItem, lastCountByItem, limit: 6 }),
-        [items, shadowByItem, lastCountByItem]
+        () => buildStockPriorityQueue({ items, shadowByItem, lastCountByItem, livePosting, limit: 6 }),
+        [items, shadowByItem, lastCountByItem, livePosting]
     );
 
     const openAdjust = (item, startMode = 'in') => {
@@ -976,10 +982,10 @@ export default function StockPage() {
                     <div key={`${viewMode}:${activeCategory}`} className={viewMode === 'grid' ? 'sp-grid sp-fade' : 'sp-list sp-fade'}>
                         {filteredItems.map(item => viewMode === 'grid' ? (
                             <StockCard key={item.id} item={item} onClick={(i) => openAdjust(i, 'in')} onRecipe={handleOpenRecipe}
-                                searchActive={searching} categories={categories} />
+                                searchActive={searching} categories={categories} live={isLiveDeducted(item, livePosting)} />
                         ) : (
                             <StockListItem key={item.id} item={item} onClick={(i) => openAdjust(i, 'in')} onRecipe={handleOpenRecipe}
-                                searchActive={searching} categories={categories} />
+                                searchActive={searching} categories={categories} live={isLiveDeducted(item, livePosting)} />
                         ))}
                     </div>
                 )}

@@ -34,18 +34,21 @@ export default function StockCardPanel({ itemId, itemName, unit, focusDay = null
         (async () => {
             setLoading(true);
             setError(null);
-            const [tx, sales, shadow, item] = await Promise.all([
+            // ledger_state exists once live deduction is installed; before that, read without it.
+            const shadowQuery = (cols) => supabase.from('sale_stock_shadow')
+                .select(cols)
+                .eq('stock_item_id', itemId).is('voided_at', null).gte('sold_at', sinceIso)
+                .order('sold_at', { ascending: false }).limit(500);
+            const shadowCols = 'sold_at, menu_item_id, source, quantity, order_quantity';
+            const [tx, sales, shadowLive, item] = await Promise.all([
                 supabase.from('stock_transactions')
-                    .select('created_at, reason, transaction_type, quantity_change, balance_after, performed_by, note')
+                    .select('created_at, reason, transaction_type, quantity_change, balance_after, performed_by, note, ref_type')
                     .eq('stock_item_id', itemId).gte('created_at', sinceIso)
                     .order('created_at', { ascending: false }).limit(500),
                 supabase.from('sale_stock_shadow_daily')
                     .select('shop_day, quantity, order_lines')
                     .eq('stock_item_id', itemId).gte('shop_day', since),
-                supabase.from('sale_stock_shadow')
-                    .select('sold_at, menu_item_id, source, quantity, order_quantity')
-                    .eq('stock_item_id', itemId).is('voided_at', null).gte('sold_at', sinceIso)
-                    .order('sold_at', { ascending: false }).limit(500),
+                shadowQuery(`${shadowCols}, ledger_state`),
                 supabase.from('stock_items')
                     .select('current_quantity, unit, conversion_factor, usage_unit')
                     .eq('id', itemId).maybeSingle()
@@ -56,6 +59,8 @@ export default function StockCardPanel({ itemId, itemName, unit, focusDay = null
                 setLoading(false);
                 return;
             }
+            const shadow = shadowLive.error ? await shadowQuery(shadowCols) : shadowLive;
+            if (cancelled) return;
 
             const rawShadow = shadow.error ? [] : (shadow.data || []);
             const wasteRows = rawShadow.filter(r => r.source === 'waste');
@@ -208,7 +213,7 @@ export default function StockCardPanel({ itemId, itemName, unit, focusDay = null
                                                 </span>
                                                 {(r.by || r.note) && (
                                                     <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[12px] leading-5 text-[var(--color-neutral)] break-words">
-                                                        {r.by && <span className="font-medium text-[var(--color-muted)]">{r.by}</span>}
+                                                        {r.by && <span className="font-medium text-[var(--color-muted)]">{r.by === 'System' ? 'ระบบ' : r.by}</span>}
                                                         {r.note && <span>{r.note}</span>}
                                                     </div>
                                                 )}
@@ -238,15 +243,24 @@ export default function StockCardPanel({ itemId, itemName, unit, focusDay = null
                                                         <span className="font-medium text-[14px] leading-6 text-[var(--color-ink)] block">
                                                             {r.label}
                                                         </span>
-                                                        {r.lines > 0 && (
+                                                        {r.posted > 0 ? (
+                                                            <span className="block text-[12px] leading-5 text-[var(--color-neutral)]">
+                                                                จาก {r.lines} รายการในบิล · ตัดจริงแล้ว {fmt(r.posted)} (รายการ ขายตามสูตร)
+                                                                {Math.abs(r.change) >= 0.00005 && ` · ยังไม่ตัด ${fmt(Math.abs(r.change))}`}
+                                                            </span>
+                                                        ) : r.lines > 0 && (
                                                             <span className="block text-[12px] leading-5 text-[var(--color-neutral)]">
                                                                 จาก {r.lines} รายการในบิล (โหมด Shadow ยังไม่ตัดสต๊อกจริง)
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <span className="text-right text-[14px] leading-6 font-bold tabular-nums text-[var(--brand-plum)] shrink-0">
-                                                        {fmtSigned(r.change)}
-                                                    </span>
+                                                    {r.posted > 0 && Math.abs(r.change) < 0.00005 ? (
+                                                        <span className="text-right text-[12px] leading-6 text-[var(--color-neutral)] shrink-0">ตัดแล้ว</span>
+                                                    ) : (
+                                                        <span className="text-right text-[14px] leading-6 font-bold tabular-nums text-[var(--brand-plum)] shrink-0">
+                                                            {fmtSigned(r.change)}
+                                                        </span>
+                                                    )}
                                                 </div>
 
                                                 {shownMenus.length > 0 && (

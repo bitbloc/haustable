@@ -399,6 +399,24 @@
 .sc-status--out { background: var(--sp-accent-pale); border-color: var(--sp-accent); color: var(--sp-accent-ink); }
 .sc-status--low { background: var(--sp-card); border-color: var(--sp-accent); color: var(--sp-accent-ink); }
 
+/* Live deduction: the balance moves with sales (text tag, no icon) */
+.sc-live {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--sp-accent);
+  border-radius: var(--sp-r-chip);
+  background: var(--sp-card);
+  color: var(--sp-accent-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sc-name .sc-live { margin-top: 4px; }
+
 /* ── Card ── */
 .sc-card {
   display: flex;

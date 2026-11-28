@@ -49,7 +49,7 @@ describe('buildStockCard', () => {
         expect(d.ledger.map(r => r.label)).toEqual(['ปรับตามนับ', 'รับเข้า', 'ของเสีย']);
         expect(d.netLedger).toBe(3);
         expect(d.computed).toEqual([
-            { kind: 'sales', day: '2026-11-13', label: 'ใช้ตามยอดขาย (คำนวณจากสูตร)', change: -2.25, lines: 9 },
+            { kind: 'sales', day: '2026-11-13', label: 'ใช้ตามยอดขาย (คำนวณจากสูตร)', change: -2.25, total: 2.25, posted: 0, lines: 9 },
             { kind: 'removed_waste', day: '2026-11-13', label: 'ทำแล้วทิ้ง (จากบิล)', change: -0.25 }
         ]);
     });
@@ -130,6 +130,72 @@ describe('summarizeWithdrawals', () => {
         expect(tx.filter(TX_FILTERS.out)).toHaveLength(1);
         expect(tx.filter(TX_FILTERS.count)).toHaveLength(2);
         expect(tx.filter(TX_FILTERS.all)).toHaveLength(4);
+    });
+
+    it('keeps live-poster rows out of every view except "sale"', async () => {
+        const { TX_FILTERS, reasonLabel: label } = await import('../stockReports');
+        const tx = [
+            { quantity_change: 4, reason: 'purchase' },
+            { quantity_change: -2, reason: 'sale', ref_type: 'sale_post' },
+            { quantity_change: 1, reason: 'sale_void', ref_type: 'sale_post' },
+            { quantity_change: -1, reason: 'waste', ref_type: 'sale_post' },
+            { quantity_change: -1, reason: 'waste' }
+        ];
+        expect(tx.filter(TX_FILTERS.all)).toHaveLength(2);
+        expect(tx.filter(TX_FILTERS.in)).toHaveLength(1);
+        expect(tx.filter(TX_FILTERS.out)).toHaveLength(1);
+        expect(tx.filter(TX_FILTERS.sale)).toHaveLength(3);
+        expect(label(tx[1])).toBe('ขายตามสูตร');
+        expect(label(tx[2])).toBe('คืนจากรายการที่ยกเลิก');
+    });
+});
+
+describe('buildStockCard with live-deduction rows', () => {
+    it('does not show posted shadow usage or waste a second time next to the poster rows', () => {
+        const tx = [
+            { created_at: '2026-11-23T08:05:00Z', reason: 'sale', ref_type: 'sale_post', quantity_change: -0.2, balance_after: 4.8, performed_by: 'System' },
+            { created_at: '2026-11-23T08:05:00Z', reason: 'waste', ref_type: 'sale_post', quantity_change: -0.1, balance_after: 4.7, performed_by: 'System' }
+        ];
+        const card = buildStockCard(
+            tx,
+            [{ shop_day: '2026-11-23', quantity: 0.3, order_lines: 3 }],
+            [
+                { sold_at: '2026-11-23T08:00:00Z', quantity: 0.1, ledger_state: 'posted' },
+                { sold_at: '2026-11-23T09:00:00Z', quantity: 0.05, ledger_state: null }
+            ],
+            shopDayOf,
+            [
+                { sold_at: '2026-11-23T08:00:00Z', menu_name: 'เมนู ก', source: 'recipe', quantity: 0.2, order_quantity: 2, ledger_state: 'posted' },
+                { sold_at: '2026-11-23T09:00:00Z', menu_name: 'เมนู ข', source: 'recipe', quantity: 0.1, order_quantity: 1, ledger_state: null }
+            ]
+        );
+        const d = card[0];
+        expect(d.ledger.map(r => r.label).sort()).toEqual(['ของเสีย', 'ขายตามสูตร'].sort());
+        const sales = d.computed.find(c => c.kind === 'sales');
+        expect([sales.total, sales.posted, sales.change]).toEqual([0.3, 0.2, -0.1]);
+        expect(d.computed.find(c => c.kind === 'removed_waste').change).toBe(-0.05);
+    });
+
+    it('drops the waste line when every waste row is posted', () => {
+        const card = buildStockCard([], [], [{ sold_at: '2026-11-23T08:00:00Z', quantity: 0.1, ledger_state: 'posted' }], shopDayOf);
+        expect(card).toEqual([]);
+    });
+});
+
+describe('buildStockPriorityQueue and live items', () => {
+    const items = [
+        { id: 'gin', name: 'จิน', unit: 'bottle', current_quantity: 1, reorder_point: 0.8, deduct_live_since: '2026-11-22T12:00:00Z' }
+    ];
+    const shadowByItem = { gin: { qty7d: 0.5, sinceCount: 0.5, activeDays: 4 } };
+    const args = { items, shadowByItem, lastCountByItem: { gin: '2026-11-22T12:00:00Z' }, now: new Date('2026-11-23T12:00:00Z') };
+
+    it('subtracts shadow usage while the switch is off (nothing posted yet)', () => {
+        const q = buildStockPriorityQueue({ ...args, livePosting: false });
+        expect(q.map(x => x.kind)).toEqual(['projected_low']);
+    });
+    it('does not subtract it again once the balance moves with sales', () => {
+        const q = buildStockPriorityQueue({ ...args, livePosting: true });
+        expect(q).toEqual([]);
     });
 });
 
