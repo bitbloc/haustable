@@ -1,4 +1,5 @@
-// SQL-level tests for supabase/migrations/20261128150000_stock_live_deduction.sql on PGlite
+// SQL-level tests for supabase/migrations/20261128150000_stock_live_deduction.sql and
+// 20261128230000_stock_live_summary.sql (cases 18+) on PGlite
 // (Postgres compiled to WebAssembly, in process). Not a vitest file on purpose: it needs
 // PGlite, which is not a project dependency.
 //
@@ -23,6 +24,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const BASE = read('supabase/tests/fixtures/stock_live_deduction_base.sql');
 const RECON_PRE = read('supabase/tests/fixtures/stock_live_deduction_recon_pre.sql');
 const MIGRATION = read('supabase/migrations/20261128150000_stock_live_deduction.sql');
+const SUMMARY = read('supabase/migrations/20261128230000_stock_live_summary.sql');
 
 async function loadPGlite() {
     for (const dir of [process.env.PGLITE_DIR, root, process.cwd()].filter(Boolean)) {
@@ -55,6 +57,7 @@ async function freshDb() {
         .replaceAll('public.stock_daily_reconciliation(', 'public.stock_daily_reconciliation_pre(')
         .replaceAll('public.stock_shadow_carryover(', 'public.stock_shadow_carryover_pre('));
     await pg.exec(MIGRATION);
+    await pg.exec(SUMMARY);
     const db = {
         pg,
         async q(sql, params = []) { return (await pg.query(sql, params)).rows; },
@@ -565,6 +568,155 @@ await test('17. lock strength: no FOR UPDATE on stock_items in the poster / post
         block(MIGRATION), block(BASE).replace('FOR UPDATE;', 'FOR NO KEY UPDATE;'));
     check('submit_stock_count keeps its own FOR UPDATE',
         /FOR UPDATE/.test(await src('public.submit_stock_count(text,jsonb,text,text,boolean,date)')));
+});
+
+// ---------------------------------------------------------------------------
+// stock_live_summary (20261128230000_stock_live_summary.sql)
+// ---------------------------------------------------------------------------
+
+const summary = (db, dayOffset = null) => (dayOffset === null
+    ? db.val(`SELECT public.stock_live_summary()`)
+    : db.val(`SELECT public.stock_live_summary((public.stock_shop_day(now()) + ${Number(dayOffset)})::date)`));
+
+await test('18. summary: nothing live -> zeros and empty lists', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await sale(db, 1, 2);
+    await db.pg.exec(SUMMARY);                              // re-runs cleanly
+    const s = await summary(db);
+    eq('day = current shop day', s.day, await db.val(`SELECT public.stock_shop_day(now())::text`));
+    eq('switch and live items', [s.live_posting, s.live_items], [false, 0]);
+    eq('posted', s.posted, { items: 0, value: 0, priced_items: 0, waste_items: 0, waste_value: 0, top: [] });
+    eq('negative', s.negative, { count: 0, items: [] });
+    eq('pending', s.pending, { rows: 0, oldest_sold_at: null, oldest_recorded_at: null });
+    eq('errors', s.errors, { count: 0, last_at: null, last_message: null });
+    eq('no_recipe (menu 1 has shadow rows)', s.no_recipe, { count: 0, items: [] });
+    eq('counted_live', s.counted_live, { count: 0, items: [] });
+    eq('last_post_at', s.last_post_at, null);
+});
+
+await test('19. summary: posted sale and void net per item; waste apart; other days empty', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await count(db, B, 10);
+    await goLive(db, [A]);
+    const l1 = await sale(db, 1, 3);                        // A 3, B 1.5 (B not live)
+    const l2 = await sale(db, 1, 1);
+    await poster(db);
+    await db.q(`DELETE FROM order_items WHERE id = $1`, [l2]);
+    await poster(db);                                       // sale_void +1
+    await db.val(`SELECT public.log_order_item_removal($1, 2, 'made_wasted', 'Test', NULL)`, [l1]);
+    await poster(db);                                       // waste -1 (the line itself is unchanged, as in case 7)
+    eq('poster rows', (await postRows(db, A)).map((x) => [x.reason, Number(x.q)]),
+        [['sale', -4], ['sale_void', 1], ['waste', -1]]);
+    const s = await summary(db);
+    eq('totals: 1 item, value 3 x 10, waste 1 item 10', [s.posted.items, Number(s.posted.value), s.posted.priced_items,
+        s.posted.waste_items, Number(s.posted.waste_value)], [1, 30, 1, 1, 10]);
+    eq('top: net sale usage 4 - 1', s.posted.top.map((x) => [x.name, Number(x.qty), Number(x.waste_qty), Number(x.value), x.unit]),
+        [['Item A', 3, 1, 30, 'bottle']]);
+    check('top carries unit fields', ['pack_unit', 'usage_unit', 'conversion_factor'].every((k) => k in s.posted.top[0]));
+    check('last_post_at set', s.last_post_at !== null);
+    eq('pending 0 after posting', s.pending.rows, 0);
+    eq('yesterday: nothing posted', (await summary(db, -1)).posted.items, 0);
+});
+
+await test('20. summary: negative live item, worst first; non-live negative left out', async () => {
+    const db = await freshDb();
+    await count(db, A, 1);
+    await count(db, C, 1);
+    await goLive(db, [A, C]);
+    await sale(db, 1, 3);                                   // A -> -2
+    await sale(db, 4, 1);                                   // C: recipe 1, option -1.5 -> +0.5
+    await sale(db, 2, 2);                                   // B (not live): shadow only
+    await poster(db);
+    await db.q(`UPDATE stock_items SET current_quantity = -5 WHERE id = $1`, [B]);
+    const s = await summary(db);
+    eq('one negative', s.negative.count, 1);
+    eq('item', s.negative.items.map((x) => [x.stock_item_id, x.name, Number(x.qty), Number(x.value)]), [[A, 'Item A', -2, -20]]);
+});
+
+await test('21. summary: pending rows of live items after the anchor, with the oldest time', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await goLive(db, [A], false);                           // live, global switch off: nothing posts
+    await sale(db, 1, 1);                                   // before the next count -> absorbed later
+    await count(db, A, 19);
+    const l1 = await sale(db, 1, 2);
+    await sale(db, 3, 1);
+    await sale(db, 2, 1);                                   // B is not live
+    const s = await summary(db);
+    // A rows after the count: menu 1 (recipe) + menu 3 (recipe, option) = 3
+    eq('pending rows', s.pending.rows, 3);
+    const sold = await db.val(`SELECT created_at FROM order_items WHERE id = $1`, [l1]);
+    eq('oldest sold = first line after the count', new Date(s.pending.oldest_sold_at).getTime(), new Date(sold).getTime());
+    check('oldest recorded set', s.pending.oldest_recorded_at !== null);
+    await db.val(`SELECT public.set_stock_live_posting(true)`);
+    await poster(db);
+    eq('after a poster run: 0 pending', (await summary(db)).pending, { rows: 0, oldest_sold_at: null, oldest_recorded_at: null });
+});
+
+await test('22. summary: errors of the day, last message truncated', async () => {
+    const db = await freshDb();
+    await db.q(`INSERT INTO stock_deduction_errors (order_item_id, message, created_at) VALUES
+        (NULL, 'old error', now() - interval '2 days'),
+        (1, 'first error', now() - interval '1 second'),
+        (NULL, repeat('x', 300), now())`);
+    const s = await summary(db);
+    eq('count today', s.errors.count, 2);
+    eq('last message 200 chars', s.errors.last_message, 'x'.repeat(200));
+    check('last_at set', s.errors.last_at !== null);
+});
+
+await test('23. summary: menus sold with no stock usage (custom / void lines and bills left out), top 5', async () => {
+    const db = await freshDb();
+    await db.q(`INSERT INTO menu_items (id, name) SELECT g, 'Menu ' || g FROM generate_series(5, 10) g`);
+    await sale(db, 5, 2);
+    await sale(db, 5, 1);
+    for (const m of [6, 7, 8, 9]) await sale(db, m, 1);
+    await sale(db, 10, 0.5);                                // smallest -> past the top 5
+    await sale(db, 1, 1);                                   // has a recipe
+    await db.q(`INSERT INTO order_items (menu_item_id, quantity, is_custom) VALUES (5, 9, true)`);
+    await db.q(`INSERT INTO order_items (menu_item_id, quantity, status) VALUES (5, 9, 'void')`);
+    const bill = await db.val(`INSERT INTO bookings (status) VALUES ('cancelled') RETURNING id`);
+    await db.q(`INSERT INTO order_items (menu_item_id, quantity, booking_id) VALUES (5, 9, $1)`, [bill]);
+    await sale(db, 6, 1, { at: T.at(-1, 5) });              // yesterday
+    const s = await summary(db);
+    eq('count', s.no_recipe.count, 6);
+    eq('top 5', s.no_recipe.items.map((x) => [x.menu_item_id, x.name, Number(x.qty)]),
+        [[5, 'Menu 5', 3], [6, 'Menu 6', 1], [7, 'Menu 7', 1], [8, 'Menu 8', 1], [9, 'Menu 9', 1]]);
+});
+
+await test('24. summary: counted live item with its variance; counts of other items left out', async () => {
+    const db = await freshDb();
+    await count(db, A, 20);
+    await count(db, B, 10);
+    await goLive(db, [A]);
+    check('the go-live count is not a counted line', (await summary(db)).counted_live.count === 0);
+    await sale(db, 1, 2);                                   // A 2 pending, B 1 (shadow)
+    await count(db, A, 17);                                 // system 18 after the pre-post -> -1
+    await count(db, B, 9);
+    const s = await summary(db);
+    eq('one counted live item', s.counted_live.count, 1);
+    const l = s.counted_live.items[0];
+    eq('line', [l.stock_item_id, l.name, l.kind, Number(l.system_qty), Number(l.counted_qty), Number(l.diff),
+        Number(l.unit_cost), Number(l.value_diff), l.unit], [A, 'Item A', 'spot', 18, 17, -1, 10, -10, 'bottle']);
+    check('counted_at set', !!l.counted_at && !('ord' in l));
+});
+
+await test('25. summary: back office and service role only', async () => {
+    const db = await freshDb();
+    await db.asCustomer();
+    let msg = null;
+    try { await summary(db); } catch (e) { msg = e.message; }
+    check('customer refused', /back-office staff only/.test(msg || ''), msg);
+    await db.asBackoffice();
+    check('back office reads', (await summary(db)).day);
+    await db.asServiceRole();
+    check('service role reads', (await summary(db)).day);
+    await db.asStaff();
+    eq('grants', await db.q(`SELECT r.rolname, has_function_privilege(r.rolname, 'public.stock_live_summary(date)', 'EXECUTE') AS ok
+        FROM pg_roles r WHERE r.rolname IN ('anon', 'authenticated', 'service_role') ORDER BY 1`),
+        [{ rolname: 'anon', ok: false }, { rolname: 'authenticated', ok: true }, { rolname: 'service_role', ok: true }]);
 });
 
 // ---------------------------------------------------------------------------
