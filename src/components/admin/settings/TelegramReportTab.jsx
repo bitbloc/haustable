@@ -10,6 +10,7 @@ const EVENT_TOGGLES = [
     { key: 'telegram_notify_online', label: 'ออเดอร์ออนไลน์', desc: 'จองโต๊ะ, รับที่ร้าน, HAUSMADE' },
     { key: 'telegram_notify_shift', label: 'ปิดรอบเงินสด', desc: 'ยอดรอบและส่วนต่างเงินสด' },
     { key: 'telegram_notify_stock', label: 'นับปิดร้าน (สต๊อก)', desc: 'รายการผิดปกติ มูลค่าที่ขาด และของที่ต้องสั่ง' },
+    { key: 'telegram_notify_stock_live', label: 'สรุปและแจ้งเตือนตัดสต๊อกจริง', desc: 'สรุปรายวัน แจ้งทันทีเมื่อติดลบหรือระบบค้าง' },
     { key: 'telegram_daily_summary', label: 'สรุปรายวัน', desc: 'ส่งอัตโนมัติวันละครั้งตามเวลาที่ตั้ง' }
 ];
 
@@ -159,6 +160,9 @@ export default function TelegramReportTab({ settings, handleSave }) {
                     </button>
                     <button type="button" onClick={() => invoke('stock_summary_now', 'ส่งสรุปสต๊อกแล้ว')} disabled={!!busy || !chatId} className={btnGhost}>
                         {busy === 'stock_summary_now' ? 'กำลังส่ง…' : 'ส่งสรุปนับปิดร้าน'}
+                    </button>
+                    <button type="button" onClick={() => invoke('stock_live_summary_now', 'ส่งสรุปตัดสต๊อกแล้ว')} disabled={!!busy || !chatId} className={btnGhost}>
+                        {busy === 'stock_live_summary_now' ? 'กำลังส่ง…' : 'ส่งสรุปตัดสต๊อกจริง'}
                     </button>
                 </div>
 
