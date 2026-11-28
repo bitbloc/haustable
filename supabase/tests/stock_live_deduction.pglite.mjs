@@ -25,6 +25,7 @@ const BASE = read('supabase/tests/fixtures/stock_live_deduction_base.sql');
 const RECON_PRE = read('supabase/tests/fixtures/stock_live_deduction_recon_pre.sql');
 const MIGRATION = read('supabase/migrations/20261128150000_stock_live_deduction.sql');
 const SUMMARY = read('supabase/migrations/20261128230000_stock_live_summary.sql');
+const CRON_JOB = read('supabase/migrations/20261128233000_stock_live_cron_job.sql');
 
 async function loadPGlite() {
     for (const dir of [process.env.PGLITE_DIR, root, process.cwd()].filter(Boolean)) {
@@ -217,6 +218,10 @@ async function buildHistory(db) {
 await test('0. migration re-runs cleanly; cron job scheduled once; nothing switched on', async () => {
     const db = await freshDb();
     await db.pg.exec(MIGRATION);
+    // The fixture gives cron.schedule two signatures, as pg_cron has: a to_regproc() guard
+    // would skip the block. The repair file re-schedules and never duplicates the job.
+    await db.pg.exec(CRON_JOB);
+    await db.pg.exec(CRON_JOB);
     eq('one cron job', await db.q(`SELECT jobname, schedule, command FROM cron.job`),
         [{ jobname: 'stock-sale-post', schedule: '*/5 * * * *', command: 'SELECT public.post_sale_stock_usage()' }]);
     eq('live_posting false', await db.val(`SELECT live_posting FROM stock_deduction_settings`), false);
