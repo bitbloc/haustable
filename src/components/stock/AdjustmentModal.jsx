@@ -4,11 +4,11 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import * as ui from './stockUi';
 import { toast } from 'sonner';
-import { supabase } from '../../lib/supabaseClient';
 import LiquidLevelSlider from './LiquidLevelSlider';
 import { formatStockDisplay, packCapacity } from '../../utils/stockUtils';
-import { displayUnit, qtyInWords, evaluateStockAdjustment, formatReconQty } from '../../utils/stockCount';
-import { usagePerStockUnit, fullUnitCapacity } from '../../utils/recipeGraph';
+import { displayUnit, qtyInWords, evaluateStockAdjustment, formatReconQty, latestStockAdd, whenLabel, shortUnit } from '../../utils/stockCount';
+import { usagePerStockUnit, fullUnitCapacity, isStockedPrep, produceOutcome, produceBlocker, productionDeductions } from '../../utils/recipeGraph';
+import { loadPrepRecipe, loadRecentAdds } from '../../utils/prepProduction';
 import { STOCK_REASONS } from '../../utils/stockLedger';
 import { getUnitType } from '../../utils/unitUtils';
 import { optimizeImageUrl } from '../../utils/urlHelper';
@@ -29,8 +29,13 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
     const [selectedUnit, setSelectedUnit] = useState(null);
     const [unitOptions, setUnitOptions] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [recentPurchase, setRecentPurchase] = useState(null);
+    const [recentAdds, setRecentAdds] = useState([]);
+    const [recipe, setRecipe] = useState({ status: 'idle', rows: [], ctx: null });
+    const [actualYield, setActualYield] = useState('');
+    const [showActual, setShowActual] = useState(false);
     const [confirmedWarning, setConfirmedWarning] = useState(false);
+    // A base made in the shop ("เบส") is produced, not received: the add tab deducts its recipe
+    const isBase = isStockedPrep(item);
 
     const savingRef = useRef(false);
     const countInPieces = useRef(null);
@@ -87,25 +92,22 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
         setOutReason(null);
         setOutNote('');
         setConfirmedWarning(false);
-        setRecentPurchase(null);
+        setRecentAdds([]);
+        setActualYield('');
+        setShowActual(false);
 
-        // Fetch any purchase logged in the last 60 minutes to warn if staff count equal to just-received qty
+        // Read fresh, not from page state: the other receipt may have come from another phone
         let cancelled = false;
-        const sinceIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-        supabase.from('stock_transactions')
-            .select('quantity_change, created_at')
-            .eq('stock_item_id', item.id)
-            .eq('reason', 'purchase')
-            .gte('created_at', sinceIso)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .then(({ data }) => {
+        loadRecentAdds(item.id).then(res => { if (!cancelled && res.ok) setRecentAdds(res.adds); });
+        if (isStockedPrep(item)) {
+            setRecipe({ status: 'loading', rows: [], ctx: null });
+            loadPrepRecipe(item).then(res => {
                 if (cancelled) return;
-                const latest = data?.[0];
-                if (latest && Number(latest.quantity_change) > 0) {
-                    setRecentPurchase({ qty: Number(latest.quantity_change), at: latest.created_at });
-                }
+                setRecipe(res.ok ? { status: 'ready', rows: res.rows, ctx: res.ctx } : { status: 'error', rows: [], ctx: null });
             });
+        } else {
+            setRecipe({ status: 'idle', rows: [], ctx: null });
+        }
         return () => { cancelled = true; };
     }, [item, initialMode]);
 
@@ -142,11 +144,36 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
     // Reset warning confirmation whenever the staff edits the value, unit, or mode
     useEffect(() => {
         setConfirmedWarning(false);
-    }, [amount, selectedUnit, mode, partialAmount]);
+    }, [amount, selectedUnit, mode, partialAmount, actualYield, showActual]);
+
+    // Producing a base is entered in portions (its stock unit) only
+    const baseIn = isBase && mode === 'in';
+    useEffect(() => {
+        if (baseIn && unitOptions.length && selectedUnit?.key !== 'base') setSelectedUnit(unitOptions[0]);
+    }, [baseIn, unitOptions, selectedUnit]);
+
+    // A missing yield is known from the item itself; a missing recipe once the recipe is read
+    const blocker = !isBase ? null
+        : recipe.status === 'ready' ? produceBlocker(item, recipe.rows)
+            : produceBlocker(item, [{ ingredient_id: 'unread' }]);
+    const byRecipe = isBase && !blocker;
+    const produce = isBase ? produceOutcome(item, amount, byRecipe && showActual ? actualYield : null) : null;
+    const deductions = useMemo(() => {
+        if (!baseIn || !byRecipe || recipe.status !== 'ready') return [];
+        return productionDeductions(item, produce?.validPortions ? produce.portions : 1, recipe.ctx);
+    }, [baseIn, byRecipe, recipe, item, produce?.validPortions, produce?.portions]);
+
+    const now = new Date();
+    const lastAdd = latestStockAdd(recentAdds, now);
+    // An add in the last hour: a count equal to it probably forgot what was already there
+    const recentPurchase = lastAdd && now.getTime() - new Date(lastAdd.at).getTime() <= 60 * 60 * 1000 ? lastAdd : null;
+    const capacity = useMemo(() => (item ? packCapacity(item) : null), [item]);
 
     const evaluation = useMemo(() => evaluateStockAdjustment({
-        item, mode, amount, selectedUnit, partialAmount, recentPurchase
-    }), [item, mode, amount, selectedUnit, partialAmount, recentPurchase]);
+        item, mode, amount, selectedUnit, partialAmount, recentPurchase, recentAdds,
+        inQty: baseIn && produce?.validPortions ? produce.added : null,
+        formatQty: (q) => qtyInWords(item, q, capacity)
+    }), [item, mode, amount, selectedUnit, partialAmount, recentPurchase, recentAdds, baseIn, produce?.validPortions, produce?.added, capacity]);
 
     const hasHighWarning = evaluation.warnings.some(w => w.severity === 'high');
 
@@ -161,7 +188,17 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
         try {
             const mainVal = parseFloat(amount || 0);
 
-            if (mode === 'set') {
+            if (baseIn) {
+                if (!produce.validPortions || !produce.validActual) return;
+                const unitWord = displayUnit(item.unit || item.pack_unit) || 'สูตร';
+                await onUpdate(item.id, produce.added, 'produce', {
+                    portions: produce.portions,
+                    actualYield: byRecipe ? produce.actualYield : null,
+                    viaRecipe: byRecipe,
+                    // produce_prep writes its own notes; the plain movement says why nothing was deducted
+                    note: byRecipe ? null : `ผลิต ${produce.portions} ${unitWord} (${blocker === 'no_yield' ? 'ยังไม่ได้ตั้งปริมาณต่อสูตร' : 'ยังไม่มีสูตร'} ไม่ได้ตัดวัตถุดิบ)`
+                });
+            } else if (mode === 'set') {
                 const opened = selectedUnit.factor !== 1 ? 0 : partialAmount;
                 const finalTotal = Number((mainVal * selectedUnit.factor + opened).toFixed(4));
 
@@ -211,21 +248,29 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
     if (!item) return null;
 
     const MODES = [
-        { id: 'in', label: 'รับเข้า' },
+        { id: 'in', label: isBase ? 'ผลิต' : 'รับเข้า' },
         { id: 'out', label: 'เบิกออก' },
         { id: 'set', label: 'ตรวจนับ' }
     ];
     const decrement = () => { const val = parseFloat(amount || 0); if (val > 0) setAmount(String(Math.max(0, val - 1))); };
     const stockNow = qtyInWords(item, item.current_quantity, packCapacity(item));
     const countsOpened = selectedUnit?.factor === 1 && !countInPieces.current;
-    const shownUnits = mode === 'set' && countInPieces.current ? unitOptions.filter(o => o.key !== 'base') : unitOptions;
-    const disabled = loading || (mode !== 'set' && (!amount || parseFloat(amount) <= 0)) || (mode === 'out' && !outReason);
+    const shownUnits = baseIn ? [] : mode === 'set' && countInPieces.current ? unitOptions.filter(o => o.key !== 'base') : unitOptions;
+    const disabled = loading || (mode !== 'set' && (!amount || parseFloat(amount) <= 0)) || (mode === 'out' && !outReason)
+        || (baseIn && (recipe.status === 'loading' || !produce.validActual));
+    const usageShort = shortUnit(item.usage_unit);
+    const fmtIng = (ing, q) => formatReconQty(q, { unit: ing.unit || ing.pack_unit, factor: usagePerStockUnit(ing), usageUnit: ing.usage_unit || '' }, 2);
+    const AFTER_WORD = { in: isBase ? 'หลังผลิต' : 'หลังรับ', out: 'หลังเบิก', set: 'หลังนับ' };
 
-    const fmtBase = (val) => formatReconQty(val, {
-        unit: item.unit || item.pack_unit,
-        factor: Number(item.conversion_factor) || 1,
-        usageUnit: item.usage_unit || ''
-    }, 2);
+    const fmtBase = (val) => {
+        const text = formatReconQty(val, {
+            unit: item.unit || item.pack_unit,
+            factor: Number(item.conversion_factor) || 1,
+            usageUnit: item.usage_unit || ''
+        }, 2);
+        // "มีอยู่ 0" reads unfinished: zero keeps its unit
+        return text === '0' ? `0 ${shortUnit(item.unit || item.pack_unit)}`.trim() : text;
+    };
 
     const confirmLabel = loading
         ? 'กำลังบันทึก…'
@@ -234,7 +279,7 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
             : mode === 'set'
                 ? 'บันทึกการนับ'
                 : mode === 'in'
-                    ? 'ยืนยันรับเข้า'
+                    ? (isBase ? 'ยืนยันผลิต' : 'ยืนยันรับเข้า')
                     : 'ยืนยันเบิกออก';
 
     const renderStepper = (ariaLabel) => (
@@ -293,7 +338,11 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
                                 type="button"
                                 role="tab"
                                 aria-selected={mode === m.id}
-                                onClick={() => { if (m.id === 'set' && countInPieces.current) setSelectedUnit(countInPieces.current); setMode(m.id); }}
+                                onClick={() => {
+                                    if (m.id === 'set' && countInPieces.current) setSelectedUnit(countInPieces.current);
+                                    if (m.id === 'in' && isBase && unitOptions[0]) setSelectedUnit(unitOptions[0]);
+                                    setMode(m.id);
+                                }}
                                 className={`relative min-h-[40px] rounded text-sm transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] ${mode === m.id ? `${ui.INK} font-semibold` : `${ui.NEUTRAL} hover:text-[var(--color-ink)]`}`}
                             >
                                 {mode === m.id && (
@@ -395,10 +444,74 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
                             </motion.div>
                         ) : (
                             <motion.div key={mode} {...ui.panelMotion(reduceMotion)} className="space-y-4">
+                                {mode === 'in' && lastAdd && (
+                                    <p className={`text-base leading-6 ${ui.MUTED}`}>
+                                        <span className={`font-semibold ${ui.INK}`}>{isBase ? 'ผลิตล่าสุด' : 'รับล่าสุด'}</span>
+                                        {' '}<span className="tabular-nums">{whenLabel(lastAdd.at, now)}</span>
+                                        {' · '}<span className="tabular-nums">{qtyInWords(item, lastAdd.qty, capacity)}</span>
+                                        {' · '}{lastAdd.by || 'พนักงาน'}
+                                    </p>
+                                )}
                                 <div>
-                                    <span className={ui.label}>จำนวน{selectedUnit ? ` (${selectedUnit.label})` : ''}</span>
-                                    {renderStepper(mode === 'in' ? 'จำนวนรับเข้า' : 'จำนวนเบิกออก')}
+                                    <span className={ui.label}>
+                                        {baseIn ? 'จำนวนที่ผลิต' : 'จำนวน'}{selectedUnit ? ` (${selectedUnit.label})` : ''}
+                                    </span>
+                                    {renderStepper(baseIn ? 'จำนวนที่ผลิต' : mode === 'in' ? 'จำนวนรับเข้า' : 'จำนวนเบิกออก')}
+                                    {baseIn && byRecipe && (
+                                        <p className={`mt-1.5 text-sm leading-6 ${ui.NEUTRAL} tabular-nums`}>
+                                            1 {selectedUnit?.label || 'สูตร'} ได้ {Number(produce.perPortion.toFixed(2)).toLocaleString('th-TH')} {usageShort}
+                                        </p>
+                                    )}
                                 </div>
+
+                                {baseIn && byRecipe && (showActual ? (
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <label htmlFor="adjust-actual-yield" className={`${ui.label} mb-0`}>ได้จริง ({usageShort})</label>
+                                            <button type="button" onClick={() => { setShowActual(false); setActualYield(''); }}
+                                                className={`min-h-[48px] -my-3 px-2 text-sm ${ui.MUTED} underline underline-offset-2 cursor-pointer hover:text-[var(--color-ink)]`}>
+                                                ไม่ใส่
+                                            </button>
+                                        </div>
+                                        <input id="adjust-actual-yield" type="number" inputMode="decimal" min="0" step="any" autoFocus
+                                            value={actualYield} onChange={e => setActualYield(e.target.value)}
+                                            placeholder={produce.expected ? String(Number(produce.expected.toFixed(2))) : ''}
+                                            className={`${ui.input} h-12 tabular-nums`} />
+                                        <p className={`text-sm leading-6 ${ui.NEUTRAL}`}>ใส่เมื่อชั่งหรือตวงได้ไม่ตรงสูตร สต๊อกจะเพิ่มตามที่ได้จริง</p>
+                                    </div>
+                                ) : (
+                                    <button type="button" onClick={() => setShowActual(true)}
+                                        className={`min-h-[48px] -my-2 text-sm ${ui.MUTED} underline underline-offset-2 cursor-pointer hover:text-[var(--color-ink)]`}>
+                                        ชั่ง/ตวงได้ไม่ตรงสูตร
+                                    </button>
+                                ))}
+
+                                {baseIn && (blocker ? (
+                                    <div className={`rounded-md border ${ui.RULE} px-3 py-2`}>
+                                        <p className={`text-base leading-6 font-semibold ${ui.INK}`}>
+                                            {blocker === 'no_yield' ? 'ยังไม่ได้ตั้งว่า 1 สูตรได้เท่าไร จึงยังไม่ตัดวัตถุดิบ' : 'ยังไม่มีสูตร จึงยังไม่ตัดวัตถุดิบ'}
+                                        </p>
+                                        <p className={`text-sm leading-6 ${ui.MUTED}`}>บันทึกจำนวนที่ผลิตได้ตามปกติ</p>
+                                    </div>
+                                ) : recipe.status === 'loading' ? (
+                                    <p className={`text-sm leading-6 ${ui.NEUTRAL}`}>กำลังโหลดสูตร…</p>
+                                ) : deductions.length > 0 ? (
+                                    <div className={`rounded-md border ${ui.RULE}`}>
+                                        <p className={`px-3 py-2 text-base leading-6 font-semibold ${ui.INK} tabular-nums`}>
+                                            ตัดวัตถุดิบตามสูตร{produce.validPortions ? ` ${Number(produce.portions.toFixed(4)).toLocaleString('th-TH')} ${selectedUnit?.label || 'สูตร'}` : ` ต่อ 1 ${selectedUnit?.label || 'สูตร'}`}
+                                        </p>
+                                        <ul className={`border-t ${ui.RULE} divide-y divide-[var(--color-paper-3)]`}>
+                                            {deductions.map(d => (
+                                                <li key={d.item.id} className="px-3 py-2 grid grid-cols-[1fr_auto] gap-x-3 items-baseline text-base leading-6">
+                                                    <span className={`${ui.INK} min-w-0 break-words`}>{d.item.name}</span>
+                                                    <span className={`${ui.MUTED} tabular-nums whitespace-nowrap`}>-{fmtIng(d.item, d.qty)}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                ) : (
+                                    <p className={`text-sm leading-6 ${ui.MUTED}`}>บันทึกแล้วระบบจะตัดวัตถุดิบตามสูตรให้</p>
+                                ))}
                                 {mode === 'out' && (
                                     <div className="space-y-2">
                                         <span className={ui.label}>เหตุผล</span>
@@ -433,7 +546,7 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
                         <div className="rounded-md border border-[var(--brand-plum)] bg-[var(--color-plum-pale)] p-3 space-y-2" role="alert">
                             {evaluation.warnings.map(w => (
                                 <div key={w.code} className="space-y-2">
-                                    <p className="text-[13px] leading-5 font-semibold text-[var(--brand-plum)]">
+                                    <p className="text-base leading-6 font-semibold text-[var(--brand-plum)]">
                                         {w.message}
                                     </p>
                                     {w.fixUnitKey && unitOptions.some(o => o.key === w.fixUnitKey) && (
@@ -456,14 +569,14 @@ export default function AdjustmentModal({ item, initialMode = 'in', currentUser,
                     {/* Live Before -> After Equation Preview (for ALL 3 modes) */}
                     {evaluation.valid && (
                         <div className={`rounded-md border ${ui.RULE} ${ui.PAPER2} px-3 py-2.5 space-y-1`}>
-                            <div className={`text-xs ${ui.NEUTRAL}`}>
+                            <div className={`text-xs leading-5 ${ui.NEUTRAL}`}>
                                 สรุปยอดหลังบันทึก ({currentUser?.user_metadata?.full_name || 'พนักงาน'})
                             </div>
-                            <div className={`text-sm font-semibold tabular-nums ${ui.INK} flex flex-wrap items-baseline gap-x-2`}>
-                                <span className={ui.MUTED}>เดิม {fmtBase(evaluation.currentQty)}</span>
+                            <div className={`text-base leading-7 font-semibold tabular-nums ${ui.INK} flex flex-wrap items-baseline gap-x-2`}>
+                                <span className={`${ui.MUTED} font-medium`}>{mode === 'set' ? 'ในระบบ' : 'มีอยู่'} {fmtBase(evaluation.currentQty)}</span>
                                 <span className={ui.NEUTRAL}>→</span>
                                 <span className={evaluation.deltaQty < 0 ? 'text-[var(--brand-plum)]' : ui.INK}>
-                                    ใหม่ {fmtBase(evaluation.nextQty)}
+                                    {AFTER_WORD[mode]} {fmtBase(evaluation.nextQty)}
                                 </span>
                                 {Math.abs(evaluation.deltaQty) >= 0.0001 && (
                                     <span className={`text-xs font-medium ${evaluation.deltaQty < 0 ? 'text-[var(--brand-plum)]' : ui.MUTED}`}>

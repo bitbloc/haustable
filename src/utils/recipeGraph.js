@@ -211,6 +211,84 @@ export const getRecipeIssues = (item, rows = [], itemsById = new Map()) => {
     return issues;
 };
 
+/* ── Producing a stocked base ───────────────────────────────────────────────────────────────
+ * Same arithmetic as SQL produce_prep / stock_recipe_requirements, so the screen can say what
+ * will be deducted before the staff confirm.
+ */
+
+/** True for a base that is made in the shop and held as stock ("เบส"). */
+export const isStockedPrep = (item) =>
+    getItemType(item) === ITEM_TYPES.PREP && (item?.prep_mode || PREP_MODES.STOCKED) === PREP_MODES.STOCKED;
+
+/**
+ * What one production of `portions` adds, as RecipeLab's produce dialog words it.
+ * actualYield: what was really weighed / poured, in the base's usage unit ('' or null = as the recipe says).
+ * Returns { validPortions, validActual, perPortion, expected, added } (added in stock units = portions).
+ */
+export const produceOutcome = (item, portions, actualYield = null) => {
+    const portionsNum = parseFloat(portions);
+    const validPortions = Number.isFinite(portionsNum) && portionsNum > 0;
+    const perPortion = usagePerPortion(item);
+    const expected = validPortions ? perPortion * portionsNum : 0;
+    const actualNum = actualYield === '' || actualYield === null || actualYield === undefined ? null : parseFloat(actualYield);
+    const validActual = actualNum === null || (Number.isFinite(actualNum) && actualNum >= 0);
+    const added = validPortions ? (actualNum !== null && validActual ? actualNum / perPortion : portionsNum) : 0;
+    return { portions: validPortions ? portionsNum : 0, validPortions, actualYield: validActual ? actualNum : null, validActual, perPortion, expected, added };
+};
+
+/**
+ * Why produce_prep would refuse this base, or null when it can run:
+ * 'no_yield' (portion_yield_qty not set) or 'no_recipe' (no recipe rows).
+ */
+export const produceBlocker = (item, recipeRows = []) => {
+    if (!(num(item?.portion_yield_qty) > 0)) return 'no_yield';
+    if (!(recipeRows || []).some(r => r?.ingredient_id)) return 'no_recipe';
+    return null;
+};
+
+/**
+ * Stock taken off each shelf item for `usageQty` (usage unit) of `itemId`: raw items and stocked
+ * bases are taken directly, recipes and pass-through preps are opened into their ingredients.
+ * ctx: { itemsById: Map, rowsByParent: Map(parentId -> [{ ingredient_id, quantity }]) }
+ * Adds into `out` (Map id -> stock qty) and returns it.
+ */
+export const recipeRequirements = (itemId, usageQty, ctx, out = new Map(), depth = 0) => {
+    if (depth > 8) return out;
+    const item = ctx.itemsById.get(itemId);
+    const qty = num(usageQty);
+    if (!item || qty === 0) return out;
+    const type = getItemType(item);
+    if (type === ITEM_TYPES.RAW || isStockedPrep(item)) {
+        if (type === ITEM_TYPES.PREP && !(num(item.portion_yield_qty) > 0)) return out;
+        out.set(item.id, (out.get(item.id) || 0) + usageToStockQty(item, qty));
+        return out;
+    }
+    const perPortion = usagePerPortion(item) || 1;
+    for (const row of ctx.rowsByParent.get(item.id) || []) {
+        if (!row?.ingredient_id) continue;
+        recipeRequirements(row.ingredient_id, num(row.quantity) * qty / perPortion, ctx, out, depth + 1);
+    }
+    return out;
+};
+
+/**
+ * Raw ingredients (and stocked bases) a production of `portions` of `base` deducts:
+ * [{ item, qty }] in each item's counted unit, in recipe order.
+ */
+export const productionDeductions = (base, portions, ctx) => {
+    const p = num(portions);
+    if (!base || !(p > 0)) return [];
+    const out = new Map();
+    for (const row of ctx.rowsByParent.get(base.id) || []) {
+        if (!row?.ingredient_id) continue;
+        recipeRequirements(row.ingredient_id, num(row.quantity) * p, ctx, out, 1);
+    }
+    return [...out.entries()]
+        .filter(([id]) => id !== base.id)
+        .map(([id, qty]) => ({ item: ctx.itemsById.get(id), qty: Math.round(qty * 10000) / 10000 }))
+        .filter(l => l.item && l.qty > 0);
+};
+
 const CAPACITY_UNITS = new Set(['ml', 'g', 'l', 'kg']);
 
 /**

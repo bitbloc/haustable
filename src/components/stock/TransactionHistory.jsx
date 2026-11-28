@@ -8,7 +8,7 @@ import { reasonLabel, TX_FILTERS } from '../../utils/stockReports';
 const LIMIT = 200;
 const FILTERS = [
     { key: 'all', label: 'ทั้งหมด' },
-    { key: 'in', label: 'รับเข้า' },
+    { key: 'in', label: 'รับ / ผลิต' },
     { key: 'out', label: 'เบิกออก' },
     { key: 'count', label: 'ปรับตามนับ' }
 ];

@@ -192,10 +192,68 @@ export const defaultReconFilter = (rows = [], thresholds = DEFAULT_THRESHOLDS) =
     return 'all';
 };
 
+/* ── Stock added earlier (receipts and productions) ─────────────────────────────────────────
+ * Two phones can record the same delivery: the add tab shows the last add before anyone types,
+ * and the same amount again in the same shop day asks for a second press.
+ */
+
+/** Ledger reasons that add stock the way the add tab does. */
+export const ADD_REASONS = Object.freeze(['purchase', 'production_in']);
+
+const SAME_QTY_EPS = 0.001;
+
+/** stock_transactions rows -> adds, newest first: { qty, at, by, reason }. Removals and bad rows are dropped. */
+export const normalizeStockAdds = (rows = []) => (rows || [])
+    .map(r => ({
+        qty: Number(r?.quantity_change),
+        at: r?.created_at || null,
+        by: String(r?.performed_by || '').trim() || null,
+        reason: r?.reason || null
+    }))
+    .filter(a => Number.isFinite(a.qty) && a.qty > 0 && a.at && Number.isFinite(new Date(a.at).getTime()))
+    .sort((a, b) => new Date(b.at) - new Date(a.at));
+
+/** "15:26" in the shop's time zone. */
+export const shopTimeOf = (date) => new Intl.DateTimeFormat('en-GB', {
+    timeZone: SHOP_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+}).format(new Date(date));
+
+/** When something happened, said by the calendar in Bangkok: "วันนี้ 15:26", "เมื่อวาน 09:10", "26 พ.ย. 18:02". */
+export const whenLabel = (at, now = new Date()) => {
+    const d = new Date(at);
+    const day = shopClock(d).ymd;
+    const today = shopClock(new Date(now)).ymd;
+    const time = shopTimeOf(d);
+    if (day === today) return `วันนี้ ${time}`;
+    if (day === shiftYmd(today, -1)) return `เมื่อวาน ${time}`;
+    const date = d.toLocaleDateString('th-TH', { timeZone: SHOP_TIMEZONE, day: 'numeric', month: 'short' });
+    return `${date} ${time}`;
+};
+
+/** The newest add within `days` days of `now`, or null. */
+export const latestStockAdd = (adds = [], now = new Date(), days = 7) => {
+    const since = new Date(now).getTime() - days * 24 * 60 * 60 * 1000;
+    return adds.find(a => new Date(a.at).getTime() >= since && new Date(a.at).getTime() <= new Date(now).getTime() + 60000) || null;
+};
+
+/** An add of exactly `qty` (stock units) recorded in the same shop day as `now`, or null. */
+export const findSameDayAdd = (adds = [], qty, now = new Date()) => {
+    const n = Number(qty);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    const today = shopDayOf(new Date(now));
+    return adds.find(a => Math.abs(a.qty - n) < SAME_QTY_EPS && shopDayOf(new Date(a.at)) === today) || null;
+};
+
 /**
  * Evaluate a pending stock adjustment (in / out / set) before saving:
  * computes the exact resulting balance and catches common shop-floor mistakes
- * (typing grams in kg, extreme 5x+ jumps, or counting equal to a just-received qty).
+ * (typing grams in kg, extreme 5x+ jumps, counting equal to a just-received qty,
+ * or adding the same amount someone already added this shop day).
+ *
+ * recentAdds  normalizeStockAdds() rows for this item, read fresh when the modal opens
+ * inQty       for mode 'in': the stock-unit amount the save will add, when it is not
+ *             amount x unit (a production with a measured yield)
+ * formatQty   (qty) -> words for a stock quantity, used in messages
  */
 export function evaluateStockAdjustment({
     item,
@@ -203,7 +261,11 @@ export function evaluateStockAdjustment({
     amount = '',
     selectedUnit = null,
     partialAmount = 0,
-    recentPurchase = null
+    recentPurchase = null,
+    recentAdds = [],
+    inQty = null,
+    now = new Date(),
+    formatQty = null
 } = {}) {
     const currentQty = Math.max(0, Number(item?.current_quantity) || 0);
     const trimmed = String(amount ?? '').trim();
@@ -221,7 +283,8 @@ export function evaluateStockAdjustment({
         nextQty = Math.max(0, Number((rawNum * factor + opened).toFixed(4)));
         deltaQty = Number((nextQty - currentQty).toFixed(4));
     } else if (mode === 'in') {
-        deltaQty = Number((rawNum * factor).toFixed(4));
+        const override = Number(inQty);
+        deltaQty = Number((inQty !== null && inQty !== undefined && Number.isFinite(override) && override >= 0 ? override : rawNum * factor).toFixed(4));
         nextQty = Number((currentQty + deltaQty).toFixed(4));
     } else {
         deltaQty = -Number((rawNum * factor).toFixed(4));
@@ -266,8 +329,21 @@ export function evaluateStockAdjustment({
         warnings.push({
             code: 'recent_purchase_overwrite',
             severity: 'medium',
-            message: 'เพิ่งรับเข้าจำนวนเท่านี้เมื่อสักครู่ ยอดตรวจนับต้องรวมของเดิมที่มีอยู่ในคลังด้วย'
+            message: `เพิ่ง${recentPurchase.reason === 'production_in' ? 'ผลิต' : 'รับเข้า'}จำนวนเท่านี้เมื่อสักครู่ ยอดตรวจนับต้องรวมของเดิมที่มีอยู่ในคลังด้วย`
         });
+    }
+
+    if (mode === 'in') {
+        const dup = findSameDayAdd(recentAdds, deltaQty, now);
+        if (dup) {
+            const words = formatQty ? formatQty(dup.qty) : `${Number(dup.qty.toFixed(2)).toLocaleString('th-TH')} ${displayUnit(item?.unit || item?.pack_unit)}`.trim();
+            const verb = dup.reason === 'production_in' ? 'ผลิต' : 'รับเข้า';
+            warnings.push({
+                code: 'duplicate_receive',
+                severity: 'high',
+                message: `${whenLabel(dup.at, now)} ${dup.by || 'พนักงาน'} ${verb} ${words} ไปแล้ว ถ้าเป็นอีกรอบจริง กดยืนยันอีกครั้ง`
+            });
+        }
     }
 
     return { valid: true, currentQty, nextQty, deltaQty, warnings };
