@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import {
     getItemType, isMadeItem, isStockedItem, hasPortionYield, usagePerPortion,
-    buildLiveCostResolver, getRecipeIssues, ITEM_TYPES, PREP_MODES
+    buildLiveCostResolver, getRecipeIssues, ITEM_TYPES, PREP_MODES, produceOutcome
 } from '../../utils/recipeGraph';
 import { 
     ArrowLeft, RefreshCw, Plus, Search, Trash2, Check, X, 
@@ -199,13 +199,9 @@ function ProduceModal({ item, onClose, onDone }) {
     const [actualYield, setActualYield] = useState('');
     const [saving, setSaving] = useState(false);
 
+    const { validPortions, validActual, perPortion, expected, added } = produceOutcome(item, portions, actualYield);
     const portionsNum = parseFloat(portions);
-    const validPortions = Number.isFinite(portionsNum) && portionsNum > 0;
-    const perPortion = usagePerPortion(item);
-    const expected = validPortions ? perPortion * portionsNum : 0;
     const actualNum = actualYield === '' ? null : parseFloat(actualYield);
-    const validActual = actualNum === null || (Number.isFinite(actualNum) && actualNum >= 0);
-    const added = validPortions ? (actualNum !== null && validActual ? actualNum / perPortion : portionsNum) : 0;
 
     const handleSubmit = async (e) => {
         e.preventDefault();

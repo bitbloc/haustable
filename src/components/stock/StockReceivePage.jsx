@@ -4,7 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { supabase } from '../../lib/supabaseClient';
 import { logStaffActivity } from '../../utils/auditLogger';
-import { displayUnit, addDays, shopDayOf } from '../../utils/stockCount';
+import { displayUnit, addDays, shopDayOf, normalizeStockAdds, shopTimeOf, qtyInWords, ADD_REASONS, SHOP_DAY_CUTOFF_HOUR } from '../../utils/stockCount';
+import { isStockedPrep } from '../../utils/recipeGraph';
+import { packCapacity } from '../../utils/stockUtils';
 import { buildBarcodeIndex, resolveScan, createScanGate, normalizeBarcode } from '../../utils/stockBarcode';
 import { linkBarcodeToItem } from '../../utils/stockBarcodeLink';
 import { validateReceiveLines, priceChange, expenseProblem, countUnitCost } from '../../utils/stockReceiving';
@@ -52,6 +54,10 @@ export default function StockReceivePage() {
     const pill = reduceMotion ? { duration: 0 } : { duration: 0.22, ease: EASE };
     const saved = useMemo(() => readDraft(), []);
     const [items, setItems] = useState([]);
+    // Bases made in the shop are produced ("ผลิต" on the stock page), never bought: kept only to
+    // say so when one of their labels is scanned here
+    const [bases, setBases] = useState([]);
+    const [addsToday, setAddsToday] = useState({});
     const [extraBarcodes, setExtraBarcodes] = useState([]);
     const [loading, setLoading] = useState(true);
     const [user, setUser] = useState(null);
@@ -87,21 +93,55 @@ export default function StockReceivePage() {
                 .gte('expense_date', since).order('expense_date', { ascending: false }).limit(40)
         ]).then(([it, bc, ex]) => {
             if (it.error) throw it.error;
-            setItems((it.data || []).filter(i => (i.item_type ?? 'raw') === 'raw' || (i.item_type === 'prep' && (i.prep_mode ?? 'stocked') === 'stocked')));
+            const all = it.data || [];
+            const raw = all.filter(i => (i.item_type ?? 'raw') === 'raw');
+            const made = all.filter(isStockedPrep);
+            setItems(raw);
+            setBases(made);
             setExtraBarcodes(bc.error ? [] : (bc.data || []));
             setRecentExpenses(ex.error ? [] : (ex.data || []));
+            // A draft saved before bases left this page may still hold one
+            const madeIds = new Set(made.map(i => i.id));
+            setLines(prev => {
+                const kept = prev.filter(l => !madeIds.has(l.stockItemId));
+                if (kept.length !== prev.length) toast.info('เอาเบสออกจากร่างแล้ว เบสบันทึกที่ปุ่ม "ผลิต" ในหน้าคลัง');
+                return kept.length !== prev.length ? kept : prev;
+            });
         }).catch(err => {
             console.error(err);
             toast.error('โหลดรายการสต๊อกไม่สำเร็จ');
         }).finally(() => setLoading(false));
     }, []);
 
+    const lineIds = useMemo(() => [...new Set(lines.map(l => l.stockItemId))].sort().join(','), [lines]);
+    useEffect(() => {
+        if (!lineIds) return;
+        let cancelled = false;
+        const startIso = new Date(`${shopDayOf(new Date())}T${String(SHOP_DAY_CUTOFF_HOUR).padStart(2, '0')}:00:00+07:00`).toISOString();
+        supabase.from('stock_transactions')
+            .select('stock_item_id, quantity_change, created_at, performed_by, reason')
+            .in('stock_item_id', lineIds.split(','))
+            .in('reason', ADD_REASONS)
+            .gt('quantity_change', 0)
+            .gte('created_at', startIso)
+            .order('created_at', { ascending: false })
+            .limit(200)
+            .then(({ data, error }) => {
+                if (cancelled || error) return;
+                const byItem = {};
+                for (const r of data || []) (byItem[r.stock_item_id] ||= []).push(r);
+                setAddsToday(Object.fromEntries(Object.entries(byItem).map(([id, rows]) => [id, normalizeStockAdds(rows)])));
+            });
+        return () => { cancelled = true; };
+    }, [lineIds, result]);
+
     useEffect(() => {
         if (!result) writeDraft({ vendor, note, lines, expenseMode, payment, vatIncluded, clientRef });
     }, [vendor, note, lines, expenseMode, payment, vatIncluded, clientRef, result]);
 
     const itemsById = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
-    const barcodeIndex = useMemo(() => buildBarcodeIndex(items, extraBarcodes), [items, extraBarcodes]);
+    const basesById = useMemo(() => new Map(bases.map(i => [i.id, i])), [bases]);
+    const barcodeIndex = useMemo(() => buildBarcodeIndex([...items, ...bases], extraBarcodes), [items, bases, extraBarcodes]);
     const check = useMemo(() => validateReceiveLines(lines), [lines]);
     const problem = expenseProblem(expenseMode, check, linkedExpenseId);
 
@@ -110,6 +150,11 @@ export default function StockReceivePage() {
         if (!q) return [];
         return items.filter(i => i.name.toLowerCase().includes(q)).slice(0, 8);
     }, [items, search]);
+    const baseMatches = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return [];
+        return bases.filter(i => i.name.toLowerCase().includes(q)).slice(0, 3).map(i => i.name);
+    }, [bases, search]);
 
     const updateLine = (key, patch) => {
         setLines(prev => prev.map(l => (l.key === key ? { ...l, ...patch } : l)));
@@ -132,8 +177,10 @@ export default function StockReceivePage() {
         const code = String(text || '').trim();
         const fresh = code && gateRef.current.accept(normalizeBarcode(code) || code);
         if (!fresh || unknownRef.current) return;
-        const hit = resolveScan(barcodeIndex, code, new Set(itemsById.keys()));
-        if (hit.itemId) {
+        const hit = resolveScan(barcodeIndex, code, new Set([...itemsById.keys(), ...basesById.keys()]));
+        if (hit.itemId && basesById.has(hit.itemId)) {
+            setScanStatus(`${basesById.get(hit.itemId).name} เป็นเบสที่ทำในร้าน บันทึกที่ปุ่ม "ผลิต" ในหน้าคลัง`);
+        } else if (hit.itemId) {
             addItem(hit.itemId, hit.perScan, true);
             setScanStatus(`+${hit.perScan} ${itemsById.get(hit.itemId)?.name || ''}`);
             try { navigator.vibrate?.(35); } catch { /* iPhone */ }
@@ -141,7 +188,7 @@ export default function StockReceivePage() {
             setScanStatus(hit.isLabel ? 'ป้ายนี้เป็นของรายการที่รับเข้าไม่ได้' : `ยังไม่รู้จัก ${hit.code}`);
             if (!hit.isLabel) setUnknownCode(hit.code);
         }
-    }, [barcodeIndex, itemsById, addItem]);
+    }, [barcodeIndex, itemsById, basesById, addItem]);
 
     const performedBy = user?.user_metadata?.full_name || user?.email || 'Staff';
 
@@ -302,7 +349,12 @@ export default function StockReceivePage() {
                                 </motion.ul>
                             )}
                             </AnimatePresence>
-                            {search.trim() && matches.length === 0 && !loading && <p className={`text-[14px] ${NEUTRAL}`}>ไม่พบวัตถุดิบชื่อนี้</p>}
+                            {baseMatches.length > 0 && (
+                                <p className={`text-[14px] leading-6 ${MUTED}`}>
+                                    {baseMatches.join(', ')} เป็นเบสที่ทำในร้าน ไม่ต้องรับเข้า บันทึกที่ปุ่ม "ผลิต" ในหน้าคลัง
+                                </p>
+                            )}
+                            {search.trim() && matches.length === 0 && baseMatches.length === 0 && !loading && <p className={`text-[14px] ${NEUTRAL}`}>ไม่พบวัตถุดิบชื่อนี้</p>}
                         </section>
 
                         {scanning && (
@@ -361,6 +413,13 @@ export default function StockReceivePage() {
                                             )}
                                             {!change && item && countUnitCost(item) > 0 && (
                                                 <span className={`block text-[12px] leading-5 ${NEUTRAL}`}>ราคาทุนเดิม ฿{countUnitCost(item).toFixed(2)}/{u}</span>
+                                            )}
+                                            {item && addsToday[item.id]?.length > 0 && (
+                                                <p className={`text-[14px] leading-6 ${MUTED}`}>
+                                                    <span className={`font-semibold ${INK}`}>วันนี้รับแล้ว</span>{' '}
+                                                    {addsToday[item.id].slice(0, 2).map(a => `${shopTimeOf(a.at)} · ${qtyInWords(item, a.qty, packCapacity(item))} · ${a.by || 'พนักงาน'}`).join(', ')}
+                                                    {addsToday[item.id].length > 2 ? ` และอีก ${addsToday[item.id].length - 2} ครั้ง` : ''}
+                                                </p>
                                             )}
                                             {err && <p className={`text-[12px] font-bold ${ACCENT}`}>{err}</p>}
                                         </motion.li>

@@ -9,6 +9,7 @@ import { stockHealth } from './utils/stockHealth';
 import { buildStockPriorityQueue } from './utils/stockReports';
 import { logStaffActivity } from './utils/auditLogger';
 import { postStockMovement, recordSpotCount, STOCK_REASONS } from './utils/stockLedger';
+import { producePrep } from './utils/prepProduction';
 
 // Per-glass recipes and templates live in stock_items for costing but are never counted.
 // Only hidden once the database marks them explicitly, so nothing disappears before that.
@@ -226,7 +227,77 @@ export default function StockPage() {
         };
     }, []);
 
+    // A base ("เบส") made in the shop: produce_prep adds it and deducts its raw ingredients by
+    // recipe in one transaction. A base without a recipe or yield is still recorded (as a plain
+    // production movement) so shop work is never blocked; the staff were told nothing is deducted.
+    const handleProduce = async (itemId, addedQty, meta = {}) => {
+        pendingAdjustIds.current.add(itemId);
+        const targetItem = items.find(i => i.id === itemId);
+        const name = targetItem?.name || 'เบส';
+        const unitWord = displayUnit(targetItem?.unit) || 'สูตร';
+        try {
+            const performedBy = currentUser?.user_metadata?.full_name || currentUser?.email || 'Staff';
+            const portions = Number(meta.portions) || Number(addedQty);
+            let deducted = false;
+            let added = Number(Number(addedQty).toFixed(4));
+            let ingredients = [];
+            let productionId = null;
+
+            const viaRpc = meta.viaRecipe
+                ? await producePrep({ itemId, portions, actualYield: meta.actualYield ?? null, performedBy })
+                : null;
+            if (viaRpc?.ok) {
+                deducted = true;
+                added = Number(viaRpc.data?.added ?? added);
+                ingredients = viaRpc.data?.ingredients || [];
+                productionId = viaRpc.data?.production_id || null;
+            } else if (viaRpc && !viaRpc.refused) {
+                throw viaRpc.error;
+            } else {
+                const note = meta.note || `ผลิต ${portions} ${unitWord} (ยังไม่มีสูตร ไม่ได้ตัดวัตถุดิบ)`;
+                const ledger = await postStockMovement({
+                    itemId, mode: 'delta', quantity: added, reason: STOCK_REASONS.PRODUCTION_IN, performedBy, note
+                });
+                if (!ledger.ok) throw ledger.error;
+                if (viaRpc?.refused) toast.warning('ระบบยังตัดวัตถุดิบของเบสนี้ไม่ได้ จึงบันทึกเฉพาะจำนวนที่ผลิต');
+            }
+
+            logStaffActivity('stock', 'prep_production', {
+                staffName: performedBy,
+                amount: portions,
+                reason: `ผลิต: ${name} ${portions} ${unitWord}${deducted ? '' : ' (ไม่ได้ตัดวัตถุดิบ)'}`,
+                metadata: {
+                    module: 'stock',
+                    item_id: itemId,
+                    item_name: name,
+                    portions,
+                    actual_yield: meta.actualYield ?? null,
+                    added,
+                    deducted,
+                    production_id: productionId,
+                    ingredients
+                }
+            });
+
+            // The base and every ingredient changed: read them back rather than wait for realtime
+            const ids = [itemId, ...ingredients.map(l => l.stock_item_id).filter(Boolean)];
+            const { data: fresh } = await supabase.from('stock_items').select('*').in('id', ids);
+            if (fresh?.length) {
+                const byId = new Map(fresh.map(r => [r.id, r]));
+                setItems(prev => prev.map(i => byId.get(i.id) || i));
+            }
+            toast.success(`ผลิต ${name} +${Number(added.toFixed(2)).toLocaleString('th-TH')} ${unitWord}${deducted ? ' ตัดวัตถุดิบตามสูตรแล้ว' : ''}`);
+        } catch (err) {
+            toast.error('บันทึกการผลิตไม่สำเร็จ: ' + (err?.message || 'ไม่ทราบสาเหตุ'));
+            console.error(err);
+            fetchItems();
+        } finally {
+            pendingAdjustIds.current.delete(itemId);
+        }
+    };
+
     const handleAdjustment = async (itemId, changeAmount, type, meta = {}) => {
+        if (type === 'produce') return handleProduce(itemId, changeAmount, meta);
         const roundedChange = Number(Number(changeAmount).toFixed(4));
 
         // Mark this item as pending (realtime subscription will skip it)
@@ -411,6 +482,7 @@ export default function StockPage() {
                     created_at, 
                     quantity_change, 
                     transaction_type,
+                    reason,
                     performed_by,
                     stock_items ( name, unit, pack_unit, pack_size, item_type, current_quantity, min_stock_threshold, reorder_point, usage_unit, conversion_factor )
                 `)
@@ -443,9 +515,9 @@ export default function StockPage() {
                             types: new Set()
                         };
                     }
-                    if (tx.transaction_type) {
-                        itemMap[itemName].types.add(tx.transaction_type);
-                    }
+                    // A base made in the shop reads as produced, its ingredients as used for it
+                    const kind = tx.reason === 'production_in' ? 'produce' : tx.reason === 'production_out' ? 'produce_use' : tx.transaction_type;
+                    if (kind) itemMap[itemName].types.add(kind);
                 }
                 if (tx.performed_by) performers.add(tx.performed_by);
             });
@@ -490,6 +562,8 @@ export default function StockPage() {
 
                 // Map Action Types
                 const actionLabels = Array.from(types).map(t => {
+                    if (t === 'produce') return 'ผลิต';
+                    if (t === 'produce_use') return 'ใช้ผลิต';
                     if (t === 'in') return 'รับเข้า';
                     if (t === 'out') return 'เบิกออก';
                     if (t === 'set') return 'ปรับยอด';
