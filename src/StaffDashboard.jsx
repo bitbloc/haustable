@@ -38,7 +38,10 @@ const stamp = (iso) => {
 
 const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
 
-const stockVerb = (t) => (t.transaction_type === 'set' ? 'ปรับยอด' : Number(t.quantity_change) > 0 ? 'รับเข้า' : 'ใช้');
+const stockVerb = (t) => (t.transaction_type === 'set' ? 'ปรับยอด'
+    : t.reason === 'production_in' ? 'ผลิต'
+        : t.reason === 'production_out' ? 'ใช้ผลิต'
+            : Number(t.quantity_change) > 0 ? 'รับเข้า' : 'ใช้');
 
 function Figure({ loading, hot, signal, children }) {
     if (loading) return <span className="sd-bar sd-bar--figure" aria-hidden="true" />;

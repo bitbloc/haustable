@@ -176,6 +176,9 @@
 .sp-cta__label { font-size: 16px; line-height: 1.5; font-weight: 600; white-space: nowrap; }
 .sp-cta__hint { font-size: 12px; color: var(--sp-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .sp-cta--ink .sp-cta__hint { color: var(--dark-muted); }
+/* A daily quick action under the board (full width, so the status grid keeps its height): one row, secondary look */
+.sp-cta.sp-cta--row { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; }
+.sp-cta--row .sp-cta__hint { min-width: 0; text-align: right; }
 
 /* ── Smart Priority Strip (shadow-mode active items to check / restock) ── */
 .sp-priority-wrap { padding-bottom: 16px; }
@@ -398,6 +401,24 @@
 }
 .sc-status--out { background: var(--sp-accent-pale); border-color: var(--sp-accent); color: var(--sp-accent-ink); }
 .sc-status--low { background: var(--sp-card); border-color: var(--sp-accent); color: var(--sp-accent-ink); }
+
+/* Live deduction: the balance moves with sales (text tag, no icon) */
+.sc-live {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--sp-accent);
+  border-radius: var(--sp-r-chip);
+  background: var(--sp-card);
+  color: var(--sp-accent-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sc-name .sc-live { margin-top: 4px; }
 
 /* ── Card ── */
 .sc-card {

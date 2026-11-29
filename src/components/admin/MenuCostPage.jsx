@@ -1,11 +1,14 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · macrostructure: Workbench · theme: Atelier (Thai Modern OKLCH) */
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../lib/supabaseClient';
+import { fetchAllRows } from '../../utils/fetchAllRows';
 import { fetchAndSortMenu } from '../../utils/menuHelper';
-import { calculateRecipeCost } from '../../utils/costUtils';
+import { calculateRealUnitCost, calculateRecipeCost } from '../../utils/costUtils';
 import { buildLiveCostResolver } from '../../utils/recipeGraph';
+import { componentsBySet, setComponentsCost } from '../../utils/setComponents';
 import RecipeReadinessPanel from './RecipeReadinessPanel';
 import RecipeUnitCheckPanel from './RecipeUnitCheckPanel';
+import CostAnomalyPanel from './CostAnomalyPanel';
 import { useNavigate } from 'react-router-dom';
 import RecipeBuilder from '../recipes/RecipeBuilder';
 import './MenuCostPage.css';
@@ -47,14 +50,16 @@ export default function MenuCostPage({ isEmbedded = false, onOpenMethod = null }
             }
 
             // 3. Fetch All Recipe Links (bulk calculation)
-            const { data: recipeLinks, error: recipeErr } = await supabase
+            // Paged: a plain select stops at 1000 rows and menus past that showed "รอผูกสูตร".
+            const { data: recipeLinks, error: recipeErr } = await fetchAllRows(() => supabase
                 .from('recipe_ingredients')
                 .select(`
                     *,
                     ingredient:stock_items!recipe_ingredients_ingredient_id_fkey (
                         id, name, cost_price, pack_size, pack_unit, usage_unit, conversion_factor, yield_percent
                     )
-                `);
+                `)
+                .not('parent_menu_item_id', 'is', null));
 
             if (recipeErr) {
                 console.error('Error fetching recipe ingredients:', recipeErr);
@@ -64,11 +69,24 @@ export default function MenuCostPage({ isEmbedded = false, onOpenMethod = null }
             // today's prices instead of the cost saved when their recipe was last edited.
             const [{ data: allStock }, { data: nestedRows }] = await Promise.all([
                 supabase.from('stock_items').select('*'),
-                supabase.from('recipe_ingredients')
+                fetchAllRows(() => supabase.from('recipe_ingredients')
                     .select('parent_stock_item_id, ingredient_id, quantity')
-                    .not('parent_stock_item_id', 'is', null)
+                    .not('parent_stock_item_id', 'is', null))
             ]);
             const liveCost = buildLiveCostResolver(allStock || [], nestedRows || []);
+
+            // Set menus are made of other menus: their cost is those menus' recipes, plus the
+            // option choices the set fixes on them. A failed read leaves sets without a cost
+            // rather than the whole page empty.
+            const { data: setRows, error: setErr } = await supabase.from('menu_set_components').select('*');
+            if (setErr) console.warn('Could not load menu_set_components:', setErr);
+            const setsByMenu = componentsBySet(setRows || []);
+            const fixedChoiceIds = [...new Set((setRows || []).flatMap(r => r.choice_ids || []))];
+            const { data: fixedRules } = fixedChoiceIds.length
+                ? await supabase.from('option_choice_ingredients').select('*').in('choice_id', fixedChoiceIds)
+                : { data: [] };
+            const unitCostOf = (id) => calculateRealUnitCost(liveCost.getItem(id));
+            const menuNames = new Map((data || []).map(m => [String(m.id), m.name]));
 
             // 4. Map Recipe to Menu ID
             const recipesByMenu = {};
@@ -108,8 +126,23 @@ export default function MenuCostPage({ isEmbedded = false, onOpenMethod = null }
                     { qFactorPercent: 0 }
                 );
 
-                const cost = breakdown.totalCost;
-                const takeawayExtraCost = takeawayBreakdown.totalCost;
+                const components = setsByMenu[String(item.id)] || [];
+                const inSet = setComponentsCost(components, {
+                    recipeRowsByMenu: recipesByMenu,
+                    ruleRows: fixedRules || [],
+                    unitCostOf
+                });
+                const setLines = inSet.lines.map(line => ({
+                    id: `menu_${line.menuId}`,
+                    name: menuNames.get(String(line.menuId)) || `เมนู #${line.menuId}`,
+                    qty: line.quantity,
+                    unit: 'ที่',
+                    unitCost: line.unitCost,
+                    total: line.total
+                }));
+
+                const cost = breakdown.totalCost + inSet.cost * (1 + (Number(item.q_factor_percent) || 0) / 100);
+                const takeawayExtraCost = takeawayBreakdown.totalCost + inSet.takeawayExtraCost;
                 const price = Number(item.price) || 0;
                 const profit = price - cost;
                 const margin = price > 0 ? (profit / price) * 100 : 0;
@@ -122,8 +155,10 @@ export default function MenuCostPage({ isEmbedded = false, onOpenMethod = null }
                     profit,
                     margin,
                     costPercent,
-                    ingredientCount: ingredients.length,
-                    hasRecipe: ingredients.length > 0
+                    costLines: [...breakdown.ingredients, ...setLines],
+                    ingredientCount: ingredients.length + components.length,
+                    isSet: components.length > 0,
+                    hasRecipe: ingredients.length > 0 || components.length > 0
                 };
             });
 
@@ -431,6 +466,14 @@ export default function MenuCostPage({ isEmbedded = false, onOpenMethod = null }
                         if (menu) handleOpenRecipe(menu);
                     }}
                     onFixed={() => loadData(false)}
+                />
+
+                <CostAnomalyPanel
+                    menuItems={menuItems}
+                    onOpenRecipe={(m) => {
+                        const menu = menuItems.find(x => x.id === m.id);
+                        if (menu) handleOpenRecipe(menu);
+                    }}
                 />
 
                 {/* 4 Strategic F&B KPI Cards (Dieter Rams Tabular Structure) */}
@@ -809,7 +852,7 @@ export default function MenuCostPage({ isEmbedded = false, onOpenMethod = null }
                                                                 )}
                                                                 {item.hasRecipe && (
                                                                     <span className="text-xs text-[var(--color-neutral)]">
-                                                                        {item.ingredientCount} วัตถุดิบ
+                                                                        {item.isSet ? `เซต ${item.ingredientCount} รายการ` : `${item.ingredientCount} วัตถุดิบ`}
                                                                     </span>
                                                                 )}
                                                             </div>

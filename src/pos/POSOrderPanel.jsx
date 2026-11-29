@@ -15,6 +15,7 @@ import { getBookingSplitRounds, getSplitTotalPaid } from '../utils/splitPaymentH
 import { stopStaffCallLoop } from '../utils/audioHelper';
 import { clearTableStaffCalls } from '../utils/tableStaffCalls';
 import { sendTrackingBroadcast, sendPOSBroadcast } from '../utils/realtimeNotifier';
+import { isLinemanBooking, linemanBillTitle, linemanContactName, LINEMAN_NOTE_TH } from '../utils/linemanHelper';
 
 const STAMP_PUNCHCARD_SLOTS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
@@ -40,7 +41,8 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
     onRemoveRewardItem,
     onAddEmergencyItem,
     onOpenMenu,
-    onUpdateDiscount
+    onUpdateDiscount,
+    onCloseLineman
 }) {
     const [showEditPaxModal, setShowEditPaxModal] = React.useState(false);
     const [showEmergencyModal, setShowEmergencyModal] = React.useState(false);
@@ -868,7 +870,10 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
     // Clear logic to distinguish between PAID IN FULL (ชำระแล้ว/โอนชำระครบแล้ว) vs PARTIAL DEPOSIT (มัดจำ)
     const bStatus = (booking?.status || '').toLowerCase();
     const isStatusCompleted = bStatus === 'completed' || bStatus === 'paid' || bStatus === 'success';
-    const isLineman = (booking?.source || '').toLowerCase() === 'lineman' || (booking?.staff_remark || '').toLowerCase().includes('lineman');
+    // LINE MAN bill (draft or saved): lines at ฿0, no money anywhere on this panel, closes through its own action
+    const isLinemanBill = Boolean(order?.lineman) || isLinemanBooking(booking);
+    const linemanTitle = order?.lineman ? linemanContactName(order.lineman.code) : (isLinemanBill ? linemanBillTitle(booking) : '');
+    const isLineman = isLinemanBill;
     const isAmountFullyCovered = netTotalWithTax > 0 && totalPaidAmount >= netTotalWithTax;
     const isDbFullyCovered = (Number(booking?.total_amount) || 0) > 0 && (Number(booking?.deposit_amount) || 0) >= (Number(booking?.total_amount) || 0) && remainingDue === 0;
 
@@ -975,6 +980,10 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
 
     const computeCurrentCFDPayload = React.useCallback(() => {
         const totalDiscountValue = memberDiscount + promoDiscount + manualDiscount + xhausDiscount + rewardDiscount + freeDrinkDiscount;
+        // A LINE MAN bill is internal: the customer display stays idle (no cart, no ฿0 receipt)
+        if (isLinemanBill) {
+            return { type: 'IDLE' };
+        }
         if (activeModal === 'checkout') {
             if (paymentMethod === 'qr') {
                 return {
@@ -1043,7 +1052,7 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
         } else {
             return { type: 'IDLE' };
         }
-    }, [activeModal, paymentMethod, order.items, order.customer, order.table, subtotal, memberDiscount, promoDiscount, manualDiscount, xhausDiscount, rewardDiscount, freeDrinkDiscount, tax, total, enrichedMemberProfile, booking, cashReceivedInput, storePromptpayId, useFreeDrinkQuota, xhausToRedeem]);
+    }, [isLinemanBill, activeModal, paymentMethod, order.items, order.customer, order.table, subtotal, memberDiscount, promoDiscount, manualDiscount, xhausDiscount, rewardDiscount, freeDrinkDiscount, tax, total, enrichedMemberProfile, booking, cashReceivedInput, storePromptpayId, useFreeDrinkQuota, xhausToRedeem]);
 
     const lastBroadcastMsgRef = React.useRef('');
     const cfdDebounceTimerRef = React.useRef(null);
@@ -1189,7 +1198,7 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                     </div>
                     <div className="flex items-center gap-2 mt-0.5">
                         <p className="text-[10px] text-[var(--color-neutral)] font-bold font-mono uppercase tracking-tight">
-                            {order.table ? `TABLE: ${order.table.table_name}` : 'ออเดอร์กลับบ้าน (TAKEAWAY)'}
+                            {order.table ? `TABLE: ${order.table.table_name}` : (isLinemanBill ? linemanTitle : 'ออเดอร์กลับบ้าน (TAKEAWAY)')}
                         </p>
                         {booking && order.table && (
                             <button
@@ -1382,8 +1391,16 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 </div>
             )}
 
+            {/* LINE MAN: one-line note instead of the member strip (no members, points, vouchers or discounts) */}
+            {isLinemanBill && (
+                <div className="px-4 py-2 shrink-0 bg-plum text-cream flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span className="font-mono text-base leading-[1.6] uppercase">{linemanTitle}</span>
+                    <span className="text-base leading-[1.6] font-semibold whitespace-nowrap">{LINEMAN_NOTE_TH}</span>
+                </div>
+            )}
+
             {/* Customer CRM Summary Header - Ultra-Compact Rams Cellular Layout */}
-            <div className="px-3 py-2 shrink-0 border-b border-[#D1D1CD]/60 bg-[#F7F7F5] touch-manipulation select-none">
+            <div className={`px-3 py-2 shrink-0 border-b border-[#D1D1CD]/60 bg-[#F7F7F5] touch-manipulation select-none ${isLinemanBill ? 'hidden' : ''}`}>
                 {memberMetrics ? (
                     <div className="space-y-1.5">
                         {/* Row 1: Identity & Quick Open */}
@@ -1559,8 +1576,47 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 )}
             </div>
 
+            {/* LINE MAN summary: no money, one charcoal primary (send to kitchen, then close) */}
+            {isLinemanBill && (
+                <div className="border-t border-[var(--color-rule)] bg-[var(--color-paper)] shrink-0 select-none touch-manipulation">
+                    <div className="px-4 py-3 flex items-baseline justify-between gap-3 border-b border-[var(--color-rule)]">
+                        <span className="text-base leading-[1.6] text-[var(--color-muted)]">รายการ</span>
+                        <span className="font-mono text-2xl leading-[1.5] text-[var(--color-ink)]">
+                            {order.items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)} ชิ้น
+                        </span>
+                    </div>
+                    {booking?.status === 'completed' ? (
+                        <button
+                            type="button"
+                            onClick={onClear}
+                            className="w-full min-h-[56px] bg-action hover:bg-action-hover text-cream text-base font-semibold leading-[1.5] transition-colors duration-150 cursor-pointer"
+                        >
+                            ปิดบิล LINE MAN แล้ว · กลับหน้าโต๊ะ
+                        </button>
+                    ) : hasNewItems || !booking ? (
+                        <button
+                            type="button"
+                            disabled={isSubmitting || order.items.length === 0}
+                            onClick={() => !isSubmitting && onOpenSlip && onOpenSlip('kitchen')}
+                            className="w-full min-h-[56px] bg-action hover:bg-action-hover text-cream text-base font-semibold leading-[1.5] transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isSubmitting ? 'กำลังบันทึก' : 'บันทึกรายการ (ตัดสต๊อก)'}
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() => !isSubmitting && onCloseLineman && onCloseLineman()}
+                            className="w-full min-h-[56px] bg-action hover:bg-action-hover text-cream text-base font-semibold leading-[1.5] transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isSubmitting ? 'กำลังปิดบิล' : 'ปิดบิล LINE MAN'}
+                        </button>
+                    )}
+                </div>
+            )}
+
             {/* Summary & Checkout */}
-            <div className="p-4 bg-[#EBEBE9] border-t border-[#D1D1CD] space-y-3 shrink-0 select-none touch-manipulation">
+            <div className={`p-4 bg-[#EBEBE9] border-t border-[#D1D1CD] space-y-3 shrink-0 select-none touch-manipulation ${isLinemanBill ? 'hidden' : ''}`}>
                 <div className="space-y-1.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--color-neutral)]">
                     <div className="flex justify-between items-center text-sm">
                         <span>SUBTOTAL</span>

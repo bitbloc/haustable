@@ -1,5 +1,6 @@
 import { getSplitTotalPaid } from './splitPaymentHelper'
 import { isAdvanceUnseatedReservation } from './availabilityUtils'
+import { isLinemanBooking } from './linemanHelper'
 
 const COMPLETED_STATUSES = new Set(['completed', 'paid', 'success'])
 const ACTIVE_UNPAID_STATUSES = new Set(['seated', 'confirmed', 'ready', 'preparing'])
@@ -100,6 +101,8 @@ export function computeDailyOverviewMetrics(dailyBookings = [], getPaymentBreakd
 
     ;(dailyBookings || []).forEach(b => {
         if (!b) return
+        // LINE MAN bills (฿0, stock only) are not shop bills: no count, no channel mix
+        if (isLinemanBooking(b)) return
         const status = String(b.status || '').toLowerCase()
 
         if (COMPLETED_STATUSES.has(status)) {

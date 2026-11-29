@@ -2,12 +2,15 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './lib/supabaseClient';
+import { fetchAllRows } from './utils/fetchAllRows';
 import { stockStatus, STOCK_STATUS_LABEL, packCapacity } from './utils/stockUtils';
 import { qtyInWords, displayUnit, shopDayOf, addDays } from './utils/stockCount';
 import { stockHealth } from './utils/stockHealth';
 import { buildStockPriorityQueue } from './utils/stockReports';
+import { isLiveDeducted } from './utils/stockLiveDeduction';
 import { logStaffActivity } from './utils/auditLogger';
 import { postStockMovement, recordSpotCount, STOCK_REASONS } from './utils/stockLedger';
+import { producePrep } from './utils/prepProduction';
 
 // Per-glass recipes and templates live in stock_items for costing but are never counted.
 // Only hidden once the database marks them explicitly, so nothing disappears before that.
@@ -23,6 +26,8 @@ import StockUsageReport from './components/stock/StockUsageReport'; // Added
 import CategoryManager from './components/stock/CategoryManager';
 import StockItemForm from './components/stock/StockItemForm'; // Added
 import RecipeBuilder from './components/recipes/RecipeBuilder'; // Added
+import MenuUsageSheet from './components/stock/MenuUsageSheet';
+import { activityText } from './utils/menuUsage';
 import { toast } from 'sonner';
 import './StockPage.css';
 
@@ -62,7 +67,9 @@ export default function StockPage() {
     const [recipeCounts, setRecipeCounts] = useState({});
     const [shadowByItem, setShadowByItem] = useState({});
     const [lastCountByItem, setLastCountByItem] = useState({});
+    const [livePosting, setLivePosting] = useState(false); // global live-deduction switch
     const [showPriority, setShowPriority] = useState(true);
+    const [showMenuUsage, setShowMenuUsage] = useState(false); // "เทสช็อต": recipe out of stock, no bill
 
     // Track items currently being adjusted to prevent realtime flicker
     const pendingAdjustIds = useRef(new Set());
@@ -118,8 +125,12 @@ export default function StockPage() {
         try {
             const since7d = addDays(shopDayOf(new Date()), -6);
             const since14dIso = new Date(`${addDays(shopDayOf(new Date()), -13)}T05:00:00+07:00`).toISOString();
+            // Live deduction: false when the switch is off or not installed (RPC missing).
+            supabase.rpc('stock_live_posting_enabled').then(({ data, error }) => {
+                setLivePosting(!error && data === true);
+            });
             const [recRes, shadowRes, countRes] = await Promise.all([
-                supabase.from('recipe_ingredients').select('ingredient_id'),
+                fetchAllRows(() => supabase.from('recipe_ingredients').select('ingredient_id')),
                 supabase.from('sale_stock_shadow_daily')
                     .select('stock_item_id, shop_day, quantity')
                     .gte('shop_day', since7d),
@@ -225,7 +236,105 @@ export default function StockPage() {
         };
     }, []);
 
+    // A base ("เบส") made in the shop: produce_prep adds it and deducts its raw ingredients by
+    // recipe in one transaction. A base without a recipe or yield is still recorded (as a plain
+    // production movement) so shop work is never blocked; the staff were told nothing is deducted.
+    const handleProduce = async (itemId, addedQty, meta = {}) => {
+        pendingAdjustIds.current.add(itemId);
+        const targetItem = items.find(i => i.id === itemId);
+        const name = targetItem?.name || 'เบส';
+        const unitWord = displayUnit(targetItem?.unit) || 'สูตร';
+        try {
+            const performedBy = currentUser?.user_metadata?.full_name || currentUser?.email || 'Staff';
+            const portions = Number(meta.portions) || Number(addedQty);
+            let deducted = false;
+            let added = Number(Number(addedQty).toFixed(4));
+            let ingredients = [];
+            let productionId = null;
+
+            const viaRpc = meta.viaRecipe
+                ? await producePrep({ itemId, portions, actualYield: meta.actualYield ?? null, performedBy })
+                : null;
+            if (viaRpc?.ok) {
+                deducted = true;
+                added = Number(viaRpc.data?.added ?? added);
+                ingredients = viaRpc.data?.ingredients || [];
+                productionId = viaRpc.data?.production_id || null;
+            } else if (viaRpc && !viaRpc.refused) {
+                throw viaRpc.error;
+            } else {
+                const note = meta.note || `ผลิต ${portions} ${unitWord} (ยังไม่มีสูตร ไม่ได้ตัดวัตถุดิบ)`;
+                const ledger = await postStockMovement({
+                    itemId, mode: 'delta', quantity: added, reason: STOCK_REASONS.PRODUCTION_IN, performedBy, note
+                });
+                if (!ledger.ok) throw ledger.error;
+                if (viaRpc?.refused) toast.warning('ระบบยังตัดวัตถุดิบของเบสนี้ไม่ได้ จึงบันทึกเฉพาะจำนวนที่ผลิต');
+            }
+
+            logStaffActivity('stock', 'prep_production', {
+                staffName: performedBy,
+                amount: portions,
+                reason: `ผลิต: ${name} ${portions} ${unitWord}${deducted ? '' : ' (ไม่ได้ตัดวัตถุดิบ)'}`,
+                metadata: {
+                    module: 'stock',
+                    item_id: itemId,
+                    item_name: name,
+                    portions,
+                    actual_yield: meta.actualYield ?? null,
+                    added,
+                    deducted,
+                    production_id: productionId,
+                    ingredients
+                }
+            });
+
+            // The base and every ingredient changed: read them back rather than wait for realtime
+            const ids = [itemId, ...ingredients.map(l => l.stock_item_id).filter(Boolean)];
+            const { data: fresh } = await supabase.from('stock_items').select('*').in('id', ids);
+            if (fresh?.length) {
+                const byId = new Map(fresh.map(r => [r.id, r]));
+                setItems(prev => prev.map(i => byId.get(i.id) || i));
+            }
+            toast.success(`ผลิต ${name} +${Number(added.toFixed(2)).toLocaleString('th-TH')} ${unitWord}${deducted ? ' ตัดวัตถุดิบตามสูตรแล้ว' : ''}`);
+        } catch (err) {
+            toast.error('บันทึกการผลิตไม่สำเร็จ: ' + (err?.message || 'ไม่ทราบสาเหตุ'));
+            console.error(err);
+            fetchItems();
+        } finally {
+            pendingAdjustIds.current.delete(itemId);
+        }
+    };
+
+    // A menu's recipe taken off stock without a bill (record_menu_usage already wrote the ledger):
+    // log it like the other stock actions and read back the items it changed.
+    const handleMenuUsageRecorded = async (result, menu) => {
+        const performedBy = currentUser?.user_metadata?.full_name || currentUser?.email || 'Staff';
+        const lines = result?.lines || [];
+        logStaffActivity('stock', 'menu_usage', {
+            staffName: performedBy,
+            amount: Number(result?.quantity) || 0,
+            reason: activityText(result, menu),
+            metadata: {
+                module: 'stock',
+                menu_item_id: result?.menu_item_id,
+                menu_name: result?.menu_name,
+                quantity: result?.quantity,
+                stock_reason: result?.reason,
+                ref_id: result?.ref_id,
+                lines
+            }
+        });
+        const ids = lines.map(l => l.stock_item_id).filter(Boolean);
+        if (!ids.length) return;
+        const { data: fresh } = await supabase.from('stock_items').select('*').in('id', ids);
+        if (fresh?.length) {
+            const byId = new Map(fresh.map(r => [r.id, r]));
+            setItems(prev => prev.map(i => byId.get(i.id) || i));
+        }
+    };
+
     const handleAdjustment = async (itemId, changeAmount, type, meta = {}) => {
+        if (type === 'produce') return handleProduce(itemId, changeAmount, meta);
         const roundedChange = Number(Number(changeAmount).toFixed(4));
 
         // Mark this item as pending (realtime subscription will skip it)
@@ -410,6 +519,7 @@ export default function StockPage() {
                     created_at, 
                     quantity_change, 
                     transaction_type,
+                    reason,
                     performed_by,
                     stock_items ( name, unit, pack_unit, pack_size, item_type, current_quantity, min_stock_threshold, reorder_point, usage_unit, conversion_factor )
                 `)
@@ -442,9 +552,9 @@ export default function StockPage() {
                             types: new Set()
                         };
                     }
-                    if (tx.transaction_type) {
-                        itemMap[itemName].types.add(tx.transaction_type);
-                    }
+                    // A base made in the shop reads as produced, its ingredients as used for it
+                    const kind = tx.reason === 'production_in' ? 'produce' : tx.reason === 'production_out' ? 'produce_use' : tx.transaction_type;
+                    if (kind) itemMap[itemName].types.add(kind);
                 }
                 if (tx.performed_by) performers.add(tx.performed_by);
             });
@@ -489,6 +599,8 @@ export default function StockPage() {
 
                 // Map Action Types
                 const actionLabels = Array.from(types).map(t => {
+                    if (t === 'produce') return 'ผลิต';
+                    if (t === 'produce_use') return 'ใช้ผลิต';
                     if (t === 'in') return 'รับเข้า';
                     if (t === 'out') return 'เบิกออก';
                     if (t === 'set') return 'ปรับยอด';
@@ -788,8 +900,8 @@ export default function StockPage() {
 
     const healthSummary = useMemo(() => stockHealth(items, recipeCounts), [items, recipeCounts]);
     const priorityQueue = useMemo(
-        () => buildStockPriorityQueue({ items, shadowByItem, lastCountByItem, limit: 6 }),
-        [items, shadowByItem, lastCountByItem]
+        () => buildStockPriorityQueue({ items, shadowByItem, lastCountByItem, livePosting, limit: 6 }),
+        [items, shadowByItem, lastCountByItem, livePosting]
     );
 
     const openAdjust = (item, startMode = 'in') => {
@@ -875,6 +987,10 @@ export default function StockPage() {
                         <span className="sp-cta__hint">ตามบิล พร้อมค่าใช้จ่าย</span>
                     </button>
                 </div>
+                <button type="button" onClick={() => setShowMenuUsage(true)} className="sp-cta sp-cta--row">
+                    <span className="sp-cta__label">เทสช็อต</span>
+                    <span className="sp-cta__hint">ตัดสต๊อกตามสูตร ไม่ผ่านบิล</span>
+                </button>
             </section>
 
             {/* Smart Priority Strip: actively selling items to check or fix first (Shadow Mode) */}
@@ -975,10 +1091,10 @@ export default function StockPage() {
                     <div key={`${viewMode}:${activeCategory}`} className={viewMode === 'grid' ? 'sp-grid sp-fade' : 'sp-list sp-fade'}>
                         {filteredItems.map(item => viewMode === 'grid' ? (
                             <StockCard key={item.id} item={item} onClick={(i) => openAdjust(i, 'in')} onRecipe={handleOpenRecipe}
-                                searchActive={searching} categories={categories} />
+                                searchActive={searching} categories={categories} live={isLiveDeducted(item, livePosting)} />
                         ) : (
                             <StockListItem key={item.id} item={item} onClick={(i) => openAdjust(i, 'in')} onRecipe={handleOpenRecipe}
-                                searchActive={searching} categories={categories} />
+                                searchActive={searching} categories={categories} live={isLiveDeducted(item, livePosting)} />
                         ))}
                     </div>
                 )}
@@ -997,6 +1113,14 @@ export default function StockPage() {
                         setEditingItem(selectedItem);
                         setShowItemForm(true);
                     }}
+                />
+            )}
+
+            {showMenuUsage && (
+                <MenuUsageSheet
+                    performedBy={currentUser?.user_metadata?.full_name || currentUser?.email || 'Staff'}
+                    onClose={() => setShowMenuUsage(false)}
+                    onRecorded={handleMenuUsageRecorded}
                 />
             )}
 

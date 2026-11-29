@@ -1,5 +1,5 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · macrostructure: Workbench · theme: Atelier (Thai Modern OKLCH) */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { AdminFilterChips } from '../admin/AdminKit';
 import { supabase } from '../../lib/supabaseClient';
 import { DndContext, useSensor, useSensors, PointerSensor, closestCenter } from '@dnd-kit/core';
@@ -25,7 +25,9 @@ import { saveRecipeVersion, ORDER_SCOPES, ORDER_SCOPE_LABELS, normalizeOrderScop
 import RecipeHistoryModal from './RecipeHistoryModal';
 import MakroPriceSheet from '../stock/MakroPriceSheet';
 import MenuOptionStockPanel from './MenuOptionStockPanel';
+import MenuSetComponentsPanel from './MenuSetComponentsPanel';
 import { makroPickPatch, describeMakroPick } from '../../utils/makroUnits';
+import { recomputeMenuShadow, RECOMPUTE_DAYS } from '../../utils/stockShadowRecompute';
 
 // Price, size and photo from makro.pro, shared by the edit and quick-add windows below
 function MakroPickButton({ term, current, unitsUnset, onApply }) {
@@ -719,6 +721,11 @@ function SortableLayer({ id, ingredient, quantity, unit, orderScope = 'all', all
     const missingYield = !hasPortionYield(ingredient);
     const [qtyText, setQtyText] = useState(quantity === null || quantity === undefined ? '' : String(quantity));
     const scope = normalizeOrderScope(orderScope);
+    // Stock deduction reads the number as the ingredient's own unit, whatever the label says.
+    // A row still labelled in pieces on an ingredient measured in grams is taking 1 g, not 1 piece.
+    const usageUnit = String(ingredient.usage_unit || '').trim().toLowerCase();
+    const savedUnit = String(unit || '').trim().toLowerCase();
+    const unitMismatch = !!usageUnit && !!savedUnit && savedUnit !== 'unit' && savedUnit !== usageUnit;
 
     useEffect(() => {
         const parsed = parseFloat(String(qtyText).replace(',', '.'));
@@ -761,6 +768,11 @@ function SortableLayer({ id, ingredient, quantity, unit, orderScope = 'all', all
                         ยังไม่ได้ระบุปริมาณต่อสูตร ต้นทุนบรรทัดนี้ยังไม่ถูก
                     </div>
                 )}
+                {unitMismatch && (
+                    <div className="text-[13px] font-sans font-medium leading-5 text-[var(--brand-plum)]" role="status">
+                        บันทึกไว้เป็น{displayUnit(unit)} แต่วัตถุดิบนี้ตวงเป็น{displayUnit(ingredient.usage_unit)} ตอนนี้ระบบตัดแค่ {quantity} {displayUnit(ingredient.usage_unit)} ใส่จำนวนใหม่เป็น{displayUnit(ingredient.usage_unit)}
+                    </div>
+                )}
                 <button 
                     type="button"
                     onClick={() => onEditStock(ingredient)}
@@ -772,7 +784,7 @@ function SortableLayer({ id, ingredient, quantity, unit, orderScope = 'all', all
             </div>
 
             {/* Order scope, quantity, cost and delete stay together; on narrow screens they drop below the name */}
-            <div className="ml-auto flex flex-wrap items-center gap-2 flex-shrink-0">
+            <div className="ml-auto max-w-full flex flex-wrap items-center justify-end gap-2">
             {allowOrderScope && (
                 <div
                     className="inline-flex border border-[var(--color-rule)] divide-x divide-[var(--color-rule)] flex-shrink-0"
@@ -838,7 +850,7 @@ function SortableLayer({ id, ingredient, quantity, unit, orderScope = 'all', all
             <button 
                 type="button" 
                 onClick={() => onDelete(id)} 
-                className="p-1 text-[var(--color-neutral)] hover:text-red-700 cursor-pointer flex-shrink-0"
+                className="p-1 text-[var(--color-neutral)] hover:text-[var(--error-red)] cursor-pointer flex-shrink-0"
                 title="ลบส่วนผสมนี้"
             >
                 <Trash2 size={14} />
@@ -855,6 +867,8 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
     const [availableItems, setAvailableItems] = useState([]);
     const [parentItem, setParentItem] = useState(null);
     const [loading, setLoading] = useState(true);
+    // The saved recipe could not be read: saving now would replace it with what is on screen
+    const [loadFailed, setLoadFailed] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [itemFilterType, setItemFilterType] = useState('all'); // 'all' | 'raw' | 'base'
     
@@ -890,6 +904,18 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
 
     const sensors = useSensors(useSensor(PointerSensor));
 
+    // Option stock rules live in their own panel; the save button below saves them too
+    const optionPanelRef = useRef(null);
+
+    // A set menu: the menus it is made of, saved by the same button. The panel reports
+    // what they cost so the total and the price simulator count them.
+    const setPanelRef = useRef(null);
+    const [setInfo, setSetInfo] = useState({ count: 0, cost: 0, takeawayExtraCost: 0 });
+
+    // Sold lines keep the usage of the day they were sold. Ticked: this save also rewrites
+    // the last 30 days of this menu's sales with the recipe being saved.
+    const [applyToPast, setApplyToPast] = useState(false);
+
     const handleStartEditName = () => {
         if (parentItem) {
             setTempName(parentItem.name);
@@ -919,14 +945,16 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
 
     const loadData = async () => {
         setLoading(true);
+        setLoadFailed(false);
         try {
             // 1. Fetch Existing Recipe Ingredients
             const queryField = parentType === 'menu' ? 'parent_menu_item_id' : 'parent_stock_item_id';
-            const { data: recipeData } = await supabase
+            const { data: recipeData, error: recipeErr } = await supabase
                 .from('recipe_ingredients')
                 .select(`*, ingredient:stock_items!recipe_ingredients_ingredient_id_fkey(*)`)
                 .eq(queryField, parentId)
                 .order('layer_order');
+            if (recipeErr) throw recipeErr;
 
             if (recipeData) {
                 const mapped = recipeData.map(r => {
@@ -944,6 +972,9 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
                     };
                 });
                 setIngredients(mapped);
+                // A menu with no recipe yet: none of its past sales has any usage, so the
+                // first recipe is offered to them by default.
+                if (parentType === 'menu') setApplyToPast(mapped.length === 0);
             }
 
             // 2. Fetch Parent Info
@@ -985,6 +1016,8 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
 
         } catch (err) {
             console.error(err);
+            setLoadFailed(true);
+            toast.error('โหลดสูตรไม่สำเร็จ ยังบันทึกไม่ได้ กรุณาปิดแล้วเปิดใหม่', { duration: 8000 });
         } finally {
             setLoading(false);
         }
@@ -1024,9 +1057,10 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
             unit: i.unit
         })), lookup);
 
-        setTotalCost(baseBreakdown.totalCost);
-        setTakeawayExtraCost(takeawayBreakdown.totalCost);
-    }, [ingredients, liveCost, parentType]);
+        const inSet = parentType === 'menu' ? setInfo : { cost: 0, takeawayExtraCost: 0 };
+        setTotalCost(baseBreakdown.totalCost + (inSet.cost || 0));
+        setTakeawayExtraCost(takeawayBreakdown.totalCost + (inSet.takeawayExtraCost || 0));
+    }, [ingredients, liveCost, parentType, setInfo]);
 
     const isPrep = parentType === 'stock' && portionForm.itemType === ITEM_TYPES.PREP;
     const yieldQtyNum = parseFloat(portionForm.yieldQty);
@@ -1061,6 +1095,10 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
     };
 
     const handleSave = async () => {
+        if (loadFailed) {
+            toast.error('โหลดสูตรเดิมไม่สำเร็จ จึงยังบันทึกไม่ได้ (กันสูตรเดิมถูกแทนที่) กรุณาปิดแล้วเปิดใหม่');
+            return;
+        }
         if (isPrep && !hasYield) {
             toast.error('กรุณาระบุปริมาณที่ได้ต่อ 1 สูตร ก่อนบันทึก');
             return;
@@ -1069,6 +1107,13 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
             if (!confirm(`"${parentItem.name}" มียอดคงเหลือในสต๊อกอยู่ การตั้งเป็น "สูตรต่อแก้ว/จาน" จะซ่อนรายการนี้ออกจากหน้าคลังสต๊อก ยืนยันหรือไม่?`)) {
                 return;
             }
+        }
+        // An option row left incomplete stops the save before anything is written
+        if (optionPanelRef.current && !optionPanelRef.current.validate()) {
+            return;
+        }
+        if (setPanelRef.current && !setPanelRef.current.validate()) {
+            return;
         }
         setLoading(true);
         try {
@@ -1081,41 +1126,44 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
             }));
 
             if (parentType === 'menu') {
-                let rpcSucceeded = false;
-                try {
-                    const { data: rpcData, error: rpcError } = await supabase.rpc('save_menu_recipe', {
-                        p_menu_id: parentId,
-                        p_ingredients: payloadItems
-                    });
-                    if (!rpcError && rpcData && rpcData.success !== false) {
-                        rpcSucceeded = true;
-                    }
-                } catch { /* ignore fallback */ }
-
-                if (!rpcSucceeded) {
-                    const queryField = 'parent_menu_item_id';
-                    await supabase.from('recipe_ingredients').delete().eq(queryField, parentId);
-                    if (payloadItems.length > 0) {
-                        const payloads = payloadItems.map(p => ({ [queryField]: parentId, ...p }));
-                        const { error: insErr } = await supabase.from('recipe_ingredients').insert(payloads);
-                        if (insErr && /order_scope|PGRST204/i.test(insErr.message || '')) {
-                            const legacyPayloads = payloadItems.map(({ order_scope: _s, ...rest }) => ({ [queryField]: parentId, ...rest }));
-                            await supabase.from('recipe_ingredients').insert(legacyPayloads);
-                        } else if (insErr) {
-                            throw insErr;
-                        }
-                    }
+                // One transaction on the server: a refused save leaves the old recipe as it was.
+                const { data: rpcData, error: rpcError } = await supabase.rpc('save_menu_recipe', {
+                    p_menu_id: parentId,
+                    p_ingredients: payloadItems
+                });
+                if (rpcError) throw rpcError;
+                if (rpcData && rpcData.success === false) {
+                    throw new Error(rpcData.error || 'save_menu_recipe failed');
                 }
 
                 if (currentPrice !== undefined && currentPrice !== null && !isNaN(parseFloat(currentPrice))) {
-                    await supabase.from('menu_items').update({ price: parseFloat(currentPrice) }).eq('id', parentId);
+                    const { error: priceErr } = await supabase.from('menu_items').update({ price: parseFloat(currentPrice) }).eq('id', parentId);
+                    if (priceErr) throw priceErr;
                 }
             } else {
+                // New lines go in before the old ones come out, so a failure never leaves
+                // the recipe empty.
                 const queryField = 'parent_stock_item_id';
-                await supabase.from('recipe_ingredients').delete().eq(queryField, parentId);
+                const { data: oldRows, error: oldErr } = await supabase
+                    .from('recipe_ingredients').select('id').eq(queryField, parentId);
+                if (oldErr) throw oldErr;
+                const oldIds = (oldRows || []).map(r => r.id);
+
+                let newIds = [];
                 if (payloadItems.length > 0) {
                     const payloads = payloadItems.map(p => ({ [queryField]: parentId, ...p }));
-                    await supabase.from('recipe_ingredients').insert(payloads);
+                    const { data: inserted, error: insErr } = await supabase
+                        .from('recipe_ingredients').insert(payloads).select('id');
+                    if (insErr) throw insErr;
+                    newIds = (inserted || []).map(r => r.id);
+                }
+                if (oldIds.length > 0) {
+                    const { error: delErr } = await supabase.from('recipe_ingredients').delete().in('id', oldIds);
+                    if (delErr) {
+                        // Old lines are still there: take the new copies back out, or every line is doubled.
+                        if (newIds.length > 0) await supabase.from('recipe_ingredients').delete().in('id', newIds);
+                        throw delErr;
+                    }
                 }
                 // What one making of this recipe is, and what it costs
                 const legacyFields = isPrep
@@ -1155,7 +1203,37 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
             // History: one snapshot per save that changed something (never blocks the save)
             await saveRecipeVersion({ parentType, parentId, ingredients, totalCost });
 
-            toast.success('บันทึกสูตรเรียบร้อย');
+            // Option stock rules still open in the panel go with this save; if one fails the
+            // builder stays open so it is not lost.
+            const optionsSaved = optionPanelRef.current ? await optionPanelRef.current.saveAll() : true;
+            if (!optionsSaved) {
+                toast.warning('บันทึกสูตรแล้ว แต่ตัวเลือกบางรายการยังไม่ได้บันทึก ตรวจรายการที่ขึ้นสีแดงแล้วกดบันทึกอีกครั้ง', { duration: 8000 });
+                return;
+            }
+
+            // The menus of a set go with this save too
+            const setSaved = setPanelRef.current ? await setPanelRef.current.saveAll() : true;
+            if (!setSaved) {
+                toast.warning('บันทึกสูตรแล้ว แต่เมนูในเซตยังไม่ได้บันทึก ตรวจรายการที่ขึ้นสีแดงแล้วกดบันทึกอีกครั้ง', { duration: 8000 });
+                return;
+            }
+
+            if (parentType === 'menu' && applyToPast) {
+                const past = await recomputeMenuShadow(parentId);
+                if (!past.ok) {
+                    toast.warning(`บันทึกสูตรแล้ว แต่คำนวณบิลย้อนหลังไม่สำเร็จ: ${past.message}`, { duration: 8000 });
+                    return;
+                }
+                logStaffActivity('stock', 'shadow_recompute', {
+                    reason: `คำนวณยอดใช้ย้อนหลัง ${RECOMPUTE_DAYS} วันด้วยสูตรใหม่: ${parentItem?.name || parentId}`,
+                    metadata: { module: 'stock', menu_item_id: parentId, name: parentItem?.name, days: RECOMPUTE_DAYS, lines: past.lines, errors: past.errors }
+                });
+                toast.success(past.lines > 0
+                    ? `บันทึกสูตรแล้ว และคำนวณยอดใช้ของ ${past.lines} รายการขายใน ${RECOMPUTE_DAYS} วันใหม่`
+                    : `บันทึกสูตรแล้ว ไม่มีรายการขายของเมนูนี้ใน ${RECOMPUTE_DAYS} วัน`);
+            } else {
+                toast.success('บันทึกสูตรเรียบร้อย');
+            }
             onClose();
         } catch (err) {
             console.error(err);
@@ -1368,7 +1446,7 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
     }, [pickableItems, searchTerm, ingredients, itemFilterType]);
 
     return (
-        <div className="fixed inset-0 z-[70] bg-[var(--color-paper)] flex flex-col md:flex-row font-sans text-[var(--color-ink)] animate-in fade-in">
+        <div className="fixed inset-0 z-[70] bg-[var(--color-paper)] flex flex-col md:flex-row font-sans text-[var(--color-ink)]">
             {/* Sub-Modals */}
             {editingStockItem && (
                 <EditStockModal 
@@ -1468,7 +1546,7 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
                     </div>
 
                     {/* Quick Tools & Total Cost readout */}
-                    <div className="flex items-center gap-2 tabular-nums text-xs flex-shrink-0">
+                    <div className="max-w-full flex flex-wrap items-center gap-2 tabular-nums text-xs">
                         <button
                             onClick={() => setIsHistoryOpen(true)}
                             className="admin-btn h-9"
@@ -1630,8 +1708,12 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
                 )}
 
                 {/* Layer Stack Items */}
-                <div className="flex-1 overflow-y-auto p-4 custom-scrollbar space-y-2 pb-28 md:pb-4">
-                    {ingredients.length === 0 ? (
+                <div className="flex-1 overflow-y-auto p-4 custom-scrollbar space-y-2 pb-6 md:pb-4">
+                    {ingredients.length === 0 && parentType === 'menu' && setInfo.count > 0 ? (
+                        <p className="px-3 py-3 border border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[13px] leading-5 text-[var(--color-muted)]">
+                            เซตนี้ไม่มีวัตถุดิบของตัวเอง ตัดสต๊อกตามสูตรของเมนูในเซตด้านล่าง ถ้ามีของที่ใช้เฉพาะกับเซต (เช่น กล่องเซต) เพิ่มจากแผงวัตถุดิบได้
+                        </p>
+                    ) : ingredients.length === 0 ? (
                         <div className="h-full flex flex-col items-center justify-center text-[var(--color-neutral)] border border-dashed border-[var(--color-rule)] p-8 tabular-nums text-xs text-center space-y-2">
                             <Layers className="w-12 h-12 opacity-30 text-[var(--color-neutral)]" />
                             <p className="text-sm font-medium text-[var(--color-ink)]">ยังไม่มีส่วนผสม</p>
@@ -1660,7 +1742,7 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
                                             unitCost={unitCost}
                                             cost={unitCost * item.quantity}
                                             onDelete={(id) => setIngredients(prev => prev.filter(x => x.id !== id))}
-                                            onUpdate={(id, qty) => setIngredients(prev => prev.map(x => x.id === id ? { ...x, quantity: qty } : x))}
+                                            onUpdate={(id, qty) => setIngredients(prev => prev.map(x => x.id === id ? { ...x, quantity: qty, unit: x.ingredient?.usage_unit || x.unit } : x))}
                                             onUpdateScope={(id, nextScope) => setIngredients(prev => prev.map(x => x.id === id ? { ...x, orderScope: nextScope } : x))}
                                             onEditStock={setEditingStockItem}
                                         />
@@ -1670,29 +1752,32 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
                         </DndContext>
                     )}
 
+                    {/* A set menu: the menus it is made of */}
+                    {parentType === 'menu' && parentId && (
+                        <div className="pt-6">
+                            <MenuSetComponentsPanel
+                                ref={setPanelRef}
+                                menuId={parentId}
+                                unitCostOf={(id) => calculateRealUnitCost(resolveItem(id, null))}
+                                onChange={setSetInfo}
+                                disabled={loading}
+                            />
+                        </div>
+                    )}
+
                     {/* Hot/iced, sweetness and other options: what they change in stock, for this menu */}
                     {parentType === 'menu' && parentId && (
-                        <div className="pt-3">
+                        <div className="pt-6">
                             <MenuOptionStockPanel
+                                ref={optionPanelRef}
                                 menuId={parentId}
                                 stockItems={availableItems}
                                 recipe={ingredients}
+                                unitCostOf={(id) => calculateRealUnitCost(resolveItem(id, null))}
                                 onSweetenerChanged={(id, value) => setAvailableItems(prev => prev.map(i => i.id === id ? { ...i, is_sweetener: value } : i))}
                             />
                         </div>
                     )}
-                </div>
-
-                {/* Mobile Floating Drawer Trigger */}
-                <div className="md:hidden fixed bottom-16 right-4 z-30">
-                    <button 
-                        type="button"
-                        onClick={() => setIsMobilePickerOpen(true)}
-                        className="admin-btn is-primary h-9"
-                    >
-                        <Plus size={16} />
-                        <span>เพิ่มวัตถุดิบ</span>
-                    </button>
                 </div>
 
                 {/* Unified Price Simulator (Bottom of Stack) */}
@@ -1705,7 +1790,32 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
                 />
 
                 {/* Bottom Action Bar */}
-                <div className="p-3 border-t border-[var(--color-rule)] bg-[var(--color-paper)] flex justify-end gap-2 z-20 tabular-nums text-xs">
+                <div className="p-3 border-t border-[var(--color-rule)] bg-[var(--color-paper)] flex flex-wrap items-center justify-end gap-x-2 gap-y-2 z-20 tabular-nums text-xs">
+                    {parentType === 'menu' && (
+                        <label className="basis-full md:basis-auto md:mr-auto py-2.5 flex items-start gap-2 cursor-pointer font-sans">
+                            <input
+                                type="checkbox"
+                                checked={applyToPast}
+                                onChange={e => setApplyToPast(e.target.checked)}
+                                className="mt-[3px] w-[18px] h-[18px] shrink-0 accent-[var(--color-ink)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-plum)]"
+                            />
+                            <span className="flex flex-wrap items-baseline gap-x-2">
+                                <span className="text-sm leading-6 text-[var(--color-ink)]">ใช้สูตรนี้กับบิล {RECOMPUTE_DAYS} วันที่ผ่านมาด้วย</span>
+                                <span className="text-[13px] leading-6 text-[var(--color-neutral)]">ติ๊กเมื่อเพิ่งลงสูตร หรือแก้สูตรที่ผิด</span>
+                            </span>
+                        </label>
+                    )}
+                    {/* Phones: the ingredient list opens from here (it sat on top of the price bar before) */}
+                    <div className="md:hidden mr-auto">
+                        <button
+                            type="button"
+                            onClick={() => setIsMobilePickerOpen(true)}
+                            className="admin-btn h-9"
+                        >
+                            <Plus size={16} aria-hidden="true" />
+                            <span>เพิ่มวัตถุดิบ</span>
+                        </button>
+                    </div>
                     <button 
                         type="button"
                         onClick={onClose} 
@@ -1726,7 +1836,7 @@ export default function RecipeBuilder({ parentId, parentType = 'menu', initialPr
 
             {/* Right Column: Ingredients Palette (Responsive Drawer on Mobile) */}
             <aside className={`
-                fixed inset-0 z-40 bg-[var(--color-paper)] flex flex-col md:static md:w-[380px] lg:w-[420px] md:shadow-none transition-transform duration-200 border-l border-[var(--color-rule)]
+                fixed inset-0 z-40 bg-[var(--color-paper)] flex flex-col md:static md:w-[380px] lg:w-[420px] md:shadow-none transition-transform duration-200 motion-reduce:transition-none border-l border-[var(--color-rule)]
                 ${isMobilePickerOpen ? 'translate-y-0' : 'translate-y-full md:translate-y-0'}
             `}>
                 {/* Palette Header */}

@@ -210,9 +210,11 @@ export async function fetchUnifiedStaffAuditLogs({
                 else if (row.transaction_type === 'in' || change > 0) actionType = 'stock_in';
                 else if (row.transaction_type === 'out' || change < 0) actionType = 'stock_out';
 
-                const title = actionType === 'stock_audit' 
+                const title = actionType === 'stock_audit'
                     ? `ตรวจนับสต็อก: ${itemName}`
-                    : (actionType === 'stock_in' ? `รับเข้าสต็อก: ${itemName}` : `เบิกใช้/ตัดสต็อก: ${itemName}`);
+                    : row.reason === 'production_in' ? `ผลิต: ${itemName}`
+                        : row.reason === 'production_out' ? `ใช้ผลิต: ${itemName}`
+                            : (actionType === 'stock_in' ? `รับเข้าสต็อก: ${itemName}` : `เบิกใช้/ตัดสต็อก: ${itemName}`);
 
                 return {
                     id: `stock_${row.id}`,
@@ -389,7 +391,9 @@ function formatAuditTitle(actionType, metadata = {}, booking = null) {
         case 'stock_receive':
             return `รับของเข้าสต็อก`;
         case 'prep_production':
-            return `ผลิตของเตรียม: ${metadata.item_name || ''}`;
+            return `ผลิต: ${metadata.item_name || ''}`;
+        case 'menu_usage':
+            return `ตัดสต๊อกตามสูตร (ไม่มีบิล): ${metadata.menu_name || ''}`;
         default:
             return actionType.replace(/_/g, ' ').toUpperCase();
     }

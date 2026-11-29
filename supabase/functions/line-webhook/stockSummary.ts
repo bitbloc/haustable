@@ -1,16 +1,23 @@
 /**
  * Stock summary card for the LINE bot (commands stday / stback / sthour).
  *
- * One line per item, grouped by category: what came in, what went out, how often it was
- * counted, and the stock left NOW. Part-opened stock reads as whole units plus a quarter
- * the eye can check (¼ ½ ¾); the database keeps its exact numbers.
+ * One line per item, grouped by category: what came in (received, produced), what went out
+ * (sold, used for production, wasted, staff meals, withdrawn), how often it was counted, and
+ * the stock left NOW, written as the web count sheet writes it
+ * ("1 กก. 700 ก.", "2 ขวด + เปิดอยู่ 1 เหลือ 40%", "ติดลบ 3 ขวด"); the database keeps exact numbers.
  *
  * Pure module (no Deno APIs) so the unit tests can run it under vitest.
  */
 
+import { BRAND } from "./brand.ts"
+
 export type StockTx = {
   quantity_change: number | string | null
   transaction_type: string | null
+  /** Ledger reason (purchase, sale, production_in, ...). Rows without one are read by type and sign. */
+  reason?: string | null
+  /** 'sale_post' for rows the live deduction poster writes; carried for callers, not needed to word a row. */
+  ref_type?: string | null
   created_at?: string
   stock_items: {
     id?: string
@@ -29,17 +36,21 @@ export type StockTx = {
 /** The units an item is counted and used in; pieces when a crate or pack holds countable things. */
 export type StockUnits = { unit?: string | null; pack_unit?: string | null; usage_unit?: string | null; conversion_factor?: number | string | null }
 
+// Brand v2 (brand.ts): plum header, cream body, charcoal ink.
+// Out and low stock are plum, reorder is charcoal. Red is kept for errors only.
 const C = {
-  ink: '#1E1918',
-  muted: '#5A5452',
-  neutral: '#7C7472',
-  rule: '#D6CFCC',
-  paper: '#F8F4F2',
-  accent: '#B8432F',
-  ok: '#4E6B3A',      // olive banana-leaf
-  warn: '#B7791F',
-  crit: '#B8432F',
-  out: '#5A5452',
+  ink: BRAND.charcoal,
+  muted: BRAND.muted,
+  neutral: BRAND.neutral,
+  rule: BRAND.rule,
+  paper: BRAND.cream,
+  plum: BRAND.plum,
+  onPlum: BRAND.cream,
+  onPlum2: BRAND.onPlum2,
+  ok: BRAND.neutral,
+  warn: BRAND.charcoal,
+  crit: BRAND.plum,
+  out: BRAND.plum,
 }
 
 const EPS = 0.0001
@@ -136,8 +147,10 @@ export function quarterText(value: number): string {
  */
 export function remainingText(qty: number, units?: string | StockUnits | null): string {
   const item: StockUnits = typeof units === 'object' && units ? units : { unit: units as string | null }
-  const u = unitLabel(item.unit || item.pack_unit)
-  const v = Math.max(0, Number(qty) || 0)
+  const n = Number(qty) || 0
+  // Sold more than was received: say so, never show it as "หมด" (same as the web count sheet)
+  if (n < -EPS) return `ติดลบ ${remainingText(-n, item)}`
+  const v = Math.max(0, n)
   if (v <= EPS) return 'หมด'
   const per = piecesPerUnit(item)
   if (per) {
@@ -148,25 +161,67 @@ export function remainingText(qty: number, units?: string | StockUnits | null): 
     const said = piecesText(v, item, per)
     return whole ? `${total} ${unitLabel(item.usage_unit)} (${said})` : `${total} ${unitLabel(item.usage_unit)}`
   }
-  const whole = Math.floor(v + EPS)
-  const rest = v - whole
-  const part = quarterText(rest)
-  const hasPart = rest > 0.02 && part !== '0'
-  if (whole === 0) return `เปิดแล้ว ${part} ${u}`.trim()
-  if (!hasPart || part === '1') return `${quarterText(v)} ${u}`.trim()
-  return `${whole} ${u} + เปิด ${part}`.replace(/\s+/g, ' ').trim()
+  return amountText(v, item)
 }
 
 export function changeText(delta: number, units?: string | StockUnits | null): string {
   const item: StockUnits = typeof units === 'object' && units ? units : { unit: units as string | null }
   const v = Number(delta) || 0
   if (Math.abs(v) <= EPS) return '0'
+  const sign = v > 0 ? '+' : '-'
   const per = piecesPerUnit(item)
   if (per) {
     const said = piecesText(v, item, per)
-    return said ? `${v > 0 ? '+' : '-'}${said}` : '0'
+    return said ? `${sign}${said}` : '0'
   }
-  return `${v > 0 ? '+' : '-'}${quarterText(v)} ${unitLabel(item.unit || item.pack_unit)}`.trim()
+  // Packs of grams / ml read as packs and loose rest; a change in counted units is a plain
+  // number ("-0.65 กล่อง"), since "opened one, 35% left" describes a shelf, not a movement.
+  const low = (x: unknown) => String(x ?? '').trim().toLowerCase()
+  if (Number(item.conversion_factor) > 1 && LOOSE_UNIT[low(item.usage_unit)]) {
+    const text = amountText(Math.abs(v), item)
+    return text === '0' ? '0' : `${sign}${text}`
+  }
+  const r = Math.round(Math.abs(v) * 100) / 100
+  return r ? `${sign}${r.toLocaleString('th-TH', { maximumFractionDigits: 2 })} ${unitLabel(item.unit || item.pack_unit)}`.trim() : '0'
+}
+
+// Short units for the loose remainder, as the web writes them ("1 กก. 700 ก.")
+const LOOSE_UNIT: Record<string, string> = { g: 'ก.', ml: 'มล.' }
+const MEASURED_UNITS = new Set(['kg', 'g', 'l', 'ml', 'litre', 'liter', 'กก', 'กก.', 'กรัม', 'ลิตร', 'มล.', 'มล'])
+
+/**
+ * A positive amount the way the web count sheet says it (src/utils/stockCount.js):
+ * - packs of grams / millilitres: whole packs and the loose rest, "1 กก. 700 ก.", "5 แกลลอน 967 มล."
+ * - weighed or poured with no pack size: the number, "2.35 กก."
+ * - counted units: whole units, and an opened one by how much is left, "2 ขวด + เปิดอยู่ 1 เหลือ 40%"
+ */
+function amountText(v: number, item: StockUnits): string {
+  const low = (x: unknown) => String(x ?? '').trim().toLowerCase()
+  const unit = item.unit || item.pack_unit
+  const u = unitLabel(unit)
+  const usage = low(item.usage_unit)
+  const f = Number(item.conversion_factor) || 0
+  if (f > 1 && LOOSE_UNIT[usage]) {
+    const totalUsage = Math.round(v * f)
+    let packs = Math.floor((totalUsage + 1e-9) / f)
+    let rest = Math.round(totalUsage - packs * f)
+    if (rest >= f) { packs += 1; rest = 0 }
+    if (!packs && !rest) return `<1 ${LOOSE_UNIT[usage]}`
+    const parts: string[] = []
+    if (packs > 0) parts.push(`${packs.toLocaleString('th-TH')} ${u}`.trim())
+    if (rest > 0) parts.push(`${rest.toLocaleString('th-TH')} ${LOOSE_UNIT[usage]}`)
+    return parts.join(' ')
+  }
+  if (MEASURED_UNITS.has(low(unit))) {
+    const r = Math.round(v * 100) / 100
+    return r ? `${r.toLocaleString('th-TH', { maximumFractionDigits: 2 })} ${u}`.trim() : '0'
+  }
+  let whole = Math.floor(v + EPS)
+  let pct = Math.round((v - whole) * 100)
+  if (pct >= 100) { whole += 1; pct = 0 }
+  if (!pct) return whole ? `${whole.toLocaleString('th-TH')} ${u}`.trim() : '0'
+  const open = `เปิดอยู่ 1 เหลือ ${pct}%`
+  return whole ? `${whole.toLocaleString('th-TH')} ${u} + ${open}` : open
 }
 
 type Status = 'out' | 'low' | 'reorder' | 'ok'
@@ -195,11 +250,41 @@ type ItemSummary = {
   units: StockUnits
   current: number
   status: Status
+  /** Every non-count movement in (positive) and out (negative), whatever the reason. */
   inQty: number
   outQty: number
+  /** The same movements split by what they were (signed, as the ledger has them). */
+  received: number
+  produced: number
+  sold: number
+  usedProd: number
+  waste: number
+  staffMeal: number
+  withdrawn: number
   countAdjust: number
   counts: number
   moves: number
+}
+
+// Count rows are told by type, as before; reason count_adjust / opening is a restatement too
+const COUNT_TYPES = new Set(['set', 'audit', 'count_adjust'])
+const COUNT_REASONS = new Set(['count_adjust', 'opening'])
+
+type Bucket = 'received' | 'produced' | 'sold' | 'usedProd' | 'waste' | 'staffMeal' | 'withdrawn' | 'count'
+
+/** Which part of the card a ledger row belongs to. Rows with no (or an unknown) reason go by sign. */
+function bucketOf(type: string, reason: string, d: number): Bucket {
+  // A count, or a restatement of the balance (opening rows arrive as type 'set'): never a receipt
+  if (COUNT_TYPES.has(type) || COUNT_REASONS.has(reason)) return 'count'
+  switch (reason) {
+    case 'purchase': return 'received'
+    case 'production_in': return 'produced'
+    case 'sale': case 'sale_void': return 'sold'
+    case 'production_out': return 'usedProd'
+    case 'waste': return 'waste'
+    case 'staff_meal': return 'staffMeal'
+    default: return d > 0 ? 'received' : 'withdrawn' // adjust, transfer, legacy rows without a reason
+  }
 }
 
 export function summarize(transactions: StockTx[]) {
@@ -218,19 +303,26 @@ export function summarize(transactions: StockTx[]) {
         units: { unit: it.unit, pack_unit: it.pack_unit, usage_unit: it.usage_unit, conversion_factor: it.conversion_factor },
         current: Number(it.current_quantity) || 0,
         status: stockStatus(it),
-        inQty: 0, outQty: 0, countAdjust: 0, counts: 0, moves: 0,
+        inQty: 0, outQty: 0,
+        received: 0, produced: 0, sold: 0, usedProd: 0, waste: 0, staffMeal: 0, withdrawn: 0,
+        countAdjust: 0, counts: 0, moves: 0,
         cat: categoryKey(it.category),
       }
       items.set(key, s)
     }
     const d = Number(Number(tx.quantity_change || 0).toFixed(4))
     const type = String(tx.transaction_type || '').toLowerCase()
+    const reason = String(tx.reason || '').toLowerCase()
     s.moves += 1
-    if (type === 'set' || type === 'audit' || type === 'count_adjust') {
+    const bucket = bucketOf(type, reason, d)
+    if (bucket === 'count') {
       s.counts += 1
       s.countAdjust += d
-    } else if (d > 0) s.inQty += d
+      continue
+    }
+    if (d > 0) s.inQty += d
     else s.outQty += d
+    s[bucket] += d
   }
 
   const groups = new Map<string, { label: string; order: number; items: ItemSummary[] }>()
@@ -246,18 +338,40 @@ export function summarize(transactions: StockTx[]) {
   return ordered
 }
 
+/** True when an amount survives rounding, so crumbs never reach the card. */
+function shows(v: number, units: StockUnits): boolean {
+  return Math.abs(v) > EPS && changeText(v, units) !== '0'
+}
+
+/** The movement kinds the overview counts, in card order; each returns the item's amount. */
+const MOVEMENT_KINDS: [string, (s: ItemSummary) => number][] = [
+  ['รับเข้า', s => s.received],
+  ['ผลิต', s => s.produced],
+  ['ขาย', s => s.sold],
+  ['ของเสีย', s => s.waste],
+  // Staff meals are a kind of withdrawal here; ใช้ผลิต is implied by ผลิต
+  ['เบิก', s => (shows(s.withdrawn, s.units) ? s.withdrawn : 0) || (shows(s.staffMeal, s.units) ? s.staffMeal : 0)],
+]
+
 function activityText(s: ItemSummary): string {
   const parts: string[] = []
-  if (s.inQty > EPS) parts.push(`รับเข้า ${changeText(s.inQty, s.units)}`)
-  if (s.outQty < -EPS) parts.push(`ใช้ ${changeText(s.outQty, s.units)}`)
+  const add = (label: string, v: number) => { if (shows(v, s.units)) parts.push(`${label} ${changeText(v, s.units)}`) }
+  add('รับเข้า', s.received)
+  add('ผลิต', s.produced)
+  // Sales net of voids; more given back than sold reads as a return from the bill
+  add(s.sold > 0 ? 'คืนจากบิล' : 'ขาย', s.sold)
+  add('ใช้ผลิต', s.usedProd)
+  add('ของเสีย', s.waste)
+  add('พนักงานกิน', s.staffMeal)
+  add('เบิก', s.withdrawn)
   if (s.counts > 0) {
     const adj = Math.abs(s.countAdjust) > EPS && changeText(s.countAdjust, s.units) !== '0' ? ` (${changeText(s.countAdjust, s.units)})` : ''
     parts.push(s.counts > 1 ? `นับ ${s.counts} ครั้ง${adj}` : `นับแล้ว${adj}`)
   }
-  return parts.join(' · ') || 'ไม่มีการเปลี่ยนแปลง'
+  return parts.join(', ') || 'ไม่มีการเปลี่ยนแปลง'
 }
 
-function itemRow(s: ItemSummary) {
+function itemRow(s: ItemSummary, detail: string = activityText(s)) {
   const st = STATUS[s.status]
   return {
     type: 'box',
@@ -269,40 +383,39 @@ function itemRow(s: ItemSummary) {
       {
         type: 'box', layout: 'vertical', flex: 6, contents: [
           { type: 'text', text: s.name.slice(0, 80) || '-', size: 'sm', weight: 'bold', color: C.ink, wrap: true },
-          { type: 'text', text: activityText(s), size: 'xxs', color: C.neutral, wrap: true, margin: 'xs' },
+          { type: 'text', text: detail, size: 'xs', color: C.neutral, wrap: true, margin: 'xs' },
         ],
       },
       {
         type: 'box', layout: 'vertical', flex: 4, contents: [
           { type: 'text', text: remainingText(s.current, s.units), size: 'sm', weight: 'bold', color: s.status === 'ok' ? C.ink : st.color, align: 'end', wrap: true },
-          ...(st.label ? [{ type: 'text', text: st.label, size: 'xxs', weight: 'bold', color: st.color, align: 'end', margin: 'xs' }] : []),
+          ...(st.label && st.label !== remainingText(s.current, s.units) && !remainingText(s.current, s.units).startsWith('ติดลบ') ? [{ type: 'text', text: st.label, size: 'xs', weight: 'bold', color: st.color, align: 'end', margin: 'xs' }] : []),
         ],
       },
     ],
   }
 }
 
-function bubble(title: string, subtitle: string, body: any[], tag = 'STOCK') {
+function bubble(title: string, subtitle: string, body: any[], _tag = '') {
   return {
     type: 'bubble',
     size: 'mega',
     header: {
-      type: 'box', layout: 'vertical', paddingAll: '20px', paddingBottom: '14px', backgroundColor: C.paper,
+      type: 'box', layout: 'vertical', paddingAll: '20px', backgroundColor: C.plum,
       contents: [
-        { type: 'text', text: tag, size: 'xxs', weight: 'bold', color: C.accent },
-        { type: 'text', text: title, size: 'lg', weight: 'bold', color: C.ink, margin: 'sm', wrap: true },
-        { type: 'text', text: subtitle || '-', size: 'xs', color: C.neutral, margin: 'xs', wrap: true },
+        { type: 'text', text: title, size: 'lg', weight: 'bold', color: C.onPlum, wrap: true },
+        { type: 'text', text: subtitle || '-', size: 'sm', color: C.onPlum2, margin: 'sm', wrap: true },
       ],
     },
-    body: { type: 'box', layout: 'vertical', paddingAll: '20px', paddingTop: '8px', contents: body },
-    styles: { header: { separator: true, separatorColor: C.rule } },
+    body: { type: 'box', layout: 'vertical', paddingAll: '20px', paddingTop: '8px', backgroundColor: C.paper, contents: body },
+    styles: { header: { separator: false }, body: { separator: false } },
   }
 }
 
 const columnHead = {
   type: 'box', layout: 'horizontal', margin: 'md', contents: [
-    { type: 'text', text: 'รายการ', size: 'xxs', weight: 'bold', color: C.neutral, flex: 6, offsetStart: '15px' },
-    { type: 'text', text: 'คงเหลือตอนนี้', size: 'xxs', weight: 'bold', color: C.neutral, flex: 4, align: 'end' },
+    { type: 'text', text: 'รายการ', size: 'xs', color: C.neutral, flex: 6, offsetStart: '15px' },
+    { type: 'text', text: 'คงเหลือตอนนี้', size: 'xs', color: C.neutral, flex: 4, align: 'end' },
   ],
 }
 
@@ -332,28 +445,35 @@ export function buildStockSummaryMessage(transactions: StockTx[], periodTitle: s
   const overviewBody: any[] = [
     {
       type: 'box', layout: 'horizontal', margin: 'md', contents: [
-        stat(String(all.length), 'รายการที่ขยับ', C.ink),
+        stat(String(all.length), 'ทั้งหมด', C.ink),
         stat(String(count('out')), 'หมด', C.out),
         stat(String(count('low')), 'เหลือน้อย', C.crit),
         stat(String(count('reorder')), 'ควรสั่ง', C.warn),
       ],
     },
     { type: 'separator', margin: 'lg', color: C.rule },
-    { type: 'text', text: 'แยกตามหมวด', size: 'xxs', weight: 'bold', color: C.neutral, margin: 'lg' },
-    ...groups.map(g => ({
-      type: 'box', layout: 'horizontal', margin: 'sm', contents: [
-        { type: 'text', text: g.label, size: 'sm', color: C.ink, flex: 7 },
-        { type: 'text', text: `${g.items.length} รายการ`, size: 'sm', color: C.neutral, align: 'end', flex: 3 },
-      ],
-    })),
+    { type: 'text', text: 'แยกตามหมวด', size: 'xs', color: C.neutral, margin: 'lg' },
+    ...groups.map(g => countRow(g.label, g.items.length)),
   ]
+  // What kind of movement happened, in items per kind (one item can appear under several)
+  const movement = [
+    ...MOVEMENT_KINDS.map(([label, pick]) => [label, all.filter(s => shows(pick(s), s.units)).length] as const),
+    ['นับ', all.filter(s => s.counts > 0).length] as const,
+  ].filter(([, n]) => n > 0)
+  if (movement.length) {
+    overviewBody.push(
+      { type: 'separator', margin: 'lg', color: C.rule },
+      { type: 'text', text: 'ความเคลื่อนไหว', size: 'xs', color: C.neutral, margin: 'lg' },
+      ...movement.map(([label, n]) => countRow(label, n)),
+    )
+  }
   if (attention.length) {
     overviewBody.push(
       { type: 'separator', margin: 'lg', color: C.rule },
-      { type: 'text', text: 'ต้องดูแล', size: 'xxs', weight: 'bold', color: C.accent, margin: 'lg' },
-      ...attention.slice(0, 10).map(itemRow),
+      { type: 'text', text: 'ต้องดูแล', size: 'xs', weight: 'bold', color: C.plum, margin: 'lg' },
+      ...attention.slice(0, 10).map(s => itemRow(s)),
     )
-    if (attention.length > 10) overviewBody.push({ type: 'text', text: `และอีก ${attention.length - 10} รายการ`, size: 'xxs', color: C.neutral, margin: 'md' })
+    if (attention.length > 10) overviewBody.push({ type: 'text', text: `และอีก ${attention.length - 10} รายการ`, size: 'xs', color: C.neutral, margin: 'md' })
   }
 
   const bubbles: any[] = [bubble(periodTitle, dateStr, overviewBody, 'STOCK SUMMARY')]
@@ -363,25 +483,37 @@ export function buildStockSummaryMessage(transactions: StockTx[], periodTitle: s
     for (let p = 0; p < pages; p++) {
       const slice = g.items.slice(p * ITEMS_PER_BUBBLE, (p + 1) * ITEMS_PER_BUBBLE)
       const title = pages > 1 ? `${g.label} (${p + 1}/${pages})` : g.label
-      bubbles.push(bubble(title, `${g.items.length} รายการ · ${dateStr}`, [columnHead, { type: 'separator', margin: 'sm', color: C.rule }, ...slice.map(itemRow)], 'STOCK'))
+      bubbles.push(bubble(title, `${g.items.length} รายการ, ${dateStr}`, [columnHead, { type: 'separator', margin: 'sm', color: C.rule }, ...slice.map(s => itemRow(s))], 'STOCK'))
     }
   }
 
-  // LINE limits: 12 bubbles per carousel, ~50 KB per message
+  // LINE limits: 12 bubbles per carousel, ~50 KB per message. When pages are dropped, leave
+  // room for the "แสดง N จาก M หน้า" note so adding it never pushes the message over.
   let shown = bubbles.slice(0, MAX_BUBBLES)
   const size = (b: any[]) => new TextEncoder().encode(JSON.stringify({ type: 'carousel', contents: b })).length
-  while (shown.length > 1 && size(shown) > 49000) shown = shown.slice(0, -1)
+  const budget = shown.length < bubbles.length || size(shown) > 49000 ? 48000 : 49000
+  while (shown.length > 1 && size(shown) > budget) shown = shown.slice(0, -1)
   if (shown.length < bubbles.length) {
     shown[shown.length - 1].body.contents.push(
       { type: 'separator', margin: 'lg', color: C.rule },
-      { type: 'text', text: `แสดง ${shown.length} จาก ${bubbles.length} หน้า (ข้อจำกัดของ LINE) ดูทั้งหมดได้ในหน้าสต็อกบนเว็บ`, size: 'xxs', color: C.neutral, wrap: true, margin: 'md' },
+      { type: 'text', text: `แสดง ${shown.length} จาก ${bubbles.length} หน้า (ข้อจำกัดของ LINE) ดูทั้งหมดได้ในหน้าสต็อกบนเว็บ`, size: 'xs', color: C.neutral, wrap: true, margin: 'md' },
     )
   }
 
   return {
     type: 'flex',
-    altText: `${periodTitle} · ${all.length} รายการ${attention.length ? ` · ต้องดูแล ${attention.length}` : ''}`.slice(0, 400),
+    altText: `${periodTitle}, ${all.length} รายการ${attention.length ? `, ต้องดูแล ${attention.length}` : ''}`.slice(0, 400),
     contents: { type: 'carousel', contents: shown },
+  }
+}
+
+/** Overview list row: label left, "N รายการ" right. */
+function countRow(label: string, n: number) {
+  return {
+    type: 'box', layout: 'horizontal', margin: 'sm', contents: [
+      { type: 'text', text: label, size: 'sm', color: C.ink, flex: 7 },
+      { type: 'text', text: `${n} รายการ`, size: 'sm', color: C.neutral, align: 'end', flex: 3 },
+    ],
   }
 }
 
@@ -389,7 +521,80 @@ function stat(value: string, label: string, color: string) {
   return {
     type: 'box', layout: 'vertical', flex: 1, contents: [
       { type: 'text', text: value, size: 'xl', weight: 'bold', color, align: 'center' },
-      { type: 'text', text: label, size: 'xxs', color: C.neutral, align: 'center', margin: 'xs' },
+      { type: 'text', text: label, size: 'xs', color: C.neutral, align: 'center', margin: 'xs' },
     ],
+  }
+}
+
+export type RestockItem = NonNullable<StockTx['stock_items']>
+
+/**
+ * Shopping list for stbuy / stbuyback: items that are out, low or at the reorder point,
+ * grouped by category like the stock summary, most urgent first.
+ */
+export function buildRestockMessage(items: RestockItem[], periodTitle: string, dateStr: string) {
+  const need = (items || []).filter(it => stockStatus(it) !== 'ok')
+  if (need.length === 0) {
+    return {
+      type: 'flex',
+      altText: `${periodTitle}, ไม่มีของต้องซื้อ`,
+      contents: bubble(periodTitle, dateStr, [
+        { type: 'text', text: 'ไม่มีของต้องซื้อ ทุกรายการยังอยู่เหนือจุดสั่ง', size: 'sm', color: C.ink, wrap: true, margin: 'md' },
+      ], 'RESTOCK'),
+    }
+  }
+
+  // Reuse summarize() so grouping and ordering match the stock summary exactly
+  const groups = summarize(need.map(it => ({ quantity_change: 0, transaction_type: 'restock', stock_items: it })))
+  const all = groups.flatMap(g => g.items)
+  const byKey = new Map(need.map(it => [String(it.id || it.name || ''), it]))
+  const detail = (s: ItemSummary) => {
+    const it = byKey.get(s.key)
+    const reorder = Number(it?.reorder_point) || 0
+    const min = Number(it?.min_stock_threshold) || 0
+    if (reorder > 0) return `จุดสั่ง ${remainingText(reorder, s.units)}`
+    if (min > 0) return `ขั้นต่ำ ${remainingText(min, s.units)}`
+    return 'ยังไม่ได้ตั้งจุดสั่ง'
+  }
+  const count = (st: Status) => all.filter(s => s.status === st).length
+
+  const bubbles: any[] = []
+  for (const g of groups) {
+    const pages = Math.ceil(g.items.length / ITEMS_PER_BUBBLE)
+    for (let p = 0; p < pages; p++) {
+      const slice = g.items.slice(p * ITEMS_PER_BUBBLE, (p + 1) * ITEMS_PER_BUBBLE)
+      const title = pages > 1 ? `${g.label} (${p + 1}/${pages})` : g.label
+      const body: any[] = []
+      if (bubbles.length === 0) {
+        body.push(
+          {
+            type: 'box', layout: 'horizontal', margin: 'md', contents: [
+              stat(String(count('out')), 'หมด', C.out),
+              stat(String(count('low')), 'เหลือน้อย', C.crit),
+              stat(String(count('reorder')), 'ควรสั่ง', C.warn),
+            ],
+          },
+          { type: 'separator', margin: 'lg', color: C.rule },
+        )
+      }
+      body.push(columnHead, { type: 'separator', margin: 'sm', color: C.rule }, ...slice.map(s => itemRow(s, detail(s))))
+      bubbles.push(bubble(title, `${periodTitle}, ${dateStr}`, body, 'RESTOCK'))
+    }
+  }
+
+  let shown = bubbles.slice(0, MAX_BUBBLES)
+  const size = (b: any[]) => new TextEncoder().encode(JSON.stringify({ type: 'carousel', contents: b })).length
+  while (shown.length > 1 && size(shown) > 49000) shown = shown.slice(0, -1)
+  if (shown.length < bubbles.length) {
+    shown[shown.length - 1].body.contents.push(
+      { type: 'separator', margin: 'lg', color: C.rule },
+      { type: 'text', text: `แสดง ${shown.length} จาก ${bubbles.length} หน้า (ข้อจำกัดของ LINE) ดูทั้งหมดได้ในหน้าสต็อกบนเว็บ`, size: 'xs', color: C.neutral, wrap: true, margin: 'md' },
+    )
+  }
+
+  return {
+    type: 'flex',
+    altText: `${periodTitle}, ต้องซื้อ ${all.length} รายการ`.slice(0, 400),
+    contents: shown.length === 1 ? shown[0] : { type: 'carousel', contents: shown },
   }
 }

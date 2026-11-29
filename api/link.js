@@ -1,11 +1,15 @@
 import { createClient } from '@supabase/supabase-js'
 import fs from 'fs'
 import path from 'path'
+import { LINK_CARDS } from './_link-cards.js'
 
 const supabaseUrl = 'https://lxfavbzmebqqsffgyyph.supabase.co'
 const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx4ZmF2YnptZWJxcXNmZmd5eXBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU0MjI5MTMsImV4cCI6MjA4MDk5ODkxM30.oMFT06OnUFzrmGjGpW12jizbxvwcwFeKV7r6HykrLfI'
 
 const supabase = createClient(supabaseUrl, supabaseKey)
+
+// Food card layers (720 px WebP). LINK_CARDS_BASE overrides it for local QA before upload.
+const LINK_CARDS_BASE = process.env.LINK_CARDS_BASE || `${supabaseUrl}/storage/v1/object/public/public-assets/link/cards/`
 
 // In-memory cache for all page data (Settings, Menu Items, Categories, Checkins)
 let cachedPageData = null
@@ -507,42 +511,40 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const logoUrl = settings.link_logo_url || DEFAULT_SETTINGS.link_logo_url
 
     // Signatures (Optimized strictly for mobile viewport: 160px CSS width * 1.5x DPR = 240px to eliminate oversized image warning)
-    const sig1Img = optImg(settings.link_sig_img_1 || DEFAULT_SETTINGS.link_sig_img_1, 240, 65)
-    const sig1Img2x = optImg(settings.link_sig_img_1 || DEFAULT_SETTINGS.link_sig_img_1, 320, 65)
-    const sig2Img = optImg(settings.link_sig_img_2 || DEFAULT_SETTINGS.link_sig_img_2, 200, 65)
-    const sig2Img2x = optImg(settings.link_sig_img_2 || DEFAULT_SETTINGS.link_sig_img_2, 300, 65)
-    const sig3Img = optImg(settings.link_sig_img_3 || DEFAULT_SETTINGS.link_sig_img_3, 200, 65)
-    const sig3Img2x = optImg(settings.link_sig_img_3 || DEFAULT_SETTINGS.link_sig_img_3, 300, 65)
-    const sig1Name = escapeHtml(settings.link_sig_name_1 || "แกงไตปลา (รสชัดเจน)")
-    const sig2Name = escapeHtml(settings.link_sig_name_2 || "ผัดใบเหลียงในบ้าน")
-    const sig3Name = escapeHtml(settings.link_sig_name_3 || "สะตอผัดกุ้งจริตจัด")
-    // Signature English name: link_sig_name_en_N, else the single dish (never a set) whose Thai name starts the same
-    const sigEn = (i, name) => {
-        if (settings[`link_sig_name_en_${i}`]) return escapeHtml(settings[`link_sig_name_en_${i}`])
-        const n = String(name || '').replace(/\s*\(.*\)\s*/, '').trim()
-        const dishes = menuItems.filter(m => m.name_en && !/^set\b|เซต/i.test(String(m.name || '')))
-        const hit = n && (dishes.find(m => String(m.name).trim() === String(name).trim()) || dishes.find(m => String(m.name).startsWith(n)))
-        return escapeHtml(hit ? hit.name_en : (DEFAULT_SETTINGS[`link_sig_name_en_${i}`] || name))
-    }
-    // Chinese / Lao signature name: link_sig_name_<lang>_N, else the same dish's translated menu name, else the English name
-    const sigAlt = (lang, i, name) => {
-        if (settings[`link_sig_name_${lang}_${i}`]) return escapeHtml(settings[`link_sig_name_${lang}_${i}`])
-        const field = `name_${lang}`
-        const n = String(name || '').replace(/\s*\(.*\)\s*/, '').trim()
+    // Food cards (owner 2026-11-24): 9 type-in-scene cards replace the 3 signature dishes (link_sig_* stays in settings, unused).
+    // Dish name in en/zh/lo from the menu: exact Thai name, else the single dish (never a set) whose Thai name starts the same.
+    const dishAlt = (field, name) => {
         const dishes = menuItems.filter(m => m[field] && !/^set\b|เซต/i.test(String(m.name || '')))
-        const hit = n && (dishes.find(m => String(m.name).trim() === String(name).trim()) || dishes.find(m => String(m.name).startsWith(n)))
-        return escapeHtml(hit ? hit[field] : (DEFAULT_SETTINGS[`link_sig_name_${lang}_${i}`] || ''))
+        const hit = dishes.find(m => String(m.name).trim() === name) || dishes.find(m => String(m.name).startsWith(name))
+        return hit ? escapeHtml(hit[field]) : ''
     }
-    const sigNames = [1, 2, 3].map(i => {
-        const name = settings[`link_sig_name_${i}`] || DEFAULT_SETTINGS[`link_sig_name_${i}`]
-        return { zh: sigAlt('zh', i, name), lo: sigAlt('lo', i, name) }
-    })
-    const sig1NameEn = sigEn(1, settings.link_sig_name_1 || "แกงไตปลา (รสชัดเจน)")
-    const sig2NameEn = sigEn(2, settings.link_sig_name_2 || "ผัดใบเหลียงในบ้าน")
-    const sig3NameEn = sigEn(3, settings.link_sig_name_3 || "สะตอผัดกุ้งจริตจัด")
-    const sig1Price = escapeHtml(settings.link_sig_price_1 || "159")
-    const sig2Price = escapeHtml(settings.link_sig_price_2 || "139")
-    const sig3Price = escapeHtml(settings.link_sig_price_3 || "299")
+    const FC_TEMPO = { 'รสจัด': 'sharp', 'จี๊ด': 'sharp', 'กรุบ': 'sharp', 'ซี้ด': 'sharp', 'ละมุน': 'soft', 'หวานนัว': 'soft', 'หอมมัน': 'soft' }
+    const fcPct = v => `${v}%`
+    const fcLogo = LINK_CARDS.logo
+    const renderFoodCards = fcLoading => LINK_CARDS.cards.map((c, k) => {
+        const src = name => `${LINK_CARDS_BASE}${c.id}-${name}.webp`
+        // First card: eager (it can be the largest image of the first screen); the rest load as they near the strip's edge
+        const load = k === 0 ? fcLoading : 'loading="lazy"'
+        const th = escapeHtml(c.caption)
+        // Thai name wraps only at its phrase break: each phrase stays whole, <wbr> allows the break between them
+        const thHtml = c.captionBreak ? c.captionBreak.split('|').map(p => `<span class="fc-nb">${escapeHtml(p)}</span>`).join('<wbr>') : th
+        const en = dishAlt('name_en', c.caption) || th
+        const letters = c.slices.map((s, i) => {
+            // inside the word box (height = the word's base line), so the box clips letters rising through that line
+            const top = (s[1] / c.base) * 100, h = (s[3] / c.base) * 100
+            const rise = ((c.base - s[1]) / s[3]) * 100 + 4
+            return `<img src="${src('w' + i)}" alt="" ${load} decoding="async" width="${Math.round(s[2] * 7.2)}" height="${Math.round(s[3] * 10.8 * 0.6667)}" data-rise="${rise.toFixed(1)}" style="left:${fcPct(s[0])};top:${fcPct(top.toFixed(3))};width:${fcPct(s[2])};height:${fcPct(h.toFixed(3))}">`
+        }).join('')
+        return `<figure class="fc-card" data-tempo="${FC_TEMPO[c.word] || 'even'}">
+                    <div class="fc-scene" style="transform-origin:50% ${c.dishCy}%">
+                        <img class="fc-photo" src="${src('photo')}" alt="" ${load} decoding="async" width="720" height="1080" style="top:${fcPct(c.photoTop)}">
+                        <div class="fc-word" aria-hidden="true" style="height:${fcPct(c.base)}">${letters}</div>
+                        <img class="fc-dish" src="${src('dish')}" alt="" ${load} decoding="async" width="720" height="1080" style="top:${fcPct(c.photoTop)}">
+                    </div>
+                    <figcaption class="fc-cap" style="left:${fcPct(LINK_CARDS.capX)};bottom:${fcPct(LINK_CARDS.capBottom)}"><span class="fc-vh" lang="th">${escapeHtml(c.word)} · </span>${tt(thHtml, en, dishAlt('name_zh', c.caption), dishAlt('name_lo', c.caption))}</figcaption>
+                    <img class="fc-logo" src="${LINK_CARDS_BASE}logo-naibaan-cream.webp" alt="" loading="lazy" decoding="async" width="240" height="130" style="right:${fcPct(fcLogo.right)};top:${fcPct(fcLogo.top)};width:${fcPct(fcLogo.w)};height:auto">
+                </figure>`
+    }).join('')
 
     // Contact Links
     const lineUrl = escapeHtml(settings.link_url_1 || DEFAULT_SETTINGS.link_url_1)
@@ -616,15 +618,15 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     // Chosen here rather than in the browser so the visible feature photo is the one preloaded as LCP.
     const initialGroup = (setGroups.some(g => g.key === '1') && inTimeWindow(settings.link_lunch_window || DEFAULT_SETTINGS.link_lunch_window)) ? '1' : defaultGroup
     const initialSet = (setGroups.find(g => g.key === initialGroup) || { rows: [] }).rows[0]
-    // Largest image in the first mobile screen: the visible set photo, else the first signature dish.
+    // Largest image in the first mobile screen: the visible set photo, else the first food card's photo.
     // The preload carries the same srcset/sizes as the <img> so the browser fetches the file it will show.
     const SET_FEATURE_SIZES = '(max-width: 560px) calc(100vw - 32px), 528px'
-    const SIG_SIZES = '(max-width: 480px) 33vw, 160px'
+    const fcPhoto1 = `${LINK_CARDS_BASE}${LINK_CARDS.cards[0].id}-photo.webp`
     const lcpImage = initialSet && initialSet.feature
         ? { href: initialSet.feature, srcset: `${initialSet.featureSm} 480w, ${initialSet.feature} 720w`, sizes: SET_FEATURE_SIZES }
-        : { href: sig1Img, srcset: `${sig1Img} 240w, ${sig1Img2x} 320w`, sizes: SIG_SIZES }
-    // With the set chooser on top, the signature photos sit below the first screen and must not compete with it
-    const sigLoading = initialSet ? 'loading="lazy"' : 'fetchpriority="high" loading="eager"'
+        : { href: fcPhoto1, srcset: `${fcPhoto1} 720w`, sizes: '(max-width: 480px) 82vw, 380px' }
+    // With the set chooser on top, the food cards sit below the first screen and must not compete with it
+    const fcLoading = initialSet ? 'loading="lazy"' : 'fetchpriority="high" loading="eager"'
 
     // Recommended Specialties: food only (merch stays in the full menu) and no sets (they live in the chooser)
     const hiddenCategoryNames = String(settings.link_hide_categories || DEFAULT_SETTINGS.link_hide_categories)
@@ -665,14 +667,40 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     // Tags
     const tags = (settings.link_tags || DEFAULT_SETTINGS.link_tags).split(',').map(t => t.trim()).filter(Boolean)
 
+    // Restaurant structured data (JSON-LD) for Google Search; hours follow the store-hours setting
+    const restaurantLd = {
+        '@context': 'https://schema.org',
+        '@type': 'Restaurant',
+        name: 'In the haus (ร้านในบ้าน)',
+        alternateName: ['ร้านในบ้าน', 'ในบ้าน นครพนม', 'In the haus'],
+        url: 'https://haustable.vercel.app/link',
+        image: OG_IMAGE_URL,
+        telephone: '+66985284217',
+        priceRange: '฿150–350',
+        servesCuisine: ['Southern Thai', 'Thai', 'Coffee'],
+        acceptsReservations: 'https://haustable.vercel.app/booking',
+        address: { '@type': 'PostalAddress', streetAddress: '788/1 ถนนสุนทรวิจิตร ตำบลในเมือง', addressLocality: 'อำเภอเมืองนครพนม', addressRegion: 'นครพนม', postalCode: '48000', addressCountry: 'TH' },
+        geo: { '@type': 'GeoCoordinates', latitude: 17.390079, longitude: 104.792933 }
+    }
+    if (hoursSplit) {
+        restaurantLd.openingHoursSpecification = [{
+            '@type': 'OpeningHoursSpecification',
+            dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+            opens: hoursSplit[1].replace('.', ':'),
+            closes: hoursSplit[2].replace('.', ':')
+        }]
+    }
+    const restaurantLdJson = JSON.stringify(restaurantLd).replace(/</g, '\\u003c')
+
     return `<!doctype html>
 <html lang="th">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-    <title>${shopName} | อาหารใต้รสชัด ริมโขง นครพนม</title>
-    <meta name="description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม เหมาะกับมื้อเที่ยง คุยงาน รับแขก หรือมื้อเย็น พริกแกงนครศรีฯ แท้ · มีที่จอดรถสะดวก">
+    <title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
+    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ห่างลานพญานาค 2 นาที อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม เปิดทุกวัน ${hoursMain} มีที่จอดรถ ไม่จองก็มาได้">
     <link rel="canonical" href="https://haustable.vercel.app/link">
+    <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
     <link rel="apple-touch-icon" href="/apple-touch-icon-inbaan.png">
     <meta name="theme-color" content="#41032A">
@@ -907,26 +935,34 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .sets-menu-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; margin-top: var(--space-1); font-size: var(--text-md); font-weight: 600; color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 4px; transition: text-decoration-color var(--dur) var(--ease-out); }
         .sets-menu-link:hover { text-decoration-color: var(--color-paper); }
         .sets-walkin::before { content: ""; width: 8px; height: 8px; background: var(--color-accent-2-light); flex-shrink: 0; }
-        .set-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 0 var(--space-4); }
-        .set-tab { min-height: 56px; padding: var(--space-2); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.3; background: var(--color-field-2); color: var(--color-on-ink-2); border-radius: var(--radius); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
-        .set-tab:hover { background: var(--color-field-3); color: var(--color-paper); }
-        .set-tab-label { font-size: var(--text-lg); font-weight: 700; white-space: nowrap; }
-        .set-tab-count { font-size: var(--text-xs); }
+        /* Set chooser (owner 2026-11-24, after the MotionBlurLinkIndex reference): the party sizes as an index list, then a
+           fixed photo stage showing the chosen set, then that group's sets as rows. Stage and details never change height when switching. */
+        .set-stage { position: relative; margin: var(--space-3) var(--space-4) 0; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--radius); background: var(--color-paper-3); isolation: isolate; }
+        .set-stage-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; opacity: 0; visibility: hidden; }
+        .set-stage-img[data-on] { opacity: 1; visibility: visible; }
+        .set-stage-empty { background: var(--color-paper-3); cursor: default; }
+        .set-stage-count { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 2; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); line-height: 1.4; letter-spacing: 0.06em; color: var(--cream); background: var(--brand-plum); border-radius: var(--radius); pointer-events: none; }
+        .set-tabs { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--space-1) var(--space-4) 0; }
+        .set-tab { position: relative; z-index: 1; min-height: 48px; padding: var(--space-1) var(--space-3); display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px; align-items: center; column-gap: var(--space-3); text-align: left; line-height: 1.3; background: transparent; color: var(--color-on-ink-2); border-radius: var(--radius); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+        .set-tab:hover { background: var(--color-field-2); color: var(--color-paper); }
+        .set-tab-n { font-size: var(--text-xs); letter-spacing: 0.06em; }
+        .set-tab-label { font-size: var(--text-lg); font-weight: 700; white-space: nowrap; color: var(--color-paper); }
+        .set-tab-count { font-size: var(--text-sm); white-space: nowrap; }
+        .set-tab-arrow { justify-self: end; opacity: 0.55; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+        @media (hover: hover) and (pointer: fine) { .set-tab:hover .set-tab-arrow { transform: translateX(3px); opacity: 1; } }
         .set-tab[aria-selected="true"] { background: var(--color-paper); color: var(--color-ink); }
-        .set-panel { display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4) 0; }
-        .set-panel[hidden] { display: none; }
-        .set-feature { background: var(--color-paper); color: var(--color-ink); border-radius: var(--radius); overflow: hidden; }
-        .set-feature-img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-paper-3); cursor: zoom-in; }
-        .set-feature-body { padding: var(--space-4); }
-        .set-feature-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; }
-        .set-feature .set-name { font-size: var(--text-xl); line-height: 1.35; }
-        .set-feature .set-price .num { font-size: 28px; line-height: 1.15; }
-        .set-feature .set-dishes { font-size: var(--text-md); color: var(--color-ink-2); margin-top: var(--space-2); }
-        .set-feature .set-pp { color: var(--color-muted); }
+        .set-tab[aria-selected="true"] .set-tab-label { color: var(--color-ink); }
+        .set-tab[aria-selected="true"] .set-tab-arrow { opacity: 1; }
+        /* Sliding selected row: added by JS on the first animated switch; until then the selected row itself is cream */
+        .set-tab-ind { position: absolute; top: 0; left: 0; z-index: 0; background: var(--color-paper); border-radius: var(--radius); pointer-events: none; }
+        .set-tabs.has-ind .set-tab[aria-selected="true"] { background: transparent; }
+        .set-details { display: grid; }
+        .set-panel { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4) 0; visibility: hidden; opacity: 0; }
+        .set-panel[data-on] { visibility: visible; opacity: 1; }
         .set-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; padding: var(--space-3); background: var(--color-field-2); border-radius: var(--radius); }
         .set-row > .set-thumb, .set-row > .set-thumb-empty { grid-row: span 2; }
         .set-row-body { grid-column: 2 / -1; margin-top: calc(var(--space-1) * -1); }
-        .set-thumb { width: 64px; height: 64px; object-fit: cover; background: var(--color-field-3); cursor: zoom-in; }
+        .set-thumb { width: 64px; height: 64px; object-fit: cover; background: var(--color-field-3); }
         .set-thumb-empty { width: 64px; height: 64px; background: var(--color-field-3); }
         .set-name { font-size: var(--text-lg); font-weight: 700; line-height: 1.4; }
         .set-row .set-tag { background: var(--color-paper); color: var(--brand-plum); }
@@ -945,12 +981,6 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .set-more a { color: var(--color-paper); font-weight: 600; text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 3px; white-space: nowrap; transition: text-decoration-color var(--dur) var(--ease-out); }
         .set-more a:hover { text-decoration-color: var(--color-paper); }
         @media (min-width: 480px) { .sets-title { font-size: 36px; } }
-        @media (prefers-reduced-motion: no-preference) {
-            /* Only when the guest switches tabs: the first paint (and the LCP photo inside it) is never faded in */
-            .set-panel.entering:not([hidden]) { animation: set-in 180ms var(--ease-out); }
-            @keyframes set-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-        }
-
         /* Heat meter: three cells + label (light variants on the dark tiles) */
         .heat { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--text-xs); font-weight: 600; line-height: 1; color: var(--color-accent); white-space: nowrap; }
         .heat-cells { display: inline-flex; gap: 2px; }
@@ -959,6 +989,20 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .heat.h0 { color: var(--color-accent-2); }
         .set-row .heat { color: var(--color-accent-light); }
         .set-row .heat.h0 { color: var(--color-accent-2-light); }
+        /* Each set is a row; the chosen one is cream like the chosen party size, and its photo is on the stage */
+        .set-row { cursor: pointer; transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+        .set-row:hover { background: var(--color-field-3); }
+        .set-row:active { transform: scale(0.99); transition-duration: 90ms; }
+        .set-row:focus-visible { outline: 2px solid var(--color-paper); outline-offset: 2px; }
+        .set-row .set-name { color: var(--color-paper); }
+        .set-row .set-thumb { cursor: pointer; }
+        .set-row[aria-pressed="true"] { background: var(--color-paper); color: var(--color-ink); cursor: default; }
+        .set-row[aria-pressed="true"] .set-name { color: var(--color-ink); }
+        .set-row[aria-pressed="true"] .set-dishes { color: var(--color-ink-2); }
+        .set-row[aria-pressed="true"] .set-pp { color: var(--color-muted); }
+        .set-row[aria-pressed="true"] .set-tag { background: var(--color-accent); color: var(--color-paper); }
+        .set-row[aria-pressed="true"] .heat { color: var(--color-accent); }
+        .set-row[aria-pressed="true"] .heat.h0 { color: var(--color-accent-2); }
 
         /* Link rows (customer photos, booklet, connect) */
         .row-link { min-height: 52px; padding: var(--space-3) var(--space-4); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); border-bottom: 1px solid var(--color-rule); background: var(--color-paper); font-size: var(--text-md); font-weight: 600; transition: background-color var(--dur) var(--ease-out); }
@@ -1006,18 +1050,33 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .section-header.sub .section-title { font-size: var(--text-xl); }
         .section-meta { font-size: var(--text-xs); color: var(--color-label); white-space: nowrap; }
 
-        /* Signature dishes */
-        .sig-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--color-rule); }
-        .sig-card { display: flex; flex-direction: column; cursor: zoom-in; min-width: 0; }
-        .sig-card + .sig-card { border-left: 1px solid var(--color-rule); }
-        .sig-img-wrap { aspect-ratio: 1 / 1; overflow: hidden; background: var(--color-paper-2); border-bottom: 1px solid var(--color-rule); contain: paint layout; }
-        .sig-img-wrap img { width: 100%; height: 100%; object-fit: cover; }
-        .sig-body { padding: var(--space-3); display: flex; flex-direction: column; flex: 1; gap: var(--space-1); }
-        .sig-name { font-size: var(--text-sm); font-weight: 600; line-height: 1.45; }
-        .sig-price { font-size: var(--text-sm); color: var(--color-muted); }
-        .sig-card:first-child .sig-body { padding-left: var(--space-4); }
-        .sig-card:last-child .sig-body { padding-right: var(--space-4); }
-        .sig-body .heat { margin-top: auto; padding-top: var(--space-1); }
+        /* Food cards (owner 2026-11-24): photo, the taste word behind the dish, the dish cut-out in front.
+           Native scroll-snap strip; the next card peeks so people know to swipe. Positions are % of the 1080x1446 card. */
+        .fc { border-bottom: 1px solid var(--color-rule); padding: var(--space-4) 0; }
+        .fc-strip { display: flex; gap: var(--space-2); overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 var(--space-4); scroll-padding: 0 var(--space-4); scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+        .fc-strip::-webkit-scrollbar { display: none; }
+        .fc-card { position: relative; flex: 0 0 82%; max-width: 380px; aspect-ratio: 1080 / 1446; margin: 0; overflow: hidden; scroll-snap-align: start; background: var(--charcoal-2); contain: layout paint; }
+        .fc-scene { position: absolute; inset: 0; }
+        .fc-scene img, .fc-word, .fc-word img, .fc-logo { position: absolute; display: block; max-width: none; }
+        .fc-photo, .fc-dish { left: 0; width: 100%; height: auto; }
+        .fc-word { left: 0; top: 0; width: 100%; overflow: hidden; }
+        .fc-cap { position: absolute; margin: 0; max-width: 62%; color: var(--cream); font-size: var(--text-md); font-weight: 500; line-height: 1.35; text-shadow: 0 1px 8px oklch(21.78% 0 0 / 0.45); }
+        .fc-nb { white-space: nowrap; }
+        .fc-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        /* Food card arrows: mouse screens only (phones swipe); text arrows, no icons */
+        .fc-meta-fine, .fc-nav-btns { display: none; }
+        @media (hover: hover) and (pointer: fine) {
+            .fc-meta-touch { display: none; }
+            .fc-meta-fine { display: inline; }
+            .fc-head { align-items: center; padding-top: var(--space-4); padding-bottom: var(--space-2); }
+            .fc-nav { display: flex; align-items: center; gap: var(--space-3); }
+            .fc-nav-btns { display: flex; }
+            .fc-nav-btns button { width: 48px; height: 48px; border: 1px solid var(--color-rule); background: transparent; color: var(--color-ink); font-family: var(--font-mono); font-size: var(--text-lg); cursor: pointer; transition: background-color var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
+            .fc-nav-btns button + button { margin-left: -1px; }
+            .fc-nav-btns button:hover:not(:disabled) { background: var(--color-paper-2); }
+            .fc-nav-btns button:disabled { opacity: 0.35; cursor: default; }
+        }
+        .fc-strip:focus-visible { outline: 2px solid var(--brand-plum); outline-offset: -2px; }
 
         /* Menu rows */
         .item-row { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-rule); }
@@ -1115,16 +1174,16 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .booklet-nav button { min-height: 40px; padding: var(--space-2) var(--space-3); color: var(--color-paper); font-weight: 600; border: 1px solid var(--color-muted); border-radius: var(--radius); }
 
         /* Press feedback: everything tappable answers the thumb */
-        .row-link, .sig-card, .sticky-btn, .item-row.zoomable, .gallery-item, .tab-btn, .loc-map-btn, .set-tab, .lang-cell { transition-property: background-color, color, box-shadow, transform; transition-duration: var(--dur); transition-timing-function: var(--ease-out); }
+        .row-link, .sticky-btn, .item-row.zoomable, .gallery-item, .tab-btn, .loc-map-btn, .set-tab, .lang-cell { transition-property: background-color, color, box-shadow, transform; transition-duration: var(--dur); transition-timing-function: var(--ease-out); }
         /* Press lands fast (90ms) and lets go at the normal speed, so the thumb feels it */
         .row-link:active, .sticky-btn:active, .item-row.zoomable:active, .tab-btn:active, .loc-map-btn:active, .set-tab:active, .lang-cell:active { transform: scale(0.97); transition-duration: 90ms; }
         /* Full-width buttons keep their gentler scale (0.97 of 560px is too big a jump), but land as fast */
         .set-btn:active, .full-menu-btn:active { transition-duration: 90ms; }
-        .sig-img-wrap img, .gallery-item img { transition: transform 600ms var(--ease-out), opacity 180ms var(--ease-out); }
+        .gallery-item img { transition: transform 600ms var(--ease-out), opacity 180ms var(--ease-out); }
         /* Hover zoom only where there is a real hover; on phones it fired after a tap */
-        @media (hover: hover) { .sig-card:hover .sig-img-wrap img, .gallery-item:hover img { transform: scale(1.04); } }
+        @media (hover: hover) { .gallery-item:hover img { transform: scale(1.04); } }
         /* Photos still loading fade in on arrival over the paper-2 placeholder (class is added by script only) */
-        .sig-img-wrap img.img-wait, .gallery-item img.img-wait { opacity: 0; }
+        .gallery-item img.img-wait { opacity: 0; }
         .row-link:hover .arrow { transform: translateX(3px); }
         .row-link .arrow { transition: transform var(--dur) var(--ease-out); }
 
@@ -1253,27 +1312,26 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             </div>
             ${setGroups.length > 1 ? `
             <div class="set-tabs" role="tablist" aria-label="มากี่คน">
-                ${setGroups.map(g => `<button type="button" class="set-tab" role="tab" id="set-tab-${g.min}" aria-controls="set-panel-${g.min}" aria-selected="${g.key === initialGroup}" data-group="${g.key}" onclick="selectSetGroup('${g.key}')"><span class="set-tab-label">${tt(`${g.key} คน`, peopleEn(g.key), `${g.key} 人`, `${g.key} ຄົນ`)}</span><span class="set-tab-count">${tt(`${g.rows.length} ชุด`, `${g.rows.length} sets`, `${g.rows.length} 款套餐`, `${g.rows.length} ຊຸດ`)}</span></button>`).join('')}
+                ${setGroups.map((g, gi) => `<button type="button" class="set-tab" role="tab" id="set-tab-${g.min}" aria-controls="set-panel-${g.min}" aria-selected="${g.key === initialGroup}" data-group="${g.key}" onclick="selectSetGroup('${g.key}')"><span class="set-tab-n num">${String(gi + 1).padStart(2, '0')}</span><span class="set-tab-label">${tt(`${g.key} คน`, peopleEn(g.key), `${g.key} 人`, `${g.key} ຄົນ`)}</span><span class="set-tab-count">${tt(`${g.rows.length} ชุด`, `${g.rows.length} sets`, `${g.rows.length} 款套餐`, `${g.rows.length} ຊຸດ`)}</span><span class="set-tab-arrow arrow" aria-hidden="true">→</span></button>`).join('')}
             </div>` : ''}
+            <!-- Photo stage: one photo per set, stacked; the chosen set's photo shows. Fixed 16:10 box, so switching never moves the page. -->
+            <div class="set-stage">
+                ${setGroups.map(g => g.rows.map((r, i) => {
+                    const on = g.key === initialGroup && i === 0
+                    return r.feature
+                        ? `<img class="set-stage-img" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} src="${r.feature}" srcset="${r.featureSm} 480w, ${r.feature} 720w" sizes="${SET_FEATURE_SIZES}" alt="${escapeHtml(r.title)}" width="720" height="450" loading="${on ? 'eager' : 'lazy'}"${on ? ' fetchpriority="high"' : ''} decoding="async" onclick="openLightbox('${r.bigImg}')">`
+                        : `<span class="set-stage-img set-stage-empty" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} aria-hidden="true"></span>`
+                }).join('')).join('')}
+                <span class="set-stage-count num" aria-hidden="true"><span class="set-stage-n">1</span> / <span class="set-stage-total">${((setGroups.find(g => g.key === initialGroup) || { rows: [] }).rows.length) || 1}</span></span>
+            </div>
+            <!-- Every group's sets share one grid cell: the box is as tall as the longest group, so switching never changes the height.
+                 Each set is a row; tapping a row puts its photo on the stage. -->
+            <div class="set-details">
             ${setGroups.map(g => `
-            <div class="set-panel" role="tabpanel" id="set-panel-${g.min}" aria-labelledby="set-tab-${g.min}" data-group="${g.key}"${g.key === initialGroup ? '' : ' hidden'}>
-                ${g.rows.map((r, i) => i === 0 ? `
-                <article class="set-feature">
-                    ${r.feature ? `<img class="set-feature-img" src="${r.feature}" srcset="${r.featureSm} 480w, ${r.feature} 720w" sizes="${SET_FEATURE_SIZES}" alt="${escapeHtml(r.title)}" width="720" height="450" loading="${g.key === initialGroup ? 'eager' : 'lazy'}"${g.key === initialGroup ? ' fetchpriority="high"' : ''} decoding="async" onclick="openLightbox('${r.bigImg}')">` : ''}
-                    <div class="set-feature-body">
-                        <div class="set-feature-top">
-                            <h3 class="set-name">${tt(setTitleHtml(r.title), setTitleHtml(r.titleEn), r.titleZh && setTitleHtml(r.titleZh), r.titleLo && setTitleHtml(r.titleLo))}${r.starter ? `<span class="set-tag">${tt('เริ่มที่ชุดนี้', 'Start here')}</span>` : ''}</h3>
-                            <div class="set-price">
-                                <span class="num">฿${r.price}</span>
-                                ${r.perPerson ? `<span class="set-pp">${tt(escapeHtml(r.perPerson), escapeHtml(r.perPersonEn), escapeHtml(r.perPersonZh), escapeHtml(r.perPersonLo))}</span>` : ''}
-                            </div>
-                        </div>
-                        <div class="set-dishes">${tt(phrasesHtml(r.dishes, '•', ' • '), phrasesHtml(r.dishesEn, '•', ' • '), r.dishesZh && phrasesHtml(r.dishesZh, '•', ' • '), r.dishesLo && phrasesHtml(r.dishesLo, '•', ' • '))}</div>
-                        ${r.heat}
-                    </div>
-                </article>` : `
-                <div class="set-row">
-                    ${r.thumb ? `<img class="set-thumb" src="${r.thumb}" alt="${escapeHtml(r.title)}" width="64" height="64" loading="${g.key === initialGroup ? 'eager' : 'lazy'}" decoding="async" onclick="openLightbox('${r.bigImg}')">` : '<span class="set-thumb-empty" aria-hidden="true"></span>'}
+            <div class="set-panel" role="tabpanel" id="set-panel-${g.min}" aria-labelledby="set-tab-${g.min}" data-group="${g.key}" data-sel="0"${g.key === initialGroup ? ' data-on' : ' inert'}>
+                ${g.rows.map((r, i) => `
+                <div class="set-row" role="button" tabindex="0" aria-pressed="${i === 0}" data-set="${i}" onclick="selectSet('${g.key}', ${i})" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSet('${g.key}', ${i}); }">
+                    ${r.thumb ? `<img class="set-thumb" src="${r.thumb}" alt="" width="64" height="64" loading="${g.key === initialGroup ? 'eager' : 'lazy'}" decoding="async">` : '<span class="set-thumb-empty" aria-hidden="true"></span>'}
                     <div class="set-name">${tt(setTitleHtml(r.title), setTitleHtml(r.titleEn), r.titleZh && setTitleHtml(r.titleZh), r.titleLo && setTitleHtml(r.titleLo))}${r.starter ? `<span class="set-tag">${tt('เริ่มที่ชุดนี้', 'Start here')}</span>` : ''}</div>
                     <div class="set-price">
                         <span class="num">฿${r.price}</span>
@@ -1285,6 +1343,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     </div>
                 </div>`).join('')}
             </div>`).join('')}
+            </div>
             <div class="set-ctas">
                 <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="set-btn primary" onclick="handleStarterClick(event, 'directions')">${tt('นำทางมาร้าน', 'Get directions')}</a>
                 <a href="tel:+66985284217" class="set-btn" onclick="handleStarterClick(event, 'call')">${tt('โทรสอบถาม', 'Call us')}</a>
@@ -1349,42 +1408,17 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         <!-- ─── SECTION 1: MENU ─── -->
         <div id="sec-menu">
-            <div class="section-header">
+            <div class="section-header fc-head">
                 <h2 class="section-title">${tt('จานเด่นของร้าน', 'Signature dishes')}</h2>
-                <span class="section-meta">${tt('แตะรูปเพื่อขยาย', 'Tap to enlarge')}</span>
-            </div>
-            <div class="sig-grid">
-                <div class="sig-card" onclick="openLightbox('${optImg(settings.link_sig_img_1 || DEFAULT_SETTINGS.link_sig_img_1, 800)}')">
-                    <div class="sig-img-wrap">
-                        <img src="${sig1Img}" srcset="${sig1Img} 240w, ${sig1Img2x} 320w" sizes="${SIG_SIZES}" alt="${sig1Name}" ${sigLoading} decoding="async" width="160" height="160">
-                    </div>
-                    <div class="sig-body">
-                        <div class="sig-name">${tt(sig1Name, sig1NameEn, sigNames[0].zh, sigNames[0].lo)}</div>
-                        <div class="sig-price num">฿${sig1Price}</div>
-                        ${heatHtml(spiceRange(settings.link_sig_name_1 || DEFAULT_SETTINGS.link_sig_name_1, spiceMap))}
-                    </div>
-                </div>
-                <div class="sig-card" onclick="openLightbox('${optImg(settings.link_sig_img_2 || DEFAULT_SETTINGS.link_sig_img_2, 800)}')">
-                    <div class="sig-img-wrap">
-                        <img src="${sig2Img}" srcset="${sig2Img} 200w, ${sig2Img2x} 300w" sizes="${SIG_SIZES}" alt="${sig2Name}" ${sigLoading} decoding="async" width="160" height="160">
-                    </div>
-                    <div class="sig-body">
-                        <div class="sig-name">${tt(sig2Name, sig2NameEn, sigNames[1].zh, sigNames[1].lo)}</div>
-                        <div class="sig-price num">฿${sig2Price}</div>
-                        ${heatHtml(spiceRange(settings.link_sig_name_2 || DEFAULT_SETTINGS.link_sig_name_2, spiceMap))}
-                    </div>
-                </div>
-                <div class="sig-card" onclick="openLightbox('${optImg(settings.link_sig_img_3 || DEFAULT_SETTINGS.link_sig_img_3, 800)}')">
-                    <div class="sig-img-wrap">
-                        <img src="${sig3Img}" srcset="${sig3Img} 200w, ${sig3Img2x} 300w" sizes="${SIG_SIZES}" alt="${sig3Name}" ${sigLoading} decoding="async" width="160" height="160">
-                    </div>
-                    <div class="sig-body">
-                        <div class="sig-name">${tt(sig3Name, sig3NameEn, sigNames[2].zh, sigNames[2].lo)}</div>
-                        <div class="sig-price num">฿${sig3Price}</div>
-                        ${heatHtml(spiceRange(settings.link_sig_name_3 || DEFAULT_SETTINGS.link_sig_name_3, spiceMap))}
-                    </div>
+                <div class="fc-nav">
+                    <span class="section-meta fc-meta-touch">${tt('ปัดดูได้ 9 จาน', 'Swipe through 9 dishes', '滑动查看 9 道菜', 'ປັດເບິ່ງໄດ້ 9 ຈານ')}</span>
+                    <span class="section-meta fc-meta-fine">${tt('9 จาน', '9 dishes', '9 道菜', '9 ຈານ')}</span>
+                    <div class="fc-nav-btns"><button type="button" class="fc-prev" aria-label="จานก่อนหน้า / Previous dish">←</button><button type="button" class="fc-next" aria-label="จานถัดไป / Next dish">→</button></div>
                 </div>
             </div>
+            <section class="fc" aria-label="${escapeHtml('จานเด่นของร้าน')}">
+                <div class="fc-strip" tabindex="0" aria-label="จานเด่นของร้าน 9 จาน">${renderFoodCards(fcLoading)}</div>
+            </section>
 
             ${bookletImages.length > 0 ? `
             <button type="button" class="row-link as-button" onclick="openBooklet()">
@@ -1556,22 +1590,148 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         // ─── FIRST-TIME SET CHOOSER (tabs by party size) ───
         const starterCard = document.getElementById('starter-card');
+        // ─── MOTION (motion.dev, mini WAAPI build) ───
+        // One cached import for the set chooser and the food cards. Nothing on /link waits for it: until it arrives
+        // (or if it fails, or the guest prefers reduced motion) every state change is the plain CSS one.
+        const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let motionAnimate = null, motionLoading = null;
+        function loadMotion() {
+            if (!motionLoading) {
+                motionLoading = import('https://cdn.jsdelivr.net/npm/motion@12.23.26/mini/+esm').then(function(m) { motionAnimate = m.animate; return m.animate; });
+            }
+            return motionLoading;
+        }
+        const EASE_OUT = [0.16, 1, 0.3, 1];
+        const STAGE_EASE = [0.2, 0.8, 0.2, 1];
+        let setSwitchGen = 0;
+        // Set chooser (owner 2026-11-24, after the MotionBlurLinkIndex reference). Order on screen: party sizes, then the photo
+        // stage, then that group's sets. The stage always shows the chosen set's photo: a party size picks its group (and the
+        // set chosen there before, else its starter set), a set row picks that set. Nothing changes height.
+        function stageCross(animate, fromImg, toImg, dir) {
+            if (fromImg && fromImg !== toImg) {
+                fromImg.style.visibility = 'visible';
+                animate(fromImg, { opacity: [1, 0], transform: ['translateX(0) scale(1)', 'translateX(' + (-dir * 32) + 'px) scale(1.04)'], filter: ['blur(0px)', 'blur(10px)'] }, { duration: 0.45, ease: STAGE_EASE });
+            }
+            if (toImg && toImg !== fromImg) animate(toImg, { opacity: [0, 1], transform: ['translateX(' + (dir * 40) + 'px) scale(1.08)', 'translateX(0) scale(1)'], filter: ['blur(12px)', 'blur(0px)'] }, { duration: 0.45, ease: STAGE_EASE });
+        }
+        // If frames stall (a background tab, a busy phone), jump every part to its end state so nothing is left half-switched
+        function settleLater(gen, els) {
+            setTimeout(function() {
+                if (gen !== setSwitchGen) return;
+                els.forEach(function(el) {
+                    if (!el) return;
+                    if (el.getAnimations) el.getAnimations().forEach(function(a) { try { a.finish(); } catch (e) {} });
+                    el.style.visibility = '';
+                });
+            }, 600);
+        }
+        function stageImg(group, idx) { return starterCard.querySelector('.set-stage-img[data-group="' + group + '"][data-set="' + idx + '"]'); }
+        // Shows one set: stage photo, counter, pressed row. Clears any inline motion styles first.
+        function showSet(group, idx) {
+            const panel = starterCard.querySelector('.set-panel[data-group="' + group + '"]');
+            const img = stageImg(group, idx);
+            starterCard.querySelectorAll('.set-stage-img').forEach(function(el) {
+                el.toggleAttribute('data-on', el === img);
+                el.style.opacity = ''; el.style.visibility = ''; el.style.transform = ''; el.style.filter = '';
+            });
+            if (panel) {
+                panel.dataset.sel = String(idx);
+                panel.querySelectorAll('.set-row').forEach(function(r) { r.setAttribute('aria-pressed', String(r.dataset.set === String(idx))); });
+                const n = starterCard.querySelector('.set-stage-n'), total = starterCard.querySelector('.set-stage-total');
+                if (n) n.textContent = String(idx + 1);
+                if (total) total.textContent = String(panel.querySelectorAll('.set-row').length);
+            }
+            if (img && img.loading === 'lazy') img.loading = 'eager';
+        }
+        function canAnimate(silent) { return !silent && motionAnimate && !REDUCED_MOTION; }
+
         function selectSetGroup(key, silent) {
             if (!starterCard) return;
-            let found = false;
+            const toPanel = starterCard.querySelector('.set-panel[data-group="' + key + '"]');
+            if (!toPanel) return;
+            const fromPanel = starterCard.querySelector('.set-panel[data-on]');
+            const fromImg = starterCard.querySelector('.set-stage-img[data-on]');
+            const toTab = starterCard.querySelector('.set-tab[data-group="' + key + '"]');
+            const fromTab = starterCard.querySelector('.set-tab[aria-selected="true"]');
+            const idx = Number(toPanel.dataset.sel || 0);
+            const toImg = stageImg(key, idx);
+            const animate = canAnimate(silent) && fromPanel !== toPanel ? motionAnimate : null;
+            const gen = ++setSwitchGen;
+
             starterCard.querySelectorAll('.set-panel').forEach(function(p) {
-                const on = p.dataset.group === key;
-                const wasHidden = p.hidden;
-                p.hidden = !on;
-                p.classList.remove('entering');
-                if (on && wasHidden && !silent) { void p.offsetWidth; p.classList.add('entering'); }
-                if (on) found = true;
+                const on = p === toPanel;
+                p.toggleAttribute('data-on', on);
+                p.inert = !on;
+                p.style.opacity = ''; p.style.visibility = '';
             });
-            if (!found) return;
-            starterCard.querySelectorAll('.set-tab').forEach(function(t) {
-                t.setAttribute('aria-selected', String(t.dataset.group === key));
-            });
+            starterCard.querySelectorAll('.set-tab').forEach(function(t) { t.setAttribute('aria-selected', String(t.dataset.group === key)); });
+            showSet(key, idx);
+            if (toTab) placeSetIndicator(toTab);
+
+            if (animate && toTab) {
+                const dir = fromTab && (fromTab.compareDocumentPosition(toTab) & Node.DOCUMENT_POSITION_FOLLOWING) ? 1 : -1;
+                const tabs = toTab.parentNode;
+                let ind = tabs.querySelector('.set-tab-ind');
+                if (!ind) { ind = document.createElement('span'); ind.className = 'set-tab-ind'; ind.setAttribute('aria-hidden', 'true'); tabs.appendChild(ind); }
+                tabs.classList.add('has-ind');
+                placeSetIndicator(toTab);
+                if (fromTab) animate(ind, { transform: ['translateY(' + (fromTab.offsetTop - toTab.offsetTop) + 'px)', 'translateY(0)'] }, { duration: 0.18, ease: EASE_OUT });
+                stageCross(animate, fromImg, toImg, dir);
+                if (fromPanel) {
+                    fromPanel.style.visibility = 'visible';
+                    animate(fromPanel, { opacity: [1, 0] }, { duration: 0.12, ease: 'easeOut' });
+                }
+                animate(toPanel, { opacity: [0, 1] }, { duration: 0.18, delay: 0.06, ease: 'easeOut' });
+                settleLater(gen, [ind, fromImg, toImg, fromPanel, toPanel]);
+            }
             if (!silent) logAdEvent('select_starter_set');
+        }
+
+        // A set row: put that set's photo on the stage (new photo in from the side of the row order)
+        function selectSet(group, idx) {
+            if (!starterCard) return;
+            const panel = starterCard.querySelector('.set-panel[data-group="' + group + '"]');
+            if (!panel || !panel.hasAttribute('data-on')) return;
+            const cur = Number(panel.dataset.sel || 0);
+            if (cur === idx) return;
+            const fromImg = starterCard.querySelector('.set-stage-img[data-on]');
+            const toImg = stageImg(group, idx);
+            const gen = ++setSwitchGen;
+            showSet(group, idx);
+            if (canAnimate(false)) {
+                stageCross(motionAnimate, fromImg, toImg, idx > cur ? 1 : -1);
+                settleLater(gen, [fromImg, toImg]);
+            }
+            logAdEvent('select_set_item');
+        }
+
+        // Keeps the sliding row under the selected party size (after a switch without motion, or a resize)
+        function placeSetIndicator(toTab) {
+            const ind = toTab.parentNode.querySelector('.set-tab-ind');
+            if (!ind) return;
+            ind.style.left = toTab.offsetLeft + 'px';
+            ind.style.top = toTab.offsetTop + 'px';
+            ind.style.width = toTab.offsetWidth + 'px';
+            ind.style.height = toTab.offsetHeight + 'px';
+            ind.style.transform = '';
+        }
+        // When a finger reaches the chooser: fetch Motion and load and decode every set photo, so the first tap already crosses over
+        // (a photo decoded on its first show holds the cross-over still for a few frames)
+        if (starterCard) {
+            const warm = function() {
+                if (!REDUCED_MOTION) loadMotion().catch(function() {});
+                starterCard.querySelectorAll('img.set-stage-img').forEach(function(img) {
+                    img.loading = 'eager';
+                    if (img.decode) img.decode().catch(function() {});
+                });
+            };
+            starterCard.querySelectorAll('.set-tabs, .set-details').forEach(function(el) {
+                ['pointerenter', 'touchstart', 'focusin'].forEach(function(ev) { el.addEventListener(ev, warm, { once: true, passive: true }); });
+            });
+            window.addEventListener('resize', function() {
+                const sel = starterCard.querySelector('.set-tab[aria-selected="true"]');
+                if (sel) placeSetIndicator(sel);
+            }, { passive: true });
         }
         function handleStarterClick(e, target) {
             logAdEvent('click_starter_set');
@@ -1591,7 +1751,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const now = Number(parts.find(p => p.type === 'hour').value) * 60 + Number(parts.find(p => p.type === 'minute').value);
                 // The server already picked the group; this only corrects a page served from the CDN cache across the window edge
                 const inLunch = now >= Number(w[1]) * 60 + Number(w[2]) && now < Number(w[3]) * 60 + Number(w[4]);
-                const shown = (starterCard.querySelector('.set-panel:not([hidden])') || {}).dataset;
+                const shown = (starterCard.querySelector('.set-panel[data-on]') || {}).dataset;
                 const target = inLunch ? '1' : starterCard.dataset.default;
                 if (target && shown && shown.group !== target) selectSetGroup(target, true);
             } catch(e) {}
@@ -1638,7 +1798,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             }, { rootMargin: '0px 0px -8% 0px' });
             const fold = window.innerHeight;
             // One style, few targets: headings and photos only. Rows, facts and the footer just scroll in.
-            document.querySelectorAll('.section-header, .sig-card, .gallery-item').forEach(function(el) {
+            document.querySelectorAll('.section-header, .gallery-item').forEach(function(el) {
                 if (el.getBoundingClientRect().top < fold) return;
                 const sibs = Array.prototype.indexOf.call(el.parentNode.children, el);
                 el.style.setProperty('--d', (sibs % 3) * 40 + 'ms');
@@ -1650,7 +1810,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         // ─── LAZY PHOTOS FADE IN ───
         // Only photos still loading are touched, so nothing is hidden without JS or when already cached
         (function() {
-            document.querySelectorAll('.gallery-item img[loading="lazy"], .sig-img-wrap img[loading="lazy"]').forEach(function(img) {
+            document.querySelectorAll('.gallery-item img[loading="lazy"]').forEach(function(img) {
                 if (img.complete) return;
                 img.classList.add('img-wait');
                 const done = function() { img.classList.remove('img-wait'); };
@@ -1685,6 +1845,123 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             document.querySelectorAll('.lang-cell').forEach(function(b) { b.setAttribute('aria-pressed', String(b.dataset.lang === cur)); });
         };
         setLang.sync();
+
+        // ─── FOOD CARDS: ARROWS FOR MOUSE USERS ───
+        // A mouse cannot swipe the strip, so mouse screens get ← → in the header (and the arrow keys on the strip).
+        // One press moves one card; native smooth scroll keeps the snap points exact.
+        (function() {
+            const strip = document.querySelector('.fc-strip');
+            const prev = document.querySelector('.fc-prev'), next = document.querySelector('.fc-next');
+            if (!strip || !prev || !next) return;
+            const step = function() {
+                const c = strip.querySelector('.fc-card');
+                return c ? c.getBoundingClientRect().width + (parseFloat(getComputedStyle(strip).columnGap) || 0) : strip.clientWidth;
+            };
+            const go = function(d) { strip.scrollBy({ left: d * step(), behavior: REDUCED_MOTION ? 'auto' : 'smooth' }); };
+            const sync = function() {
+                prev.disabled = strip.scrollLeft <= 1;
+                next.disabled = strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 1;
+            };
+            prev.addEventListener('click', function() { go(-1); });
+            next.addEventListener('click', function() { go(1); });
+            strip.addEventListener('keydown', function(e) {
+                if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
+                else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+            });
+            strip.addEventListener('scroll', sync, { passive: true });
+            sync();
+        })();
+
+        // ─── FOOD CARDS: THE WORD RISES FROM BEHIND THE DISH ───
+        // Cards are settled in the HTML, so no JS, reduced motion and a failed import all show the finished card.
+        // Motion (shared loadMotion, ~23 KB over the wire) loads when the strip is about a screen away;
+        // cards already on screen then stay as they are (the first paint is never animated).
+        // The word rises each time a card comes into view and folds back when it leaves (owner 2026-11-24).
+        (function() {
+            const strip = document.querySelector('.fc-strip');
+            if (!strip || !('IntersectionObserver' in window) || REDUCED_MOTION) return;
+            const EASE = [0.16, 1, 0.3, 1];
+            // The push-in is slow drift, not an entrance: a softer ease-out so the scale does not jump in the first second
+            const DRIFT = [0.33, 1, 0.68, 1];
+            // The breath moves on screen and back, so it eases in and out
+            const BREATHE = [0.45, 0, 0.55, 1];
+            // The fold moves on screen, so it eases in and out; short enough to stay quicker than the rise
+            const FOLD = [0.45, 0, 0.2, 1];
+            // Tempo follows the word: sharp words snap up, soft words rise slowly and breathe once
+            const TEMPO = { sharp: { dur: 0.4, stagger: 0.07, breathe: 0 }, even: { dur: 0.6, stagger: 0.1, breathe: 0 }, soft: { dur: 0.87, stagger: 0.17, breathe: 4 } };
+            const near = new IntersectionObserver(function(entries) {
+                if (!entries.some(function(en) { return en.isIntersecting; })) return;
+                near.disconnect();
+                loadMotion().then(start).catch(function() {});
+            }, { rootMargin: '100% 0px' });
+            near.observe(strip);
+
+            function start(animate) {
+                const vh = window.innerHeight, vw = window.innerWidth;
+                const state = new Map();
+                strip.querySelectorAll('.fc-card').forEach(function(card) {
+                    const r = card.getBoundingClientRect();
+                    const onScreen = r.top < vh && r.bottom > 0 && r.left < vw && r.right > 0;
+                    state.set(card, { shown: onScreen, runs: [], gen: 0 });
+                    if (!onScreen) letters(card).forEach(function(l) { l.style.transform = sunk(l); });
+                });
+                // Enter at three quarters in view (a swipe has mostly settled); leave below half, while the card is still
+                // visible, so the word is seen folding back instead of vanishing
+                const seen = new IntersectionObserver(function(entries) {
+                    entries.forEach(function(en) {
+                        const s = state.get(en.target);
+                        if (en.intersectionRatio >= 0.75 && !s.shown) { s.shown = true; play(animate, en.target, s); }
+                        else if (en.intersectionRatio < 0.5 && s.shown) { s.shown = false; leave(animate, en.target, s); }
+                    });
+                }, { threshold: [0, 0.5, 0.75] });
+                state.forEach(function(s, card) { seen.observe(card); });
+            }
+
+            function letters(card) { return Array.prototype.slice.call(card.querySelectorAll('.fc-word img')); }
+            function sunk(l) { return 'translateY(' + l.dataset.rise + '%)'; }
+            // Stop what is running and hold each element where it is, so a quick swipe back turns around without a jump
+            function halt(s) {
+                s.gen++;
+                s.runs.forEach(function(r) {
+                    const at = getComputedStyle(r.el).transform;
+                    r.anim.stop();
+                    r.el.style.transform = at === 'none' ? '' : at;
+                });
+                s.runs = [];
+            }
+            function run(animate, s, el, to, opts) {
+                const from = getComputedStyle(el).transform;
+                const anim = animate(el, { transform: [from === 'none' ? 'translateY(0)' : from, to] }, opts);
+                s.runs.push({ el: el, anim: anim });
+                return anim;
+            }
+
+            function play(animate, card, s) {
+                halt(s);
+                const t = TEMPO[card.dataset.tempo] || TEMPO.even;
+                const gen = s.gen;
+                run(animate, s, card.querySelector('.fc-scene'), 'scale(1.035)', { duration: 6, ease: DRIFT });
+                letters(card).forEach(function(l, i) {
+                    const rise = run(animate, s, l, 'translateY(0)', { duration: t.dur, delay: 0.08 + i * t.stagger, ease: EASE });
+                    if (!t.breathe) return;
+                    // one slow breath after landing, then still: nothing on /link loops
+                    rise.finished.then(function() {
+                        if (s.gen !== gen) return;
+                        run(animate, s, l, 'translateY(-' + t.breathe + 'px)', { duration: 1.2, ease: BREATHE }).finished.then(function() {
+                            if (s.gen === gen) run(animate, s, l, 'translateY(0)', { duration: 1.2, ease: BREATHE });
+                        });
+                    });
+                });
+            }
+
+            // Exit is quicker than the entrance: the word folds back behind the dish from its last letter, ready to rise again
+            function leave(animate, card, s) {
+                halt(s);
+                run(animate, s, card.querySelector('.fc-scene'), 'scale(1)', { duration: 0.32, ease: FOLD });
+                const ls = letters(card);
+                ls.forEach(function(l, i) { run(animate, s, l, sunk(l), { duration: 0.32, delay: (ls.length - 1 - i) * 0.03, ease: FOLD }); });
+            }
+        })();
 
         // ─── OPEN / CLOSED STATUS (Asia/Bangkok, from the hours text) ───
         // Named so the live countdown can refresh it the moment the shop opens or closes.

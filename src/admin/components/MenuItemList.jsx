@@ -1,8 +1,9 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · macrostructure: Workbench · theme: Atelier (Thai Modern OKLCH) */
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { AdminFilterChips, AdminSearch, AdminToolbar } from '../../components/admin/AdminKit'
 import { supabase } from '../../lib/supabaseClient'
+import { fetchMenuMaterialCost } from '../../utils/menuCost'
 import { Plus, Edit2, Trash2, X, Image as ImageIcon, GripVertical, Search, Copy, LayoutGrid, List } from 'lucide-react'
 import { DndContext, closestCorners, MouseSensor, TouchSensor, useSensor, useSensors, DragOverlay } from '@dnd-kit/core'
 import { arrayMove, SortableContext, rectSortingStrategy, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
@@ -457,6 +458,9 @@ export default function MenuItemList() {
 
     const [loading, setLoading] = useState(true)
     const [isSavingOrder, setIsSavingOrder] = useState(false)
+    // The ref blocks a second tap before React re-renders; the state drives the button.
+    const savingRef = useRef(false)
+    const [isSaving, setIsSaving] = useState(false)
     const [viewMode, setViewMode] = useState(() => localStorage.getItem('menu_admin_view_mode') || 'grid')
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [editingItem, setEditingItem] = useState(null)
@@ -634,30 +638,10 @@ export default function MenuItemList() {
             material_cost: 0
         })
 
-        // Fetch Material Cost from Recipe
+        // Material cost from the recipe: same figure as the Menu Cost page (bases at today's
+        // prices, takeaway-only packaging left out of the dine-in cost)
         try {
-            const { data: recipeIng } = await supabase
-                .from('recipe_ingredients')
-                .select(`
-                    quantity,
-                    unit,
-                    ingredient:stock_items!recipe_ingredients_ingredient_id_fkey (
-                        cost_price, pack_size, pack_unit, usage_unit, conversion_factor, yield_percent
-                    )
-                `)
-                .eq('parent_menu_item_id', item.id)
-
-            let calculatedMatCost = 0
-            if (recipeIng && recipeIng.length > 0) {
-                calculatedMatCost = recipeIng.reduce((sum, ri) => {
-                    if (!ri.ingredient) return sum
-                    const price = ri.ingredient.cost_price || 0
-                    const packSize = ri.ingredient.pack_size || 1
-                    const totalUnits = packSize * (ri.ingredient.conversion_factor || 1) * ((ri.ingredient.yield_percent || 100) / 100)
-                    const unitCost = totalUnits > 0 ? price / totalUnits : 0
-                    return sum + (unitCost * (ri.quantity || 0))
-                }, 0)
-            }
+            const { cost: calculatedMatCost } = await fetchMenuMaterialCost(supabase, item.id)
             setFormData(prev => ({ ...prev, material_cost: calculatedMatCost }))
         } catch (err) {
             console.warn('Cost fetch error:', err)
@@ -1033,6 +1017,12 @@ export default function MenuItemList() {
             return
         }
 
+        // One save at a time: a repeated tap used to run delete-then-insert on
+        // menu_item_options twice (409 duplicate key) and could create the menu twice.
+        if (savingRef.current) return
+        savingRef.current = true
+        setIsSaving(true)
+
         try {
             let imageUrl = previewUrl
 
@@ -1145,6 +1135,9 @@ export default function MenuItemList() {
         } catch (err) {
             console.error('Save menu item error:', err)
             toast.error('บันทึกไม่สำเร็จ: ' + err.message)
+        } finally {
+            savingRef.current = false
+            setIsSaving(false)
         }
     }
 
@@ -1784,9 +1777,11 @@ export default function MenuItemList() {
                             <button 
                                 type="button"
                                 onClick={handleSubmit} 
+                                disabled={isSaving}
+                                aria-busy={isSaving}
                                 className="admin-btn is-primary h-9 flex-1"
                             >
-                                บันทึกเมนู
+                                {isSaving ? 'กำลังบันทึก...' : 'บันทึกเมนู'}
                             </button>
                         </div>
                     </div>

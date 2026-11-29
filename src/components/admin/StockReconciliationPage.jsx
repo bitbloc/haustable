@@ -13,6 +13,7 @@ import {
     rankVariance, summarizeRanking, shopDayRange, rankByCounter, groupCountSessions
 } from '../../utils/stockReports';
 import StockCardPanel from './StockCardPanel';
+import StockLiveDeductionPanel from './StockLiveDeductionPanel';
 
 const baht = (v) => (v === null || v === undefined)
     ? '—'
@@ -64,7 +65,7 @@ const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)]
  */
 export default function StockReconciliationPage() {
     const [day, setDay] = useState(() => shopDayOf(new Date()));
-    const [view, setView] = useState('day'); // 'day' | 7 | 30
+    const [view, setView] = useState('day'); // 'day' | 7 | 30 | 'live'
     const [rows, setRows] = useState([]);
     const [sessions, setSessions] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -183,7 +184,7 @@ export default function StockReconciliationPage() {
 
     // Load 7-day / 30-day accumulated variance
     useEffect(() => {
-        if (view === 'day') return;
+        if (view === 'day' || view === 'live') return;
         let cancelled = false;
         const days = shopDayRange(day, view);
         setRanking(r => ({ ...r, loading: true, error: null }));
@@ -348,10 +349,12 @@ export default function StockReconciliationPage() {
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                 <div className="min-w-0">
                     <h2 className="font-sans font-bold text-xl leading-8 text-[var(--color-ink)]">
-                        {view === 'day' ? 'กระทบยอดสต๊อกรายวัน' : `อันดับผลต่างสะสม ${view} วัน`}
+                        {view === 'day' ? 'กระทบยอดสต๊อกรายวัน' : view === 'live' ? 'ตัดสต๊อกจริงทีละรายการ' : `อันดับผลต่างสะสม ${view} วัน`}
                     </h2>
                     <p className="text-[13px] leading-5 text-[var(--color-muted)] mt-0.5">
-                        {view === 'day'
+                        {view === 'live'
+                            ? 'เลือกวัตถุดิบที่ให้ระบบตัดสต๊อกตามยอดขาย ดูว่ารายการไหนพร้อม เริ่มจากของบาร์ไม่กี่รายการ'
+                            : view === 'day'
                             ? 'เทียบยอดที่ควรเหลือจากสูตรขายกับยอดนับจริงของวัน (รวมการนับรายตัวจากหน้าคลัง) ตัดรอบ 05:00'
                             : 'รวมผลต่างทุกวันที่มีการนับจริง เพื่อดูวัตถุดิบที่ขาดซ้ำหรือต้องปรับสูตร'}
                     </p>
@@ -365,7 +368,7 @@ export default function StockReconciliationPage() {
                         role="tablist"
                         aria-label="ช่วงรายงาน"
                     >
-                        {[['day', 'รายวัน'], [7, 'สะสม 7 วัน'], [30, 'สะสม 30 วัน']].map(([v, label]) => {
+                        {[['day', 'รายวัน'], [7, 'สะสม 7 วัน'], [30, 'สะสม 30 วัน'], ['live', 'ตัดจริง']].map(([v, label]) => {
                             const active = view === v;
                             return (
                                 <button
@@ -382,6 +385,7 @@ export default function StockReconciliationPage() {
                         })}
                     </div>
 
+                    {view !== 'live' && (<>
                     {/* Date Stepper */}
                     <div className="inline-flex border border-[var(--color-rule)] divide-x divide-[var(--color-rule)] bg-[var(--color-paper)]">
                         <button
@@ -437,10 +441,12 @@ export default function StockReconciliationPage() {
                     >
                         คัดลอกรูป (LINE)
                     </button>
+                    </>)}
                 </div>
             </div>
 
             {/* Shadow Mode / Deduction Status Banner (Brand Plum structural banner) */}
+            {view !== 'live' && (
             <div className="border border-[var(--color-rule)] bg-[var(--color-paper)]">
                 <div className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 ${deductionMode === 'shadow' ? 'bg-[var(--brand-plum)] text-[var(--color-paper)]' : 'bg-[var(--color-paper-2)] text-[var(--color-ink)]'}`}>
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
@@ -521,8 +527,11 @@ export default function StockReconciliationPage() {
                     </div>
                 )}
             </div>
+            )}
 
-            {missingRpc ? (
+            {view === 'live' ? (
+                <StockLiveDeductionPanel fmtQty={fmtQty} catLabel={catLabel} categories={categories} />
+            ) : missingRpc ? (
                 <div className="p-6 border border-[var(--color-rule)] bg-[var(--color-paper)]">
                     <p className="font-bold text-[15px] text-[var(--color-ink)]">ฐานข้อมูลยังไม่มีระบบกระทบยอด</p>
                     <p className="text-[13px] leading-6 text-[var(--color-muted)] mt-1">

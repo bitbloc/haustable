@@ -9,6 +9,7 @@ import { printToBluetoothDirect, encodeReceiptData, printToRawBTWebSocket, print
 import { formatOrderItemOptions } from '../../utils/menuHelper'
 import { parseTableTransferInfo } from '../../utils/tableTransferHelper'
 import { addLocallyPrintedIds, markItemsPrinted } from '../../utils/printClaim'
+import { needsPrintedSlip } from '../../utils/linemanHelper'
 
 const BAR_CATEGORIES = [
     '7524bb8a-4698-45c6-aa17-d8ccc296f667', // Coffee
@@ -275,8 +276,8 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                 console.error("Failed to load options/settings:", err);
             }
 
-            // 3. Skip Auto Print completely if in Admin Mode
-            if (isAdmin) {
+            // 3. Skip Auto Print completely if in Admin Mode, and for a LINE MAN bill (it never prints)
+            if (isAdmin || !needsPrintedSlip(booking)) {
                 return;
             }
 
@@ -1050,6 +1051,10 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
     }
 
     const doPrint = async () => {
+        if (!needsPrintedSlip(booking)) {
+            toast.info('บิล LINE MAN ไม่พิมพ์ใบครัว ใบบาร์ หรือใบเสร็จ')
+            return
+        }
         const isKitchenTabType = activeTab === 'kitchen' || activeTab === 'bar' || activeTab === 'other' || activeTab === 'kitchen_all';
         let printerType = isKitchenTabType
             ? (printerConfig.kitchen_printer_type || 'sunmi')

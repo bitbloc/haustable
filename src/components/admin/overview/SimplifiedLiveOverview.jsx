@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { getThaiDate, formatThaiTimeOnly, formatThaiDateOnly, calculateDurationMinutes, formatThaiDuration, formatThaiRelativeTime } from '../../../utils/timeUtils'
 import { parseTableTransferInfo, isGhostPickupBooking, isInternalBlockBooking, isDuplicateGhostBooking } from '../../../utils/tableTransferHelper'
 import { formatOrderItemOptions } from '../../../utils/menuHelper'
+import { isLinemanBooking } from '../../../utils/linemanHelper'
 import { groupOrderItemsIntoRounds } from '../../../utils/orderRoundHelper'
 import { playAdminOrderAlert } from '../../../utils/audioHelper'
 import OnlineAdvanceOrdersHub from './OnlineAdvanceOrdersHub'
@@ -895,9 +896,13 @@ export default function SimplifiedLiveOverview({
     const totalGuestsOnDate = useMemo(() => {
         return liveBookings.reduce((sum, b) => {
             if (['cancelled', 'void'].includes(b.status)) return sum
+            if (isLinemanBooking(b)) return sum
             return sum + (Number(b.pax) || 1)
         }, 0)
     }, [liveBookings])
+
+    // Shop orders only (LINE MAN bills are ฿0 stock-only bills, not shop orders)
+    const shopOrdersOnDate = useMemo(() => liveBookings.filter(b => !isLinemanBooking(b)).length, [liveBookings])
 
     // Shift Awareness: Determine whether front-of-house POS shift is active or closed
     const activeShift = useMemo(() => (shifts || []).find(s => s.status === 'open'), [shifts])
@@ -1337,11 +1342,11 @@ export default function SimplifiedLiveOverview({
                             </div>
                             <div className="mt-1 flex items-baseline gap-2">
                                 <h2 className=" text-3xl sm:text-4xl font-bold text-[var(--color-ink)] tabular-nums">
-                                    {!isToday ? liveBookings.length : (isShiftOpen ? counts.occupied : 0)}
+                                    {!isToday ? shopOrdersOnDate : (isShiftOpen ? counts.occupied : 0)}
                                 </h2>
                                 <span className="font-sans text-xs text-[var(--color-neutral)] font-medium">
                                     {!isToday 
-                                        ? `ออเดอร์ที่บันทึก · ${liveBookings.length} รายการ`
+                                        ? `ออเดอร์ที่บันทึก · ${shopOrdersOnDate} รายการ`
                                         : isShiftOpen 
                                             ? `${counts.occupied} โต๊ะ · ${counts.occupancyPct}% ของร้าน`
                                             : 'กะปิดอยู่ · ยังไม่เปิดรอบขาย'

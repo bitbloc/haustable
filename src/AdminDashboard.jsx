@@ -17,10 +17,14 @@ import SimplifiedBillsSummaryList from './components/admin/overview/SimplifiedBi
 import { AdminSkeletonRows } from './components/admin/AdminKit'
 import { isGhostPickupBooking, isInternalBlockBooking, isDuplicateGhostBooking } from './utils/tableTransferHelper'
 import { computeDailyOverviewMetrics } from './utils/overviewMetricsHelper'
+import { isLinemanBooking } from './utils/linemanHelper'
+import { withoutSecretSettings } from './utils/secretSettingKeys'
 
 // Pro Analytics blocks load only when that mode is opened (keeps Live Now light)
 const AdminExecutiveDataVizDashboard = lazy(() => import('./components/admin/overview/AdminExecutiveDataVizDashboard'))
 const IntradayVelocityDaypartCockpit = lazy(() => import('./components/admin/financial/IntradayVelocityDaypartCockpit'))
+const LaborVsSalesCard = lazy(() => import('./components/admin/overview/LaborVsSalesCard'))
+const AiCostCard = lazy(() => import('./components/admin/overview/AiCostCard'))
 const LiveFloorQuickStatus = lazy(() => import('./components/admin/overview/LiveFloorQuickStatus'))
 const AdminShiftsLedgerTab = lazy(() => import('./components/admin/overview/AdminShiftsLedgerTab'))
 const AllDailyBillsHub = lazy(() => import('./components/admin/overview/AllDailyBillsHub'))
@@ -125,7 +129,8 @@ export default function AdminDashboard() {
             try {
                 const { data } = await supabase.from('app_settings').select('key, value');
                 if (data && data.length > 0) {
-                    const settingsMap = data.reduce((acc, item) => ({ ...acc, [item.key]: item.value }), {});
+                    // Secrets stay out of page state and localStorage
+                    const settingsMap = withoutSecretSettings(data.reduce((acc, item) => ({ ...acc, [item.key]: item.value }), {}));
                     setCompanySettings(settingsMap);
                     try {
                         localStorage.setItem('onhaus_tax_settings', JSON.stringify(settingsMap));
@@ -520,7 +525,7 @@ export default function AdminDashboard() {
         if (!isToday) {
             const historicalGuests = dailyBookings.reduce((sum, b) => {
                 if (['cancelled', 'void'].includes(b.status)) return sum
-                if (isInternalBlockBooking(b)) return sum
+                if (isInternalBlockBooking(b) || isLinemanBooking(b)) return sum
                 return sum + Number(b.guest_count || b.pax || 2)
             }, 0)
             const uniqueTables = new Set(
@@ -535,7 +540,7 @@ export default function AdminDashboard() {
             }
         }
 
-        const seatedBookings = dailyBookings.filter(b => b.status === 'seated' && !isInternalBlockBooking(b))
+        const seatedBookings = dailyBookings.filter(b => b.status === 'seated' && !isInternalBlockBooking(b) && !isLinemanBooking(b))
         const occupiedTableSet = new Set(seatedBookings.map(b => b.table_id).filter(Boolean))
         const activeGuests = seatedBookings.reduce((sum, b) => sum + Number(b.guest_count || b.pax || 2), 0)
         return {
@@ -839,6 +844,12 @@ export default function AdminDashboard() {
                             onSwitchToLiveNow={() => handleSetOverviewMode('simplified')}
                             onOpenDailySlip={() => setShowDailySummaryModal(true)}
                         />
+
+                        {/* 0.5 Labour vs sales (analytics only, owner 2026-11-26; hides without HR data) */}
+                        <LaborVsSalesCard selectedDate={selectedDate} />
+
+                        {/* 0.6 Estimated AI spend (analytics only, owner 2026-11-26; admin only) */}
+                        <AiCostCard selectedDate={selectedDate} />
 
                         {/* 1. Omni-Date Online & Advance Orders Hub */}
                         <OnlineAdvanceOrdersHub 

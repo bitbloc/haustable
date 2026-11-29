@@ -4,7 +4,8 @@ import {
     countsWholeUnits, splitQty, openLeftText, qtyInWords, diffInWords, mergeOpenLeft,
     countsInPieces, splitPieces, mergeLoosePieces,
     isAbnormal, summarizeReconciliation, sortReconciliation, carryOverClosing, thresholdsFromSettings,
-    classifyReconRow, defaultReconFilter, formatReconQty, cleanCategoryLabel, evaluateStockAdjustment
+    classifyReconRow, defaultReconFilter, formatReconQty, cleanCategoryLabel, evaluateStockAdjustment,
+    normalizeStockAdds, latestStockAdd, findSameDayAdd, whenLabel
 } from '../stockCount';
 
 // Bangkok is UTC+7 all year.
@@ -277,5 +278,104 @@ describe('recon UX helpers: classifyReconRow, defaultReconFilter, formatReconQty
             recentPurchase: { qty: 14, at: '2026-11-23T06:30:00Z' }
         });
         expect(overwrite.warnings.some(w => w.code === 'recent_purchase_overwrite')).toBe(true);
+    });
+});
+
+describe('stock added earlier (duplicate receive)', () => {
+    const bag = { id: 'raw-1', name: 'ผักกาดดอง', unit: 'bag', current_quantity: 29 };
+    const base = { id: 'base-1', name: 'ซอสทดสอบ', item_type: 'prep', prep_mode: 'stocked', unit: 'portion', usage_unit: 'g', conversion_factor: 500, portion_yield_qty: 500, current_quantity: 2 };
+    const unit = { key: 'base', factor: 1, label: 'ถุง' };
+    const row = (iso, qty, by = 'พนักงาน ก', reason = 'purchase') => ({ created_at: bkk(iso).toISOString(), quantity_change: qty, performed_by: by, reason });
+
+    it('keeps only adds, newest first', () => {
+        const adds = normalizeStockAdds([
+            row('2026-11-28T09:00:00', 5),
+            row('2026-11-28T15:26:00', 19),
+            row('2026-11-28T16:00:00', -3),
+            { created_at: null, quantity_change: 4 }
+        ]);
+        expect(adds.map(a => a.qty)).toEqual([19, 5]);
+        expect(adds[0].by).toBe('พนักงาน ก');
+    });
+
+    it('says when, by the calendar in Bangkok', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        expect(whenLabel(bkk('2026-11-28T15:26:00'), now)).toBe('วันนี้ 15:26');
+        expect(whenLabel(bkk('2026-11-27T09:05:00'), now)).toBe('เมื่อวาน 09:05');
+        expect(whenLabel(bkk('2026-11-25T18:02:00'), now)).toMatch(/^25 .+ 18:02$/);
+    });
+
+    it('shows the last add of the past 7 days only', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        expect(latestStockAdd(normalizeStockAdds([row('2026-11-28T15:26:00', 19)]), now).qty).toBe(19);
+        expect(latestStockAdd(normalizeStockAdds([row('2026-11-20T15:26:00', 19)]), now)).toBeNull();
+        expect(latestStockAdd([], now)).toBeNull();
+    });
+
+    it('same amount in the same shop day -> high warning naming the time and the person', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        const recentAdds = normalizeStockAdds([row('2026-11-28T15:26:00', 19, 'พนักงาน ข')]);
+        const ev = evaluateStockAdjustment({ item: bag, mode: 'in', amount: '19', selectedUnit: unit, recentAdds, now });
+        const w = ev.warnings.find(x => x.code === 'duplicate_receive');
+        expect(w.severity).toBe('high');
+        expect(w.message).toContain('วันนี้ 15:26');
+        expect(w.message).toContain('พนักงาน ข');
+        expect(w.message).toContain('19 ถุง');
+        expect(ev.nextQty).toBe(48);
+    });
+
+    it('same amount on the previous shop day -> no warning', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        const recentAdds = normalizeStockAdds([row('2026-11-27T15:26:00', 19)]);
+        const ev = evaluateStockAdjustment({ item: bag, mode: 'in', amount: '19', selectedUnit: unit, recentAdds, now });
+        expect(ev.warnings.some(x => x.code === 'duplicate_receive')).toBe(false);
+    });
+
+    it('a different amount the same day is not flagged', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        const recentAdds = normalizeStockAdds([row('2026-11-28T15:26:00', 19)]);
+        const ev = evaluateStockAdjustment({ item: bag, mode: 'in', amount: '24', selectedUnit: unit, recentAdds, now });
+        expect(ev.warnings.some(x => x.code === 'duplicate_receive')).toBe(false);
+    });
+
+    it('cuts the shop day at 05:00 Bangkok', () => {
+        // 01:30 belongs to the shop day that started yesterday 05:00
+        const late = normalizeStockAdds([row('2026-11-28T01:30:00', 19)]);
+        expect(findSameDayAdd(late, 19, bkk('2026-11-28T04:59:00'))).not.toBeNull();
+        expect(findSameDayAdd(late, 19, bkk('2026-11-28T05:00:00'))).toBeNull();
+        const early = normalizeStockAdds([row('2026-11-28T05:00:00', 19)]);
+        expect(findSameDayAdd(early, 19, bkk('2026-11-29T04:59:00'))).not.toBeNull();
+        expect(findSameDayAdd(early, 19, bkk('2026-11-29T05:01:00'))).toBeNull();
+    });
+
+    it('converts the typed unit before comparing', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        const item = { ...bag, usage_unit: 'pcs', conversion_factor: 10 };
+        const recentAdds = normalizeStockAdds([row('2026-11-28T15:26:00', 2)]);
+        const pieces = { key: 'usage', factor: 0.1, label: 'ชิ้น' };
+        const ev = evaluateStockAdjustment({ item, mode: 'in', amount: '20', selectedUnit: pieces, recentAdds, now });
+        expect(ev.warnings.some(x => x.code === 'duplicate_receive')).toBe(true);
+    });
+
+    it('bases: a production of the same portions the same day is flagged and says produced', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        const recentAdds = normalizeStockAdds([row('2026-11-28T11:00:00', 2, 'พนักงาน ค', 'production_in')]);
+        const portion = { key: 'base', factor: 1, label: 'สูตร' };
+        const ev = evaluateStockAdjustment({ item: base, mode: 'in', amount: '2', selectedUnit: portion, recentAdds, now, inQty: 2 });
+        const w = ev.warnings.find(x => x.code === 'duplicate_receive');
+        expect(w.severity).toBe('high');
+        expect(w.message).toContain('ผลิต');
+        expect(w.message).toContain('11:00');
+        // a measured yield changes what is added, so a different amount is not the same production
+        const measured = evaluateStockAdjustment({ item: base, mode: 'in', amount: '2', selectedUnit: portion, recentAdds, now, inQty: 1.9 });
+        expect(measured.warnings.some(x => x.code === 'duplicate_receive')).toBe(false);
+        expect(measured.nextQty).toBe(3.9);
+    });
+
+    it('only the add tab is checked', () => {
+        const now = bkk('2026-11-28T15:47:00');
+        const recentAdds = normalizeStockAdds([row('2026-11-28T15:26:00', 19)]);
+        const out = evaluateStockAdjustment({ item: bag, mode: 'out', amount: '19', selectedUnit: unit, recentAdds, now });
+        expect(out.warnings.some(x => x.code === 'duplicate_receive')).toBe(false);
     });
 });
