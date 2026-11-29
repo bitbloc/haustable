@@ -3,7 +3,7 @@ import {
     accuracyOf, liveReadiness, relativeCountTime, formatRatio, withReadiness, filterLiveRows,
     summarizeLiveRows, splitSelection, summarizeGoLive, describeSwitchResult, classifyLiveRpcError,
     isLiveDeducted, daysSince, START_OPTIONS, DEFAULT_START, afterGoLiveLine, postingConfirmLine,
-    START_OPTION_NEEDS_UPDATE
+    START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS, LIVE_FILTERS, salesReach, salesCannotDeduct, NO_SALE_DAYS
 } from '../stockLiveDeduction';
 
 // Made-up rows. now = 2026-11-28 15:00 Bangkok.
@@ -118,7 +118,7 @@ describe('filters, summary and selection', () => {
         expect(filterLiveRows(rows, { filter: 'unknown' })).toHaveLength(4);
     });
     it('summarizes counts; negative counts live items only', () => {
-        expect(summarizeLiveRows(rows)).toEqual({ total: 4, live: 1, ready: 2, negative: 0, notReady: 1 });
+        expect(summarizeLiveRows(rows)).toEqual({ total: 4, live: 1, notLive: 3, ready: 2, negative: 0, notReady: 1, noSalesPath: 0 });
         const withLiveNeg = withReadiness([...rows, row({ stock_item_id: 'l2', deduct_live_since: hoursAgo(2), projected_qty: -3 })], NOW);
         expect(summarizeLiveRows(withLiveNeg).negative).toBe(1);
     });
@@ -129,11 +129,11 @@ describe('filters, summary and selection', () => {
     });
     it('summarizes the go-live confirm', () => {
         const { toLive } = splitSelection(rows, new Set(['r1', 'r2', 'c1']));
-        expect(summarizeGoLive(toLive, { fromLastCount: true })).toEqual({ count: 3, notReady: 1, negative: 1, withPending: 2 });
+        expect(summarizeGoLive(toLive, { fromLastCount: true })).toEqual({ count: 3, notReady: 1, noSalesPath: 0, negative: 1, withPending: 2 });
     });
     it('from now (the default): nothing goes negative because of going live', () => {
         const { toLive } = splitSelection(rows, new Set(['r1', 'r2', 'c1']));
-        expect(summarizeGoLive(toLive)).toEqual({ count: 3, notReady: 1, negative: 0, withPending: 0 });
+        expect(summarizeGoLive(toLive)).toEqual({ count: 3, notReady: 1, noSalesPath: 0, negative: 0, withPending: 0 });
         expect(summarizeGoLive(toLive, { fromLastCount: false })).toEqual(summarizeGoLive(toLive));
     });
 });
@@ -212,5 +212,66 @@ describe('RPC results and errors', () => {
         expect(isLiveDeducted({ deduct_live_since: hoursAgo(1) }, true)).toBe(true);
         expect(isLiveDeducted({ deduct_live_since: hoursAgo(1) }, false)).toBe(false);
         expect(isLiveDeducted({ deduct_live_since: null }, true)).toBe(false);
+    });
+});
+
+describe('every stocked item: selected, not selected, and items sales cannot move', () => {
+    const daysAgo = (d) => hoursAgo(d * 24);
+    const menu = { sold_by_menu: true, in_base_recipe: false, last_sold_at: daysAgo(1) };
+    const rows = withReadiness([
+        row({ stock_item_id: 'live', deduct_live_since: hoursAgo(5), ...menu }),
+        row({ stock_item_id: 'live_base', deduct_live_since: hoursAgo(5), sold_by_menu: false, in_base_recipe: true, last_sold_at: null }),
+        row({ stock_item_id: 'ready', ...menu }),
+        row({ stock_item_id: 'base', sold_by_menu: false, in_base_recipe: true, last_sold_at: null }),
+        row({ stock_item_id: 'none', sold_by_menu: false, in_base_recipe: false, last_sold_at: null }),
+        row({ stock_item_id: 'unsold', sold_by_menu: true, in_base_recipe: false, last_sold_at: daysAgo(NO_SALE_DAYS + 2) }),
+        row({ stock_item_id: 'never', sold_by_menu: true, in_base_recipe: false, last_sold_at: null })
+    ], NOW);
+    const ids = (filter) => filterLiveRows(rows, { filter }).map(r => r.stock_item_id);
+    const st = (id) => rows.find(r => r.stock_item_id === id).readiness;
+
+    it('reads how sales reach an item, or null on a database without the columns', () => {
+        expect(salesReach(row(menu))).toBe('menu');
+        expect(salesReach(row({ sold_by_menu: false, in_base_recipe: true }))).toBe('base');
+        expect(salesReach(row({ sold_by_menu: false, in_base_recipe: false }))).toBe('none');
+        expect(salesReach(row())).toBeNull();
+        expect(salesCannotDeduct(row())).toBe(false);
+        expect(salesCannotDeduct(row({ sold_by_menu: false, in_base_recipe: true }))).toBe(true);
+    });
+    it('explains items sales cannot move, before the count checks', () => {
+        expect(st('base').state).toBe('base_only');
+        expect(st('base').reason).toMatch(/ผลิต/);
+        expect(st('none').state).toBe('no_recipe');
+        expect(st('unsold').state).toBe('no_sales');
+        expect(st('unsold').reason).toBe(`อยู่ในสูตร ขายล่าสุด ${NO_SALE_DAYS + 2} วันก่อน`);
+        expect(st('never').reason).toBe('อยู่ในสูตร แต่ยังไม่เคยขาย');
+        expect(liveReadiness(row({ sold_by_menu: false, in_base_recipe: false, last_count_at: null }), NOW).state).toBe('no_recipe');
+    });
+    it('live stays live, whatever reaches it', () => {
+        expect(st('live_base').state).toBe('live');
+    });
+    it('sold within the window keeps the usual readiness', () => {
+        expect(st('ready').state).toBe('ready');
+        expect(liveReadiness(row({ ...menu, last_sold_at: daysAgo(NO_SALE_DAYS - 1) }), NOW).state).toBe('ready');
+    });
+    it('filters: selected, not selected (every other item), ready, sales do not deduct', () => {
+        expect(ids('live')).toEqual(['live', 'live_base']);
+        expect(ids('not_live')).toEqual(['ready', 'base', 'none', 'unsold', 'never']);
+        expect(ids('ready')).toEqual(['ready']);
+        expect(ids('no_sales_path')).toEqual(['base', 'none']);
+        expect(ids('all')).toHaveLength(rows.length);
+    });
+    it('live and not selected add up to every item', () => {
+        const s = summarizeLiveRows(rows);
+        expect(s).toMatchObject({ total: 7, live: 2, notLive: 5, ready: 1, noSalesPath: 2 });
+        expect(s.live + s.notLive).toBe(s.total);
+    });
+    it('the go-live confirm counts items sales cannot move', () => {
+        const { toLive } = splitSelection(rows, new Set(['ready', 'base', 'none']));
+        expect(summarizeGoLive(toLive).noSalesPath).toBe(2);
+    });
+    it('every filter button has a filter', () => {
+        expect(FILTER_OPTIONS.map(f => f.key)).toEqual(['all', 'live', 'not_live', 'ready', 'no_sales_path']);
+        for (const f of FILTER_OPTIONS) expect(typeof LIVE_FILTERS[f.key]).toBe('function');
     });
 });

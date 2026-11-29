@@ -9,7 +9,7 @@ import {
     withReadiness, filterLiveRows, summarizeLiveRows, splitSelection, summarizeGoLive,
     describeSwitchResult, classifyLiveRpcError, relativeCountTime, formatRatio,
     START_OPTIONS, DEFAULT_START, SINCE_COUNT_LABEL, IF_BACKPOST_LABEL, NEGATIVE_IF_BACKPOST_LABEL,
-    afterGoLiveLine, postingConfirmLine, START_OPTION_NEEDS_UPDATE
+    afterGoLiveLine, postingConfirmLine, START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS
 } from '../../utils/stockLiveDeduction';
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] focus-visible:-outline-offset-2 active:translate-y-px motion-reduce:active:translate-y-0';
@@ -27,7 +27,6 @@ const tagClass = (tone) => {
 };
 const NEG_TAG = `${TAG} border-[var(--brand-plum)] bg-[var(--brand-plum)] text-[var(--color-paper)]`;
 
-const FILTERS = [['all', 'ทั้งหมด'], ['ready', 'พร้อม'], ['live', 'ตัดจริง']];
 
 /**
  * "ตัดจริง" view of Stock Recon: which ingredients the live poster deducts for real, why an
@@ -79,6 +78,9 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
     const rows = useMemo(() => withReadiness(state.rows, now), [state.rows, now]);
     const summary = useMemo(() => summarizeLiveRows(rows), [rows]);
     const visible = useMemo(() => filterLiveRows(rows, { filter, category }), [rows, filter, category]);
+    // Filter counts follow the chosen category, so each button says what pressing it shows.
+    const filterCounts = useMemo(() => Object.fromEntries(FILTER_OPTIONS.map(({ key }) =>
+        [key, filterLiveRows(rows, { filter: key, category }).length])), [rows, category]);
     const namesById = useMemo(() => Object.fromEntries(rows.map(r => [r.stock_item_id, r.name])), [rows]);
 
     const presentCategories = useMemo(() => {
@@ -239,16 +241,17 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
             </section>
 
             {/* ── Summary strip ── */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-px border border-[var(--color-rule)] bg-[var(--color-rule)]">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-px border border-[var(--color-rule)] bg-[var(--color-rule)]">
                 {[
-                    ['รายการที่มียอดขาย', summary.total],
-                    ['ตัดจริงอยู่', summary.live],
-                    ['พร้อมเปิด', summary.ready],
-                    [NEGATIVE_LABEL, summary.negative]
-                ].map(([label, n], i) => (
-                    <div key={label} className="px-4 py-3 min-w-0 bg-[var(--color-paper)]">
+                    ['วัตถุดิบในสต๊อก', summary.total, false],
+                    ['ตัดจริงอยู่', summary.live, false],
+                    ['ยังไม่ได้เลือก', summary.notLive, false],
+                    ['พร้อมเปิด', summary.ready, false],
+                    [NEGATIVE_LABEL, summary.negative, true]
+                ].map(([label, n, warn], i) => (
+                    <div key={label} className={`px-4 py-3 min-w-0 bg-[var(--color-paper)] ${i === 4 ? 'col-span-2 md:col-span-1' : ''}`}>
                         <span className="block text-[14px] leading-6 text-[var(--color-neutral)]">{label}</span>
-                        <span className={`block font-mono tabular-nums text-[24px] leading-8 font-medium ${i === 3 && n > 0 ? 'text-[var(--brand-plum)]' : ''}`}>
+                        <span className={`block font-mono tabular-nums text-[24px] leading-8 font-medium ${warn && n > 0 ? 'text-[var(--brand-plum)]' : ''}`}>
                             {state.loading ? '–' : n.toLocaleString('th-TH')}
                         </span>
                     </div>
@@ -290,9 +293,9 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
             {/* ── Filters, selection, actions, rows ── */}
             <section className="border border-[var(--color-rule)] bg-[var(--color-paper)]" aria-label="รายการวัตถุดิบ">
                 <div className="px-4 py-3 border-b border-[var(--color-rule)] bg-[var(--color-paper-2)] flex flex-wrap items-center gap-2">
-                    <div className="inline-flex border border-[var(--color-rule)] divide-x divide-[var(--color-rule)] bg-[var(--color-paper)]" role="group" aria-label="กรองตามสถานะ">
-                        {FILTERS.map(([key, label]) => {
-                            const n = key === 'all' ? summary.total : key === 'ready' ? summary.ready : summary.live;
+                    <div className="w-full sm:w-auto grid grid-cols-2 sm:flex sm:flex-wrap gap-px border border-[var(--color-rule)] bg-[var(--color-rule)]" role="group" aria-label="กรองตามสถานะ">
+                        {FILTER_OPTIONS.map(({ key, label }, i) => {
+                            const n = filterCounts[key];
                             const active = filter === key;
                             return (
                                 <button
@@ -300,7 +303,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
                                     type="button"
                                     aria-pressed={active}
                                     onClick={() => pickFilter(key)}
-                                    className={`${BTN} px-3 ${active ? 'bg-[var(--color-ink)] text-[var(--color-paper)]' : 'text-[var(--color-muted)] hover:bg-[var(--color-paper-2)] hover:text-[var(--color-ink)]'}`}
+                                    className={`${BTN} px-3 ${i === 0 ? 'col-span-2 sm:col-span-1' : ''} ${active ? 'bg-[var(--color-ink)] text-[var(--color-paper)]' : 'bg-[var(--color-paper)] text-[var(--color-muted)] hover:bg-[var(--color-paper-2)] hover:text-[var(--color-ink)]'}`}
                                 >
                                     {label} <span className="font-mono tabular-nums font-medium">{n}</span>
                                 </button>
@@ -333,6 +336,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
 
                 <p className="px-4 py-2 border-b border-[var(--color-rule)] text-[14px] leading-6 text-[var(--color-muted)]">
                     พร้อม = นับภายใน {READY_COUNT_DAYS} วัน, สูตรใช้ {Math.round(READY_RATIO_MIN * 100)}–{Math.round(READY_RATIO_MAX * 100)}% ของที่ใช้จริงระหว่างสองรอบนับล่าสุด และมีต้นทุน
+                    {summary.noSalesPath > 0 && <> · <span className="whitespace-nowrap">ยอดขายไม่ตัด</span> = ไม่มีเมนูใช้ หรือใช้เฉพาะในสูตรเบส <span className="whitespace-nowrap">(ตัดตอนกดผลิต)</span> เปิดตัดจริงแล้วไม่เปลี่ยนอะไร</>}
                 </p>
 
                 {state.loading ? (
@@ -342,7 +346,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
                         ))}
                     </div>
                 ) : rows.length === 0 ? (
-                    <p className="p-6 text-[16px] leading-7 text-[var(--color-muted)]">ยังไม่มีวัตถุดิบที่มียอดขายใน 30 วัน</p>
+                    <p className="p-6 text-[16px] leading-7 text-[var(--color-muted)]">ยังไม่มีวัตถุดิบที่นับในคลัง</p>
                 ) : visible.length === 0 ? (
                     <div className="p-6 space-y-3">
                         <p className="text-[16px] leading-7 text-[var(--color-muted)]">ไม่มีรายการในตัวกรองนี้</p>
@@ -692,6 +696,9 @@ function ConfirmDialog({ confirm, posting, busy, fmtQty, onCancel, onConfirm }) 
                                         ? `${s.notReady} รายการยังไม่พร้อม ยอดหลังตัดอาจไม่ตรงของจริง ควรนับก่อน`
                                         : `${s.notReady} รายการยังไม่พร้อม ยอดที่ตัดต่อจากนี้อาจไม่ตรงของจริง ควรนับก่อน`}
                                 </p>
+                            )}
+                            {s.noSalesPath > 0 && (
+                                <p className="text-[var(--color-muted)]">{`${s.noSalesPath} รายการยอดขายไม่ตัด (ไม่มีเมนูใช้ หรือใช้เฉพาะในสูตรเบส) เปิดแล้วยอดไม่ขยับตามการขาย`}</p>
                             )}
                             {needsUpdate && <p role="status" className="font-bold">{START_OPTION_NEEDS_UPDATE}</p>}
                         </>
