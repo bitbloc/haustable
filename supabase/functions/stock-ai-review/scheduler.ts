@@ -139,6 +139,14 @@ export function shouldNotify(status: 'done' | 'failed' | 'skipped', findings: nu
   return findings > 0 || manual
 }
 
+/**
+ * Weekly run has work when recipes were saved since the last audit OR stock usage says some
+ * recipes need calibrating. Only when both are empty is there no API call.
+ */
+export function weeklyHasWork(changedRecipes: number, calibrationItems: number): boolean {
+  return changedRecipes > 0 || calibrationItems > 0
+}
+
 /** Weekly input window: recipes saved after the last successful audit (null = all). */
 export function weeklySince(runs: RunRow[]): string | null {
   const done = runs

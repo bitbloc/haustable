@@ -5,10 +5,12 @@ import {
     buildDailyRequest, buildWeeklyRequests, chunkRecipes, compactVarianceContext,
     parseBatchResult, validateDailyFindings, validateWeeklyFindings, sumUsage,
     buildDailyMessage, buildWeeklyMessage, buildSkippedMessage, buildFailureMessage, buildBusyMessage,
+    CALIBRATION_SYSTEM, CALIBRATION_SCHEMA, CALIBRATION_TELEGRAM_CAP, buildCalibrationRequest, buildAuditRequests,
+    calibrationCustomId, validateCalibrations,
 } from '../../../supabase/functions/stock-ai-review/stockAiPrompts.ts';
 import {
     shopDayOf, minutesIntoShopDay, addDays, isoWeekKey, dueJobs, manualPeriod, decideClaim, decidePoll,
-    outcomeOf, shouldNotify, weeklySince,
+    outcomeOf, shouldNotify, weeklySince, weeklyHasWork,
 } from '../../../supabase/functions/stock-ai-review/scheduler.ts';
 import { estimateCostUsd } from '../../../supabase/functions/_shared/aiUsage.ts';
 
@@ -360,5 +362,137 @@ describe('AI cost estimate', () => {
         expect(estimateCostUsd('claude-opus-5-5', usage, { batch: true })).toBe(0.0951);
         expect(estimateCostUsd('claude-haiku-5-5', { input_tokens: 150_000 }, { batch: true })).toBe(0.0375);
         expect(estimateCostUsd('claude-opus-5-5', usage, { batch: false })).toBe(0.1902);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Recipe calibration from real stock usage (weekly run)
+// ---------------------------------------------------------------------------
+
+const calItem = (k, extra = {}) => ({
+    k, id: `00000000-0000-4000-8000-${String(100 + k).padStart(12, '0')}`, n: `วัตถุดิบ ${k}`, t: 'raw', u: 'kg', uu: 'g', per: 1000, yld: 100, uc: 400, live: false,
+    d: 8, c: 3, q1: 5, q2: 3.3, act: 2.6, ws: 0.1, sm: 0, po: 0, sw: 0.1, kn: 0.2, rec: 2, ratio: 1.2, gap: 0.4, gb: 160, x: false,
+    m: [['กาแฟลาเต้', 80, 1.6, 1, 'd'], ['ม็อคค่า', 30, 0.3, 2, 'b'], ['โซดา', 100, 0.1, null, 'o']],
+    ...extra,
+});
+// r1 = latte (menu), r2 = syrup base; g1 latte line 20 g (item 1), g2 base line 10 g (item 1), g3 latte line 150 ml (item 2)
+const calCtx = (items = [calItem(1)], extra = {}) => ({
+    until: '2026-11-30T05:30:00+07:00', days: 14, floor: 100, candidates: items.length, items,
+    rl: [[1, 'm', 'กาแฟลาเต้', 90, null], [2, 'b', 'ไซรัปกาแฟ', null, [500, 'ml']]],
+    ln: [[1, 1, 1, 20, 'g'], [2, 2, 1, 10, 'g'], [3, 1, 2, 150, 'ml']],
+    ...extra,
+});
+const cal = (k, changes, extra = {}) => ({ k, verdict: 'adjust_recipe', confidence: 'medium', why_th: 'ใช้จริงมากกว่าสูตร 20% ตลอด 8 วัน', changes, note_th: '', ...extra });
+const ch = (r, g, from, to, unit = 'g') => ({ r, g, from, to, unit });
+
+describe('stock AI review: recipe calibration', () => {
+    it('builds one calibration request in the weekly batch, compact, no ids', () => {
+        const ctx = { ...rctx([recipe(1)], [ingRow(1)]), cal: calCtx() };
+        const reqs = buildWeeklyRequests(ctx, '2026-W49');
+        expect(reqs.map((r) => r.custom_id)).toEqual(['weekly-2026-W49-1', 'weekly-2026-W49-cal']);
+        expect(calibrationCustomId('2026-W49')).toBe('weekly-2026-W49-cal');
+        expect(buildAuditRequests(ctx, '2026-W49').map((r) => r.custom_id)).toEqual(['weekly-2026-W49-1']);
+        const p = reqs[1].params;
+        expect(p.model).toBe('claude-opus-5-5');
+        expect(p.output_config).toEqual({ effort: WEEKLY_EFFORT, format: { type: 'json_schema', schema: CALIBRATION_SCHEMA } });
+        expect(p).not.toHaveProperty('thinking');
+        expect(p.system).toEqual([{ type: 'text', text: CALIBRATION_SYSTEM }]);
+        expect(p.messages[0].content).toContain('last 14 days');
+        expect(p.messages[0].content).not.toContain('00000000-0000');
+        // only calibration, nothing saved: still one request
+        expect(buildWeeklyRequests({ ...rctx([], []), cal: calCtx() }, 'w').map((r) => r.custom_id)).toEqual(['weekly-w-cal']);
+        // neither: no request
+        expect(buildWeeklyRequests({ ...rctx([], []), cal: calCtx([]) }, 'w')).toEqual([]);
+        expect(buildCalibrationRequest(calCtx(), 'w').params.max_tokens).toBeGreaterThan(1000);
+    });
+
+    it('schema satisfies structured outputs; prompt asks for ข้อมูลไม่พอ and no overshoot', () => {
+        expect(checkStrict(CALIBRATION_SCHEMA)).toEqual([]);
+        expect(CALIBRATION_SYSTEM).toContain('ข้อมูลไม่พอ');
+        expect(CALIBRATION_SYSTEM).toMatch(/Never change a line by more than the ratio implies/);
+        expect(CALIBRATION_SYSTEM).not.toMatch(/฿\s?\d/);
+    });
+
+    it('keeps good changes, takes from/unit from the real line', () => {
+        const [c] = validateCalibrations({ calibrations: [cal(1, [ch(1, 1, 99, 24), ch(2, 2, 10, 12)])] }, calCtx());
+        expect(c.changes).toEqual([{ r: 1, g: 1, from: 20, to: 24, unit: 'g' }, { r: 2, g: 2, from: 10, to: 12, unit: 'g' }]);
+        // rounding to the next whole gram is allowed (18 x 1.2 = 21.6 -> 22)
+        const ctx18 = calCtx([calItem(1)], { ln: [[1, 1, 1, 18, 'g']] });
+        expect(validateCalibrations({ calibrations: [cal(1, [ch(1, 1, 18, 22)])] }, ctx18)[0].changes).toHaveLength(1);
+    });
+
+    it('drops wrong-direction, over-scaled and foreign-line changes', () => {
+        const out = validateCalibrations({ calibrations: [cal(1, [
+            ch(1, 1, 20, 18),          // wrong direction: usage is higher than the recipe
+            ch(2, 2, 10, 15),          // over-scaled: x1.5 where the ratio is 1.2
+            ch(1, 3, 150, 160, 'ml'),  // line 3 belongs to another item
+            ch(2, 1, 20, 24),          // line 1 is not in recipe 2
+            ch(1, 9, 20, 24),          // no such line
+            ch(1, 1, 20, 20),          // no change
+        ])] }, calCtx());
+        expect(out[0].changes).toEqual([]);
+        // ratio below 1: only decreases, not below the ratio
+        const low = calCtx([calItem(1, { ratio: 0.8, gap: -0.4, gb: -160 })]);
+        expect(validateCalibrations({ calibrations: [cal(1, [ch(1, 1, 20, 16), ch(2, 2, 10, 7)])] }, low)[0].changes.map((x) => x.to)).toEqual([16]);
+        expect(validateCalibrations({ calibrations: [cal(1, [ch(1, 1, 20, 22)])] }, low)[0].changes).toEqual([]);
+        // ml lines may round to 5s: 150 x 1.2 = 180 -> 180 ok, 185 over
+        const ml = calCtx([calItem(2, { ratio: 1.2 })]);
+        expect(validateCalibrations({ calibrations: [cal(2, [ch(1, 3, 150, 180, 'ml')])] }, ml)[0].changes).toHaveLength(1);
+        expect(validateCalibrations({ calibrations: [cal(2, [ch(1, 3, 150, 185, 'ml')])] }, ml)[0].changes).toHaveLength(0);
+    });
+
+    it('no changes for extreme items or verdicts other than adjust_recipe; unknown items and bad entries dropped', () => {
+        const extreme = calCtx([calItem(1, { ratio: 4, x: true })]);
+        expect(validateCalibrations({ calibrations: [cal(1, [ch(1, 1, 20, 80)])] }, extreme)[0].changes).toEqual([]);
+        const out = validateCalibrations({ calibrations: [
+            cal(1, [ch(1, 1, 20, 24)], { verdict: 'insufficient_data', why_th: 'ข้อมูลไม่พอ' }),
+            cal(1, [ch(1, 1, 20, 24)]),               // duplicate item
+            cal(7, [ch(1, 1, 20, 24)]),               // unknown item
+            cal(1, [], { verdict: 'rewrite_menu' }),  // bad verdict
+        ] }, calCtx());
+        expect(out).toEqual([{ k: 1, verdict: 'insufficient_data', confidence: 'medium', why_th: 'ข้อมูลไม่พอ', changes: [], note_th: '' }]);
+        expect(validateCalibrations({ nope: 1 }, calCtx())).toEqual([]);
+    });
+
+    it('Telegram: calibration section first, then the implausible lines', () => {
+        const ctx = { ...rctx([recipe(1, 'm', [[1, 5, 'bunch']], { n: 'สลัด' })], [ingRow(1, 'ผักชี')], '2026-11-23T05:30:00+07:00'),
+            cal: calCtx([calItem(1, { n: 'เมล็ดกาแฟ <คั่ว>' }), calItem(2, { n: 'นมสด', u: 'l', uu: 'ml', per: 1000, act: 9.6, kn: 0, rec: 8, ratio: 1.2, gb: 96, uc: 60 })]) };
+        const text = buildWeeklyMessage({
+            ctx,
+            findings: [{ r: 1, g: 1, issue: 'qty_too_high', severity: 'high', what_th: 'ผักชี 5 กำต่อจาน', fix_th: 'ลดเหลือ 0.5 กำ', to: 0.5, unit: 'bunch' }],
+            calibrations: [
+                cal(2, [], { verdict: 'record_waste_or_production', confidence: 'low', why_th: 'นมเสียง่าย', note_th: 'ถามบาร์เรื่องนมหมดอายุ' }),
+                { ...cal(1, [{ r: 1, g: 1, from: 20, to: 24, unit: 'g' }, { r: 2, g: 2, from: 10, to: 12, unit: 'g' }]) },
+            ],
+        });
+        const lines = text.split('\n');
+        expect(lines[0]).toBe('<b>ตรวจสูตรประจำสัปดาห์</b>');
+        expect(lines[1]).toBe('ตรวจ 1 สูตรที่บันทึกตั้งแต่ จ. 23 พ.ย. · เทียบการตัดสต๊อก 2 รายการ · พบ 1 จุด · ข้อเสนอจาก AI ยังไม่ได้แก้สูตร');
+        expect(lines[2]).toBe('<b>ปรับสูตรจากการตัดสต๊อกจริง (14 วัน)</b>');
+        expect(text).toContain('<blockquote expandable><b>เมล็ดกาแฟ &lt;คั่ว&gt;</b>  สูตรตัด 2 กก. · ใช้จริง 2.4 กก. (+20%)  <code>ส่วนต่าง ฿160</code>\nไม่นับของเสียและที่ใช้ผลิต 0.2 กก.\nควรปรับสูตร · มั่นใจปานกลาง');
+        expect(text).toContain('กาแฟลาเต้: เมล็ดกาแฟ &lt;คั่ว&gt; 20 ก. → 24 ก.\nไซรัปกาแฟ: เมล็ดกาแฟ &lt;คั่ว&gt; 10 ก. → 12 ก.');
+        expect(text).toContain('<b>นมสด</b>  สูตรตัด 8 ล. · ใช้จริง 9.6 ล. (+20%)  <code>ส่วนต่าง ฿96</code>\nบันทึกของเสียหรือการผลิตให้ครบ · มั่นใจต่ำ\nนมเสียง่าย\nถามบาร์เรื่องนมหมดอายุ');
+        // recipe changes first, then the rest; audit section after
+        expect(text.indexOf('เมล็ดกาแฟ')).toBeLessThan(text.indexOf('<b>นมสด</b>'));
+        expect(text.indexOf('<b>สูตรที่ดูผิดปกติ</b>')).toBeGreaterThan(text.indexOf('<b>นมสด</b>'));
+        expect(text).toContain('<b>ควรแก้ก่อน</b>\nสลัด · ผักชี');
+    });
+
+    it('Telegram: calibration only (nothing saved), cap, and nothing at all', () => {
+        const items = Array.from({ length: 11 }, (_, k) => calItem(k + 1, { gb: (k + 1) * 100 }));
+        const ctx = { ...rctx([], []), cal: calCtx(items) };
+        const text = buildWeeklyMessage({ ctx, findings: [], calibrations: items.map((it) => cal(it.k, [])) });
+        expect(text.split('\n')[1]).toBe('ไม่มีสูตรที่บันทึกใหม่ · เทียบการตัดสต๊อก 11 รายการ · ข้อเสนอจาก AI ยังไม่ได้แก้สูตร');
+        expect(text).toContain(`+${11 - CALIBRATION_TELEGRAM_CAP} รายการ</blockquote>`);
+        expect(text).not.toContain('สูตรที่ดูผิดปกติ');
+        expect(text.indexOf('วัตถุดิบ 11')).toBeLessThan(text.indexOf('วัตถุดิบ 10')); // biggest baht first
+        expect(buildWeeklyMessage({ ctx: { ...rctx([], []), cal: calCtx([]) }, findings: [], calibrations: [] })).toBeNull();
+        expect(buildSkippedMessage('weekly_recipe', 'w', 'no_changes')).toContain('การตัดสต๊อกไม่มีรายการที่ต้องปรับ');
+    });
+
+    it('scheduler: the weekly run has work when only calibration items exist; no call when both empty', () => {
+        expect(weeklyHasWork(0, 3)).toBe(true);
+        expect(weeklyHasWork(5, 0)).toBe(true);
+        expect(weeklyHasWork(0, 0)).toBe(false);
     });
 });

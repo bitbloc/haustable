@@ -153,12 +153,13 @@ await test('1. cron job scheduled exactly once, also on re-run; table and functi
 
 await test('2. context functions: service_role only; table: back office read, nobody writes', async () => {
     const db = await freshDb();
-    for (const fn of ['public.stock_ai_variance_context(date)', 'public.stock_ai_recipe_context(timestamptz)', 'public.fn_stock_ai_review_dispatch(text)']) {
+    for (const fn of ['public.stock_ai_variance_context(date)', 'public.stock_ai_recipe_context(timestamptz)', 'public.stock_ai_calibration_context(timestamptz, integer)', 'public.fn_stock_ai_review_dispatch(text)']) {
         for (const role of ['anon', 'authenticated']) {
             eq(`${role} cannot execute ${fn}`, await db.val(`SELECT has_function_privilege('${role}', '${fn}', 'EXECUTE')`), false);
         }
     }
     eq('service_role executes variance', await db.val(`SELECT has_function_privilege('service_role', 'public.stock_ai_variance_context(date)', 'EXECUTE')`), true);
+    eq('service_role executes calibration', await db.val(`SELECT has_function_privilege('service_role', 'public.stock_ai_calibration_context(timestamptz, integer)', 'EXECUTE')`), true);
     eq('service_role executes recipe', await db.val(`SELECT has_function_privilege('service_role', 'public.stock_ai_recipe_context(timestamptz)', 'EXECUTE')`), true);
     eq('SECURITY DEFINER + STABLE', await db.q(`SELECT proname, prosecdef, provolatile FROM pg_proc WHERE proname IN ('stock_ai_variance_context', 'stock_ai_recipe_context') ORDER BY proname`),
         [{ proname: 'stock_ai_recipe_context', prosecdef: true, provolatile: 's' }, { proname: 'stock_ai_variance_context', prosecdef: true, provolatile: 's' }]);
@@ -293,6 +294,90 @@ await test('6. recipe context: all on first run, only saved since, empty when no
 
     await db.q(`DELETE FROM menu_items WHERE id = ${SALAD}`);
     eq('deleted menu dropped', (await rctx(db, new Date(Date.now() - 5 * 864e5).toISOString())).recipes.map((r) => r.n), ['Lime juice']);
+});
+
+await test('7. calibration: actual vs recipe usage between two counts; posted, waste, thresholds, extremes', async () => {
+    const db = await freshDb();
+    const SUGAR = '00000000-0000-4000-8000-0000000000a6'; // cheap: gap under the baht floor
+    const SYRUP = '00000000-0000-4000-8000-0000000000a7'; // per-glass base (never stocked) with beans
+    const MOCHA = 24;
+    await db.q(`INSERT INTO stock_items (id, name, category, unit, pack_unit, usage_unit, conversion_factor, pack_size, track_mode, item_type, cost_price) VALUES
+        ($1, 'Sugar', 'Bar', 'kg', 'kg', 'g', 1000, 1, 'weekly', 'raw', 20), ($2, 'Coffee syrup', 'Bar', 'unit', 'unit', 'unit', 1, 1, 'none', 'recipe', 0)`, [SUGAR, SYRUP]);
+    await db.q(`INSERT INTO menu_items (id, name, category, is_available, price) VALUES (${MOCHA}, 'Mocha', 'Coffee', true, 110)`);
+    await db.q(`INSERT INTO recipe_ingredients (parent_menu_item_id, parent_stock_item_id, ingredient_id, quantity, unit, layer_order, order_scope) VALUES
+        (NULL, $1, $2, 10, 'g', 0, 'all'), (${MOCHA}, NULL, $1, 1, 'unit', 0, 'all'), (${LATTE}, NULL, $3, 15, 'g', 2, 'all')`, [SYRUP, BEANS, SUGAR]);
+
+    const ago = (d) => `now() - interval '${d} days'`;
+    let oi = 1000;
+    const count = (item, q, d) => db.q(`WITH s AS (INSERT INTO stock_count_sessions (kind, shop_day, created_at) VALUES ('spot', public.stock_shop_day(${ago(d)}), ${ago(d)}) RETURNING id)
+        INSERT INTO stock_count_lines (session_id, stock_item_id, counted_qty) SELECT id, $1::uuid, $2::numeric FROM s`, [item, q]);
+    const tx = (item, q, reason, d, ref = null) => db.q(`INSERT INTO stock_transactions (stock_item_id, transaction_type, quantity_change, reason, ref_type, created_at)
+        VALUES ($1, CASE WHEN $2::numeric < 0 THEN 'out' ELSE 'in' END, $2, $3, $4, ${ago(d)})`, [item, q, reason, ref]);
+    const sale = (item, menu, q, dishes, d, source = 'recipe') => db.q(`INSERT INTO sale_stock_shadow (order_item_id, menu_item_id, stock_item_id, source, quantity, order_quantity, sold_at)
+        VALUES ($1, $2, $3, $4, $5, $6, ${ago(d)}) RETURNING id`, [oi++, menu, item, source, q, dishes]);
+
+    // Beans: counted 10 and 2 days ago (and once between); real use 2.6 kg of which 0.2 kg known
+    await count(BEANS, 5, 10); await count(BEANS, 4, 6); await count(BEANS, 3.3, 2);
+    await tx(BEANS, 1, 'purchase', 8);
+    await tx(BEANS, -0.1, 'waste', 5);
+    await tx(BEANS, -0.2, 'count_adjust', 6);          // the middle count: not a movement
+    await tx(BEANS, 2, 'opening', 7);                   // a starting balance: not a movement
+    await tx(BEANS, -0.5, 'sale', 4, 'sale_post');      // live poster = the shadow rows below, counted once
+    await sale(BEANS, LATTE, 1.0, 50, 9); await sale(BEANS, LATTE, 0.6, 30, 5);
+    await sale(BEANS, MOCHA, 0.3, 30, 4);
+    await sale(BEANS, SODA, 0.1, 100, 3, 'option');
+    await sale(BEANS, LATTE, 0.1, 5, 3, 'waste');       // made, then thrown away
+    const voided = await sale(BEANS, LATTE, 5, 1, 3);   // voided: ignored
+    await db.q(`UPDATE sale_stock_shadow SET voided_at = now() WHERE id = $1`, [voided[0].id]);
+    await sale(BEANS, LATTE, 9, 1, 12);                 // before the first count: ignored
+    // Milk: ratio 1.05, under 15%
+    await count(MILK, 20, 9); await count(MILK, 9.5, 1); await sale(MILK, LATTE, 10, 70, 5);
+    // Herb: unpriced, used 4x what recipes say -> kept, flagged extreme
+    await count(HERB, 10, 8); await count(HERB, 2, 1); await sale(HERB, SALAD, 2, 8, 4);
+    // Lime: counts only 2 days apart -> left out
+    await count(LIME, 3, 3); await count(LIME, 1, 1); await sale(LIME, SODA, 1, 10, 2);
+    // Lime juice: sold but never counted -> left out
+    await sale(JUICE, SODA, 300, 10, 2);
+    // Sugar: ratio 1.5 but the gap is 0.5 kg x ฿20 = ฿10, under the ฿100 floor -> left out
+    await count(SUGAR, 3, 9); await count(SUGAR, 1.5, 1); await sale(SUGAR, LATTE, 1, 70, 5);
+
+    const c = await db.val(`SELECT public.stock_ai_calibration_context(now(), 14)`);
+    eq('window', [c.days, Number(c.floor), c.candidates], [14, 100, 2]);
+    eq('items kept: beans (฿) then herb (unpriced)', c.items.map((i) => [i.k, i.n]), [[1, 'Beans'], [2, 'Herb']]);
+    const b = c.items[0];
+    const num = (o, keys) => keys.map((k) => Number(o[k]));
+    eq('beans: act excludes count_adjust / opening / sale_post; waste + made-and-wasted apart',
+        num(b, ['c', 'q1', 'q2', 'act', 'ws', 'sm', 'po', 'sw', 'kn', 'rec', 'ratio', 'gap', 'gb', 'uc']),
+        [3, 5, 3.3, 2.6, 0.1, 0, 0, 0.1, 0.2, 2, 1.2, 0.4, 160, 400]);
+    eq('beans: 8 days between counts, not extreme', [Number(b.d), b.x, b.u, b.uu, Number(b.per)], [8, false, 'kg', 'g', 1000]);
+    check('id kept for the function', b.id === BEANS);
+    const rl = Object.fromEntries(c.rl.map((r) => [r[2], r]));
+    const ln = Object.fromEntries(c.ln.map((l) => [l[0], l]));
+    eq('recipes: menus first, then the base', c.rl.map((r) => [r[1], r[2]]), [['m', 'Latte'], ['m', 'Salad'], ['b', 'Coffee syrup']]);
+    const menus = Object.fromEntries(b.m.map((m) => [`${m[0]}:${m[4]}`, m]));
+    eq('per menu: dishes, usage, via', b.m.map((m) => [m[0], Number(m[1]), Number(m[2]), m[4]]),
+        [['Latte', 80, 1.6, 'd'], ['Mocha', 30, 0.3, 'b'], ['Lime soda', 100, 0.1, 'o']]);
+    const latteLine = ln[menus['Latte:d'][3]];
+    eq('latte line: its own recipe line, 18 g', [latteLine[1] === rl.Latte[0], latteLine[2], Number(latteLine[3]), latteLine[4]], [true, 1, 18, 'g']);
+    const mochaLine = ln[menus['Mocha:b'][3]];
+    eq('mocha line: the base line, 10 g per batch', [mochaLine[1] === rl['Coffee syrup'][0], Number(mochaLine[3]), mochaLine[4]], [true, 10, 'g']);
+    eq('option usage has no line', menus['Lime soda:o'][3], null);
+    eq('only lines that carry kept items (latte milk / sugar lines left out)', c.ln.map((l) => [l[2], Number(l[3])]).sort(), [[1, 10], [1, 18], [2, 0.25]]);
+    const h = c.items[1];
+    eq('herb: ratio 4, extreme, unpriced', [Number(h.ratio), h.x, Number(h.gb), Number(h.uc)], [4, true, 0, 0]);
+
+    // Floor follows the Stock Recon baht setting
+    await db.q(`INSERT INTO app_settings (key, value) VALUES ('stock_variance_baht', '200')`);
+    eq('baht floor 200 drops beans (฿160)', (await db.val(`SELECT public.stock_ai_calibration_context(now(), 14)`)).items.map((i) => i.n), ['Herb']);
+    // A shorter window that holds no two counts 3 days apart -> nothing
+    eq('window without two counts 3 days apart', (await db.val(`SELECT public.stock_ai_calibration_context(now(), 3)`)).items, []);
+});
+
+await test('8. calibration: empty when nothing was counted', async () => {
+    const db = await freshDb();
+    const c = await db.val(`SELECT public.stock_ai_calibration_context(now(), 14)`);
+    eq('empty', [c.items, c.rl, c.ln, c.candidates], [[], [], [], 0]);
+    eq('defaults', (await db.val(`SELECT public.stock_ai_calibration_context()`)).days, 14);
 });
 
 // ---------------------------------------------------------------------------

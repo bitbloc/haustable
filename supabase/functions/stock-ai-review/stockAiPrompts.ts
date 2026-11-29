@@ -19,6 +19,10 @@ export const WEEKLY_MAX_TOKENS = 32000
 export const WEEKLY_CHUNK = 40
 export const DAILY_TELEGRAM_CAP = 8
 export const WEEKLY_TELEGRAM_CAP = 12
+export const CALIBRATION_TELEGRAM_CAP = 8
+export const CALIBRATION_MAX_TOKENS = 16000
+/** Rounding slack past the measured ratio: half a kitchen step (1 g, 5 ml...), else 2% of the target. */
+export const CALIBRATION_MARGIN = 0.02
 
 export type JobKind = 'daily_variance' | 'weekly_recipe'
 
@@ -86,6 +90,49 @@ export type RecipeContext = {
   lines: number
   recipes: Recipe[]
   ing: IngredientRow[]
+  /** Recipe calibration from real stock usage (stock_ai_calibration_context), same weekly run. */
+  cal?: CalContext | null
+}
+
+export type CalItem = {
+  k: number
+  id?: string
+  n: string
+  t?: string | null
+  u?: string | null
+  uu?: string | null
+  per?: number | null
+  yld?: number | null
+  uc?: number | null
+  live?: boolean
+  d: number
+  c: number
+  q1?: number
+  q2?: number
+  act: number
+  ws?: number
+  sm?: number
+  po?: number
+  sw?: number
+  kn: number
+  rec: number
+  ratio: number
+  gap?: number
+  gb?: number
+  x: boolean
+  /** [menu, dishes sold, usage in count units, line g | null, via 'd' | 'b' | 'o' | null] */
+  m: Array<[string, number, number, number | null, string | null]>
+}
+export type CalContext = {
+  until?: string
+  days: number
+  floor?: number
+  candidates?: number
+  items: CalItem[]
+  /** [r, 'm' | 'b', name, price | null, [batch yield, unit] | null] */
+  rl: Array<[number, string, string, number | null, [number, string] | null]>
+  /** [g, r, k, qty, unit] */
+  ln: Array<[number, number, number, number, string]>
 }
 
 // ---------------------------------------------------------------------------
@@ -160,6 +207,39 @@ Rules
 - what_th: what looks wrong, citing the quantity and unit. fix_th: the proposed fix. Both in Thai, short and plain. When you propose a new quantity, also give it in "to" with its "unit" (otherwise null).
 - When you cannot tell whether a line is wrong, do not flag it. Do not guess at dishes you do not recognise.
 - Names stay exactly as given.`
+
+export const CALIBRATION_SYSTEM = `You calibrate the recipes of a Thai restaurant and bar against real stock usage. For each item below, the shop counted the stock at the start and the end of a period; you compare what was really used with what the recipes deducted for the dishes sold, and recommend how to adjust the recipe lines. Your output is advice for the owner; nothing you say is applied automatically.
+
+How the numbers are made
+- Stock is counted in count units (kg, bottle, bag...); recipe lines are in usage units (g, ml, piece...). "per" = usage units in one count unit; "yld" = yield % (usable share after trimming).
+- act = first count + recorded movements (purchases, transfers, waste...) - last count: everything that left the shelf, in count units.
+- Known uses that are not recipe usage: ws waste, sm staff meals, po used to produce a base, sw dishes made and thrown away. kn = their sum.
+- rec = what the recipes deducted for the dishes sold in the same period (sales usage).
+- ratio = (act - kn) / rec. 1.00 = recipes match reality; 1.20 = 20% more was used than the recipes deduct; 0.85 = 15% less.
+- gap = act - kn - rec (count units), gb = the same in baht. d = days between the two counts, c = counts in the period.
+- x = true when the ratio is extreme (above 3 or below 0.33): almost always a count, unit or data error, not a recipe to change.
+
+Input (JSON, compact keys)
+- days (period length), items: [{k (index), n (name), t, u (count unit), uu (usage unit), per, yld, uc (cost per count unit), live, d, c, q1, q2, act, ws, sm, po, sw, kn, rec, ratio, gap, gb, x,
+  m: menus that used it [menu, dishes sold, usage in count units, g (recipe line) or null, via]}]
+  via: d = the menu's own recipe line, b = a line of a base recipe the menu uses (per batch), o = an option (no recipe line to change).
+- rl: recipes [r (index), "m" menu or "b" base, name, menu price, base batch yield [qty, unit] or null]
+- ln: recipe lines that use these items [g (index), r, k (item), qty, unit]
+
+What to answer, per item (verdict)
+- adjust_recipe: the recipes really under- or over-state the usage. Propose changes to recipe lines.
+- check_count_or_unit: the numbers point to a count, unit or conversion problem (extreme ratio, one count far off, unit mismatch between per and the lines).
+- record_waste_or_production: the gap looks like unrecorded waste, staff meals or base production rather than the recipe (e.g. perishable item, base ingredient, no matching sales pattern).
+- insufficient_data: too few days or counts, too little sold, or numbers that do not point anywhere. Write "ข้อมูลไม่พอ" in why_th and change nothing.
+
+Rules for recipe changes
+- Recommend adjust_recipe only when the data supports it: several days between the counts (about a week or more), enough dishes sold, ratio not extreme (x false), no sign of a unit or typo error. Otherwise choose another verdict.
+- Scale per-dish (or per-batch) quantities by the measured ratio: new = current x ratio, then round to a sensible kitchen amount (grams to whole numbers, ml to 5s, pieces to halves). Never change a line by more than the ratio implies; rounding must not overshoot it. Leave a line alone when the change is too small to matter after rounding.
+- Prefer the lines that account for most of the item's usage (largest usage in m). Options (via o) have no line to change. A base line (via b) is per batch: scale it the same way.
+- Each change names r and g exactly as given (a line of ln that belongs to this item), with from = the line's current qty and its unit.
+- changes is empty unless verdict is adjust_recipe.
+- why_th: the evidence in Thai, citing recipe vs real usage and the period. note_th: anything the owner should check first (may be empty). Short, plain Thai. Names stay exactly as given.
+- One entry per input item, using its index k.`
 
 // ---------------------------------------------------------------------------
 // Output schemas (structured outputs: every object closed, every property required)
@@ -243,6 +323,46 @@ export const WEEKLY_SCHEMA = {
   additionalProperties: false,
 }
 
+export const CALIBRATION_VERDICTS = ['adjust_recipe', 'check_count_or_unit', 'record_waste_or_production', 'insufficient_data'] as const
+
+export const CALIBRATION_SCHEMA = {
+  type: 'object',
+  properties: {
+    calibrations: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          k: { type: 'integer', description: 'Index of the input item' },
+          verdict: { type: 'string', enum: [...CALIBRATION_VERDICTS] },
+          confidence: { type: 'string', enum: [...CONFIDENCE] },
+          why_th: { type: 'string' },
+          changes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                r: { type: 'integer', description: 'Recipe index (rl)' },
+                g: { type: 'integer', description: 'Recipe line index (ln) that uses this item' },
+                from: { type: 'number' },
+                to: { type: 'number' },
+                unit: { type: 'string' },
+              },
+              required: ['r', 'g', 'from', 'to', 'unit'],
+              additionalProperties: false,
+            },
+          },
+          note_th: { type: 'string' },
+        },
+        required: ['k', 'verdict', 'confidence', 'why_th', 'changes', 'note_th'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['calibrations'],
+  additionalProperties: false,
+}
+
 // ---------------------------------------------------------------------------
 // Batch requests
 // ---------------------------------------------------------------------------
@@ -300,7 +420,48 @@ export function chunkRecipes(ctx: RecipeContext, size = WEEKLY_CHUNK) {
   return chunks
 }
 
+export const calibrationCustomId = (periodKey: string) => safeId(`weekly-${periodKey}-cal`)
+
+/** Calibration data for the model: ids out, empty lists out. */
+export function compactCalibrationContext(cal: CalContext) {
+  return {
+    days: cal.days,
+    items: (cal.items || []).map(({ id: _id, ...rest }) => {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(rest)) {
+        if (v === null || v === undefined || (Array.isArray(v) && v.length === 0)) continue
+        out[k] = v
+      }
+      return out
+    }),
+    rl: cal.rl || [],
+    ln: cal.ln || [],
+  }
+}
+
+export function buildCalibrationRequest(cal: CalContext, periodKey: string): BatchRequest {
+  return {
+    custom_id: calibrationCustomId(periodKey),
+    params: {
+      model: STOCK_AI_MODEL,
+      max_tokens: CALIBRATION_MAX_TOKENS,
+      system: [{ type: 'text', text: CALIBRATION_SYSTEM }],
+      messages: [{
+        role: 'user',
+        content: `Calibrate these recipes against real usage over the last ${cal.days} days.\n<data>\n${JSON.stringify(compactCalibrationContext(cal))}\n</data>`,
+      }],
+      output_config: { effort: WEEKLY_EFFORT, format: { type: 'json_schema', schema: CALIBRATION_SCHEMA } },
+    },
+  }
+}
+
+/** The weekly batch: audit chunks for recipes saved since the last audit, plus one calibration request. */
 export function buildWeeklyRequests(ctx: RecipeContext, periodKey: string): BatchRequest[] {
+  const audit = buildAuditRequests(ctx, periodKey)
+  return ctx.cal && ctx.cal.items?.length ? [...audit, buildCalibrationRequest(ctx.cal, periodKey)] : audit
+}
+
+export function buildAuditRequests(ctx: RecipeContext, periodKey: string): BatchRequest[] {
   const chunks = chunkRecipes(ctx)
   return chunks.map((chunk, n) => ({
     custom_id: safeId(`weekly-${periodKey}-${n + 1}`),
@@ -435,6 +596,62 @@ export function validateWeeklyFindings(raw: unknown, chunk: { recipes: Recipe[];
   return out
 }
 
+export type CalibrationFinding = {
+  k: number
+  verdict: typeof CALIBRATION_VERDICTS[number]
+  confidence: typeof CONFIDENCE[number]
+  why_th: string
+  changes: Array<{ r: number; g: number; from: number; to: number; unit: string }>
+  note_th: string
+}
+
+// Rounding step a cook would use, per usage unit (half a step is allowed past the exact ratio).
+const KITCHEN_STEP: Record<string, number> = { g: 1, ml: 5, gram: 1, กรัม: 1, 'ก.': 1, มล: 5, 'มล.': 5, pcs: 0.5, piece: 0.5, ชิ้น: 0.5 }
+
+/**
+ * Keep only changes that are real lines of the item, move the quantity the way the measured
+ * ratio says, and by no more than it (plus rounding). Extreme items never get recipe changes.
+ */
+export function validateCalibrations(raw: unknown, cal: CalContext): CalibrationFinding[] {
+  const items = new Map((cal.items || []).map((it) => [it.k, it]))
+  const lines = new Map((cal.ln || []).map((l) => [l[0], l]))
+  const list = Array.isArray((raw as any)?.calibrations) ? (raw as any).calibrations : []
+  const seen = new Set<number>()
+  const out: CalibrationFinding[] = []
+  for (const e of list) {
+    const k = Number(e?.k)
+    const item = items.get(k)
+    if (!item || seen.has(k)) continue
+    const verdict = oneOf(e?.verdict, CALIBRATION_VERDICTS)
+    const confidence = oneOf(e?.confidence, CONFIDENCE)
+    const why = text(e?.why_th)
+    if (!verdict || !confidence || !why) continue
+    seen.add(k)
+    const ratio = Number(item.ratio)
+    const changes: CalibrationFinding['changes'] = []
+    const usedG = new Set<number>()
+    if (verdict === 'adjust_recipe' && !item.x && Number.isFinite(ratio) && ratio > 0 && Array.isArray(e.changes)) {
+      for (const ch of e.changes) {
+        const g = Number(ch?.g)
+        const line = lines.get(g)
+        if (!line || line[1] !== Number(ch?.r) || line[2] !== k || usedG.has(g)) continue
+        const from = Number(line[3])
+        const to = finiteOrNull(ch?.to)
+        if (!(from > 0) || to === null || !(to > 0) || to === from) continue
+        const step = KITCHEN_STEP[String(line[4] || '').toLowerCase()] ?? 0
+        const margin = step > 0 ? step / 2 : from * ratio * CALIBRATION_MARGIN
+        const target = from * ratio
+        const ok = ratio > 1 ? to > from && to <= target + margin : to < from && to >= target - margin
+        if (!ok) continue
+        usedG.add(g)
+        changes.push({ r: line[1], g, from, to, unit: String(line[4] || '') })
+      }
+    }
+    out.push({ k, verdict, confidence, why_th: why, changes, note_th: text(e?.note_th) })
+  }
+  return out
+}
+
 /**
  * One batch result -> status + findings. `result` is a Message Batches result line
  * ({ custom_id, result: { type, message | error } }).
@@ -501,6 +718,13 @@ export const CAUSE_TH: Record<string, string> = {
 }
 export const CONFIDENCE_TH: Record<string, string> = { high: 'มั่นใจสูง', medium: 'มั่นใจปานกลาง', low: 'มั่นใจต่ำ' }
 export const SEVERITY_TH: Record<string, string> = { high: 'ควรแก้ก่อน', medium: 'ควรตรวจ', low: 'ดูเพิ่มเติม' }
+export const VERDICT_TH: Record<string, string> = {
+  adjust_recipe: 'ควรปรับสูตร',
+  check_count_or_unit: 'ตรวจการนับหรือหน่วยก่อน',
+  record_waste_or_production: 'บันทึกของเสียหรือการผลิตให้ครบ',
+  insufficient_data: 'ข้อมูลไม่พอ',
+}
+const VERDICT_ORDER: Record<string, number> = { adjust_recipe: 0, check_count_or_unit: 1, record_waste_or_production: 2, insufficient_data: 3 }
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 }
 const CONFIDENCE_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 }
 
@@ -562,27 +786,80 @@ export function buildDailyMessage(input: {
 
 export const WEEKLY_TITLE = '<b>ตรวจสูตรประจำสัปดาห์</b>'
 
+const pctText = (ratio: number) => {
+  const p = Math.round((ratio - 1) * 100)
+  return `${p >= 0 ? '+' : '−'}${Math.abs(p)}%`
+}
+
+/** One calibration block: name, recipe vs real use, gap, verdict, line changes. */
+function calibrationBlock(c: CalibrationFinding, cal: CalContext): string {
+  const it = cal.items.find((x) => x.k === c.k)!
+  const units: ItemUnits = { unit: it.u, usage_unit: it.uu, conversion_factor: it.per }
+  const used = Number(it.act) - Number(it.kn)
+  const gb = Number(it.gb) || 0
+  const money = gb ? `  <code>ส่วนต่าง ${bahtText(gb)}</code>` : ''
+  const out = [
+    `<b>${esc(it.n)}</b>  สูตรตัด ${amountText(Number(it.rec), units)} · ใช้จริง ${amountText(used, units)} (${pctText(Number(it.ratio))})${money}`,
+  ]
+  if (Number(it.kn) > 0) out.push(`ไม่นับของเสียและที่ใช้ผลิต ${amountText(Number(it.kn), units)}`)
+  out.push(`${VERDICT_TH[c.verdict] || esc(c.verdict)} · ${CONFIDENCE_TH[c.confidence] || ''}`)
+  out.push(esc(c.why_th))
+  const rl = new Map((cal.rl || []).map((r) => [r[0], r]))
+  for (const ch of c.changes) {
+    const u = { unit: ch.unit }
+    out.push(`${esc(rl.get(ch.r)?.[2] ?? '')}: ${esc(it.n)} ${amountText(ch.from, u)} → ${amountText(ch.to, u)}`)
+  }
+  if (c.note_th) out.push(esc(c.note_th))
+  return out.join('\n')
+}
+
 export function buildWeeklyMessage(input: {
   ctx: RecipeContext
   findings: WeeklyFinding[]
+  calibrations?: CalibrationFinding[]
   manual?: boolean
   partial?: string | null
 }): string | null {
   const { ctx, findings } = input
+  const cal = ctx.cal && ctx.cal.items?.length ? ctx.cal : null
   const recipes = new Map((ctx.recipes || []).map((r) => [r.i, r]))
   const ing = new Map((ctx.ing || []).map((g) => [g[0], g]))
-  const scope = ctx.since
-    ? `ตรวจ ${ctx.recipes.length} สูตรที่บันทึกตั้งแต่ ${thaiDay(String(ctx.since).slice(0, 10))}`
-    : `ตรวจทุกสูตร ${ctx.recipes.length} สูตร`
+  const audited = (ctx.recipes || []).length
+  const scopeParts = [
+    audited === 0 ? 'ไม่มีสูตรที่บันทึกใหม่'
+      : ctx.since ? `ตรวจ ${audited} สูตรที่บันทึกตั้งแต่ ${thaiDay(String(ctx.since).slice(0, 10))}`
+      : `ตรวจทุกสูตร ${audited} สูตร`,
+  ]
+  if (cal) scopeParts.push(`เทียบการตัดสต๊อก ${cal.items.length} รายการ`)
+  const scope = scopeParts.join(' · ')
   const rows = findings
     .filter((f) => recipes.has(f.r))
     .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.r - b.r || (a.g ?? -1) - (b.g ?? -1))
-  if (rows.length === 0) {
+  const calRows = cal
+    ? (input.calibrations || [])
+      .filter((c) => cal.items.some((x) => x.k === c.k))
+      .sort((a, b) =>
+        Number(b.changes.length > 0) - Number(a.changes.length > 0)
+        || VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict]
+        || Math.abs(Number(cal.items.find((x) => x.k === b.k)!.gb) || 0) - Math.abs(Number(cal.items.find((x) => x.k === a.k)!.gb) || 0)
+        || a.k - b.k)
+    : []
+  if (rows.length === 0 && calRows.length === 0) {
     if (!input.manual) return null
     return [WEEKLY_TITLE, `${scope} · ${input.partial ? esc(input.partial) : 'ไม่พบจุดที่ผิดปกติ'}`].join('\n')
   }
-  const lines = [WEEKLY_TITLE, `${scope} · พบ ${rows.length} จุด · ข้อเสนอจาก AI ยังไม่ได้แก้สูตร`]
+  const lines = [WEEKLY_TITLE, `${scope}${audited ? ` · พบ ${rows.length} จุด` : ''} · ข้อเสนอจาก AI ยังไม่ได้แก้สูตร`]
   if (input.partial) lines.push(esc(input.partial))
+
+  if (calRows.length) {
+    const shownCal = calRows.slice(0, CALIBRATION_TELEGRAM_CAP)
+    const blocks = shownCal.map((c) => calibrationBlock(c, cal!))
+    if (calRows.length > shownCal.length) blocks.push(`+${calRows.length - shownCal.length} รายการ`)
+    lines.push(`<b>ปรับสูตรจากการตัดสต๊อกจริง (${cal!.days} วัน)</b>`)
+    lines.push(`<blockquote expandable>${blocks.join('\n\n')}</blockquote>`)
+  }
+  if (rows.length === 0) return lines.join('\n')
+  if (calRows.length) lines.push('<b>สูตรที่ดูผิดปกติ</b>')
   const shown = rows.slice(0, WEEKLY_TELEGRAM_CAP)
   const blocks: string[] = []
   let group = ''
@@ -607,7 +884,7 @@ export function buildSkippedMessage(kind: JobKind, period: string, reason: strin
   const why: Record<string, string> = {
     nothing_counted: 'ยังไม่มีการนับปิดร้าน ไม่ได้ส่งให้ AI ตรวจ',
     nothing_abnormal: 'ไม่มีรายการผิดปกติ ไม่ได้ส่งให้ AI ตรวจ',
-    no_changes: 'ไม่มีสูตรที่บันทึกใหม่ตั้งแต่ครั้งก่อน ไม่ได้ส่งให้ AI ตรวจ',
+    no_changes: 'ไม่มีสูตรที่บันทึกใหม่ และการตัดสต๊อกไม่มีรายการที่ต้องปรับ ไม่ได้ส่งให้ AI ตรวจ',
     claude_disabled: 'AI ปิดอยู่ (ตั้งค่าเป็น Gemini หรือยังไม่มีคีย์) ไม่ได้ตรวจ',
   }
   return [title, why[reason] || 'ไม่ได้ส่งให้ AI ตรวจ'].join('\n')

@@ -4,7 +4,8 @@
 //   daily_variance  shop day that just ended: abnormal reconciliation items -> likely cause +
 //                   one action each (from 05:30 Bangkok)
 //   weekly_recipe   Monday from 05:30: recipes saved since the last successful audit ->
-//                   implausible lines + fix
+//                   implausible lines + fix; and recipe calibration: items whose real usage between
+//                   two counts (14 days) differs from what recipes deducted -> scaled lines
 //
 // Both go through the Message Batches API (50% off). A tick (pg_cron 'stock-ai-review', every
 // 20 min, migration 20261129200000) polls open batches, finishes them, then claims what is due.
@@ -33,16 +34,19 @@ import {
   buildDailyRequest,
   buildFailureMessage,
   buildSkippedMessage,
+  buildAuditRequests,
   buildWeeklyMessage,
   buildWeeklyRequests,
+  calibrationCustomId,
   chunkRecipes,
+  validateCalibrations,
   parseBatchResult,
   sumUsage,
   validateDailyFindings,
   validateWeeklyFindings,
 } from './stockAiPrompts.ts'
-import type { DailyFinding, ParsedResult, RecipeContext, VarianceContext, WeeklyFinding } from './stockAiPrompts.ts'
-import { decideClaim, decidePoll, dueJobs, manualPeriod, outcomeOf, shopDayOf, shouldNotify, weeklySince } from './scheduler.ts'
+import type { CalContext, CalibrationFinding, DailyFinding, ParsedResult, RecipeContext, VarianceContext, WeeklyFinding } from './stockAiPrompts.ts'
+import { decideClaim, decidePoll, dueJobs, manualPeriod, outcomeOf, shopDayOf, shouldNotify, weeklyHasWork, weeklySince } from './scheduler.ts'
 import type { Kind, RunRow } from './scheduler.ts'
 
 const BOT_TOKEN = Deno.env.get('TELEGRAM_BOT_TOKEN') || ''
@@ -197,7 +201,11 @@ async function startRun(s: Settings, run: any): Promise<string> {
       const { data, error } = await supabase.rpc('stock_ai_recipe_context', { p_since: since })
       if (error) throw new Error(`context: ${error.message}`)
       const ctx = data as RecipeContext
-      if (!ctx?.recipes?.length) return await skipRun(s, run, 'no_changes', ctx)
+      // Recipe calibration from real stock usage over the last 14 days (owner 2026-11-29).
+      const { data: cal, error: e2 } = await supabase.rpc('stock_ai_calibration_context', { p_until: new Date().toISOString(), p_days: 14 })
+      if (e2) throw new Error(`calibration context: ${e2.message}`)
+      ctx.cal = (cal as CalContext) || null
+      if (!weeklyHasWork(ctx?.recipes?.length || 0, ctx.cal?.items?.length || 0)) return await skipRun(s, run, 'no_changes', ctx)
       context = ctx
       requests = buildWeeklyRequests(ctx, run.period_key)
     }
@@ -215,35 +223,40 @@ async function startRun(s: Settings, run: any): Promise<string> {
   }
 }
 
-type Parsed = ParsedResult<DailyFinding> | ParsedResult<WeeklyFinding>
+type Parsed = ParsedResult<DailyFinding> | ParsedResult<WeeklyFinding> | ParsedResult<CalibrationFinding>
 
 /** Ended batch -> findings, usage, status; Telegram once. */
 async function finishRun(s: Settings, run: any) {
   const lines = await claudeBatchResults(run.batch_id)
   const expectedIds: string[] = run.findings?.requests || []
   let parsed: Parsed[]
+  let calibrations: CalibrationFinding[] = []
+  const calId = calibrationCustomId(run.period_key)
   if (run.kind === 'daily_variance') {
     const ctx = run.context as VarianceContext
     parsed = lines.map((l) => parseBatchResult(l, (raw) => validateDailyFindings(raw, ctx)))
   } else {
     const ctx = run.context as RecipeContext
-    const ids = buildWeeklyRequests(ctx, run.period_key).map((r) => r.custom_id)
+    const ids = buildAuditRequests(ctx, run.period_key).map((r) => r.custom_id)
     const chunks = chunkRecipes(ctx)
     parsed = lines.map((l) => {
-      const chunk = chunks[ids.indexOf(String(l?.custom_id))]
+      const id = String(l?.custom_id)
+      if (id === calId && ctx.cal) return parseBatchResult(l, (raw) => validateCalibrations(raw, ctx.cal!))
+      const chunk = chunks[ids.indexOf(id)]
       return chunk
         ? parseBatchResult(l, (raw) => validateWeeklyFindings(raw, chunk))
-        : { custom_id: String(l?.custom_id), status: 'invalid', findings: [], usage: null, model: null, error: 'unknown custom_id' } as Parsed
+        : { custom_id: id, status: 'invalid', findings: [], usage: null, model: null, error: 'unknown custom_id' } as Parsed
     })
+    calibrations = (parsed.find((p) => p.custom_id === calId)?.findings || []) as CalibrationFinding[]
   }
   const outcome = outcomeOf(parsed, expectedIds.length || parsed.length)
-  const findings = parsed.flatMap((p) => p.findings as any[])
+  const findings = parsed.filter((p) => p.custom_id !== calId).flatMap((p) => p.findings as any[])
   const usage = sumUsage(parsed.map((p) => p.usage))
   const model = parsed.find((p) => p.model)?.model || run.model || STOCK_AI_MODEL
   const won = await transition(run.id, 'submitted', {
     status: outcome.status,
     error: outcome.error,
-    findings: { items: findings, results: parsed.map(({ custom_id, status, error }) => ({ custom_id, status, error })) },
+    findings: { items: findings, calibrations, results: parsed.map(({ custom_id, status, error }) => ({ custom_id, status, error })) },
     model,
     input_tokens: usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens,
     output_tokens: usage.output_tokens,
@@ -258,14 +271,15 @@ async function finishRun(s: Settings, run: any) {
   }
 
   const manual = run.requested_by === 'manual'
-  if (!shouldNotify(outcome.status, findings.length, manual)) return outcome.status
+  const total = findings.length + calibrations.length
+  if (!shouldNotify(outcome.status, total, manual)) return outcome.status
   let html: string | null
-  if (outcome.status === 'failed' && !findings.length) {
+  if (outcome.status === 'failed' && !total) {
     html = buildFailureMessage(run.kind, run.period_key, outcome.error)
   } else if (run.kind === 'daily_variance') {
     html = buildDailyMessage({ ctx: run.context, findings: findings as DailyFinding[], manual: true, partial: outcome.partial })
   } else {
-    html = buildWeeklyMessage({ ctx: run.context, findings: findings as WeeklyFinding[], manual: true, partial: outcome.partial })
+    html = buildWeeklyMessage({ ctx: run.context, findings: findings as WeeklyFinding[], calibrations, manual: true, partial: outcome.partial })
   }
   await notify(s, run.kind, html, run.id)
   return outcome.status
@@ -334,7 +348,7 @@ async function onManual(s: Settings, kind: Kind) {
       const items = existing.findings?.items || []
       const html = kind === 'daily_variance'
         ? buildDailyMessage({ ctx: existing.context, findings: items, manual: true })
-        : buildWeeklyMessage({ ctx: existing.context, findings: items, manual: true })
+        : buildWeeklyMessage({ ctx: existing.context, findings: items, calibrations: existing.findings?.calibrations || [], manual: true })
       await notify(s, kind, html)
       return 'resent'
     }
