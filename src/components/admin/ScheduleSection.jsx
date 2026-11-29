@@ -3,6 +3,8 @@ import React from 'react'
 import { formatThaiTimeOnly } from '../../utils/timeUtils'
 import { Printer, CheckCircle, Image as ImageIcon, Receipt } from 'lucide-react'
 import { parseTableTransferInfo } from '../../utils/tableTransferHelper'
+import { linemanDisplay, linePriceText } from '../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from '../shared/LinemanBillTag'
 
 export default function ScheduleSection({ bookings, loading, onPrint, onViewSlip }) {
     if (loading) {
@@ -60,6 +62,7 @@ export default function ScheduleSection({ bookings, loading, onPrint, onViewSlip
                         ) : (
                             bookings.map(booking => {
                                 const transfer = parseTableTransferInfo(booking, bookings)
+                                const lm = linemanDisplay(booking)
                                 const isDineIn = booking.booking_type === 'dine_in'
                                 const guestName = booking.booking_type === 'pickup' 
                                     ? (booking.pickup_contact_name || 'Guest') 
@@ -72,7 +75,9 @@ export default function ScheduleSection({ bookings, loading, onPrint, onViewSlip
                                         </td>
 
                                         <td className="p-3.5">
-                                            {transfer.isMergedSource ? (
+                                            {lm ? (
+                                                <LinemanTag booking={booking} />
+                                            ) : transfer.isMergedSource ? (
                                                 <span className="bg-[var(--color-paper-2)] text-[var(--brand-plum)] px-2.5 py-1 rounded-sm text-xs font-bold border border-[oklch(85%_0.04_348.33)]">
                                                     โต๊ะ {booking.tables_layout?.table_name || '?'} ➔ รวมเข้า {transfer.targetTableDisplay || `โต๊ะ ${transfer.mergedToTable}`}
                                                 </span>
@@ -119,7 +124,7 @@ export default function ScheduleSection({ bookings, loading, onPrint, onViewSlip
                                                             return (
                                                                 <div key={i} className="text-xs text-[var(--color-muted)] flex justify-between gap-2">
                                                                     <span className="truncate max-w-[140px]">{item.quantity}x {item.custom_name || item.name || item.item_name || item.menu_items?.name || 'รายการสินค้า'}</span>
-                                                                    <span className="font-bold text-[var(--color-ink)]">฿{lineTotal.toLocaleString()}</span>
+                                                                    <span className="font-bold text-[var(--color-ink)]">{linePriceText(booking, lineTotal)}</span>
                                                                 </div>
                                                             )
                                                         })}
@@ -134,7 +139,11 @@ export default function ScheduleSection({ bookings, loading, onPrint, onViewSlip
                                                 )}
                                                 <div className="text-xs font-bold text-[var(--color-ink)] pt-0.5 border-t border-[var(--color-paper-3)] mt-0.5 flex justify-between">
                                                     <span>TOTAL:</span>
-                                                    <span>฿{Number(booking.total_amount || 0).toLocaleString()}</span>
+                                                    {lm ? (
+                                                        <LinemanStockOnly booking={booking} className="text-xs" />
+                                                    ) : (
+                                                        <span>฿{Number(booking.total_amount || 0).toLocaleString()}</span>
+                                                    )}
                                                 </div>
                                             </div>
                                         </td>
@@ -154,7 +163,7 @@ export default function ScheduleSection({ bookings, loading, onPrint, onViewSlip
                                                             : 'bg-[oklch(92%_0.012_140)] text-[oklch(35%_0.08_140)] border-[oklch(85%_0.08_140)]')
                                                 }`}>
                                                     <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                                                    {booking.status || 'CONFIRMED'}
+                                                    {lm ? lm.stateLabel : (booking.status || 'CONFIRMED')}
                                                 </span>
                                             )}
                                         </td>

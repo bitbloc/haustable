@@ -4,6 +4,8 @@ import { formatThaiTimeOnly, getThaiDate, formatThaiDateOnly } from '../../../ut
 import { isGhostPickupBooking, isInternalBlockBooking, isDuplicateGhostBooking, parseTableTransferInfo } from '../../../utils/tableTransferHelper'
 import { groupOrderItemsIntoRounds } from '../../../utils/orderRoundHelper'
 import { AdminSkeletonRows } from '../AdminKit'
+import { linemanDisplay, linePriceText, stripLinemanMarkers } from '../../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from '../../shared/LinemanBillTag'
 
 /**
  * SimplifiedBillsSummaryList
@@ -169,6 +171,7 @@ export default function SimplifiedBillsSummaryList({
                             const isSeated = ['seated', 'ready'].includes(b.status)
                             const isCancelled = ['cancelled', 'void'].includes(b.status)
                             const transfer = parseTableTransferInfo(b, bookings)
+                            const lm = linemanDisplay(b)
                             const adMatch = (b.staff_remark || '').match(/\[AD:\s*([^\]]+)\]/i)
                             const adTag = adMatch ? adMatch[1].trim() : ((b.source || '').startsWith('online:') ? b.source.split(':')[1] : null)
 
@@ -186,8 +189,8 @@ export default function SimplifiedBillsSummaryList({
                                     className="p-3 space-y-2 cursor-pointer hover:bg-[var(--color-paper-2)] transition-colors active:bg-[var(--color-paper-2)]"
                                 >
                                     <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <span className="tabular-nums font-bold text-sm text-[var(--color-ink)]">{tableName}</span>
+                                        <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                            {lm ? <LinemanTag booking={b} /> : <span className="tabular-nums font-bold text-sm text-[var(--color-ink)]">{tableName}</span>}
                                             {transfer.isMergedSource && (
                                                 <span className="text-[11px] px-1.5 py-0.5 bg-[var(--color-plum-pale)] text-[var(--brand-plum)] border border-[var(--color-plum-border)] rounded-md tabular-nums font-semibold">
                                                     รวมไปโต๊ะ {transfer.mergedToTable}
@@ -198,7 +201,7 @@ export default function SimplifiedBillsSummaryList({
                                                     +รวม {transfer.mergedFromTables.join(', ')}
                                                 </span>
                                             )}
-                                            {isPickup && (
+                                            {isPickup && !lm && (
                                                 <span className="text-[11px] px-1.5 py-0.5 bg-[var(--color-paper-3)] text-[var(--color-muted)] rounded-md tabular-nums">
                                                     กลับบ้าน
                                                 </span>
@@ -221,6 +224,8 @@ export default function SimplifiedBillsSummaryList({
                                                     ฿0
                                                 </span>
                                             </div>
+                                        ) : lm ? (
+                                            <LinemanStockOnly booking={b} className="text-sm shrink-0" />
                                         ) : (
                                             <span className=" font-bold text-sm text-[var(--color-ink)] tabular-nums">
                                                 ฿{amount.toLocaleString()}
@@ -245,6 +250,10 @@ export default function SimplifiedBillsSummaryList({
                                             {transfer.isMergedSource ? (
                                                 <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-md bg-[var(--color-plum-pale)] text-[var(--brand-plum)] border border-[var(--color-plum-border)] tabular-nums">
                                                     รวมบิล
+                                                </span>
+                                            ) : lm ? (
+                                                <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-md bg-[var(--color-paper)] text-[var(--brand-plum)] border border-[var(--color-plum-border)]">
+                                                    {lm.stateLabel}
                                                 </span>
                                             ) : isPaid ? (
                                                 <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-md bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)] border border-[var(--status-ok-border)]">
@@ -301,6 +310,7 @@ export default function SimplifiedBillsSummaryList({
                                         const isSeated = ['seated', 'ready'].includes(b.status)
                                         const isCancelled = ['cancelled', 'void'].includes(b.status)
                                         const transfer = parseTableTransferInfo(b, bookings)
+                                        const lm = linemanDisplay(b)
                             const adMatch = (b.staff_remark || '').match(/\[AD:\s*([^\]]+)\]/i)
                             const adTag = adMatch ? adMatch[1].trim() : ((b.source || '').startsWith('online:') ? b.source.split(':')[1] : null)
 
@@ -343,8 +353,12 @@ export default function SimplifiedBillsSummaryList({
                                                 {/* 3. Customer / Channel */}
                                                 <td className="py-2.5 px-3 text-[var(--color-muted)] whitespace-nowrap">
                                                     <div className="flex items-center gap-1.5">
-                                                        <span className="truncate max-w-[130px]">{customerName}</span>
-                                                        {isPickup ? (
+                                                        {lm ? (
+                                                            <LinemanTag booking={b} />
+                                                        ) : (
+                                                            <span className="truncate max-w-[130px]">{customerName}</span>
+                                                        )}
+                                                        {lm ? null : isPickup ? (
                                                             <span className="text-[11px] px-1.5 py-0.5 bg-[var(--color-paper-3)] text-[var(--color-muted)] rounded-md tabular-nums">
                                                                 กลับบ้าน
                                                             </span>
@@ -388,6 +402,8 @@ export default function SimplifiedBillsSummaryList({
                                                                 </div>
                                                             )}
                                                         </div>
+                                                    ) : lm ? (
+                                                        <LinemanStockOnly booking={b} className="text-[13px]" />
                                                     ) : (
                                                         `฿${amount.toLocaleString()}`
                                                     )}
@@ -399,6 +415,10 @@ export default function SimplifiedBillsSummaryList({
                                                         {transfer.isMergedSource ? (
                                                             <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-[var(--color-plum-pale)] text-[var(--brand-plum)] border border-[var(--color-plum-border)] tabular-nums">
                                                                 รวมไปโต๊ะ {transfer.mergedToTable}
+                                                            </span>
+                                                        ) : lm ? (
+                                                            <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-[var(--color-paper)] text-[var(--brand-plum)] border border-[var(--color-plum-border)]">
+                                                                {lm.stateLabel}
                                                             </span>
                                                         ) : isPaid ? (
                                                             <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)] border border-[var(--status-ok-border)]">
@@ -474,17 +494,23 @@ export default function SimplifiedBillsSummaryList({
                         {/* Modal Header */}
                         <div className="flex items-start justify-between pb-3 border-b border-[var(--color-rule)]">
                             <div>
-                                <div className="flex items-center gap-2">
-                                    <h3 className="tabular-nums text-xl font-bold text-[var(--color-ink)]">
-                                        {inspectingBill.tables_layout?.table_name || (inspectingBill.booking_type === 'pickup' ? 'สั่งกลับบ้าน' : 'วอล์กอิน')}
-                                    </h3>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    {linemanDisplay(inspectingBill) ? (
+                                        <LinemanTag booking={inspectingBill} size="lg" />
+                                    ) : (
+                                        <h3 className="tabular-nums text-xl font-bold text-[var(--color-ink)]">
+                                            {inspectingBill.tables_layout?.table_name || (inspectingBill.booking_type === 'pickup' ? 'สั่งกลับบ้าน' : 'วอล์กอิน')}
+                                        </h3>
+                                    )}
                                     <span className="tabular-nums text-[11px] px-2 py-0.5 bg-[var(--color-paper-3)] rounded-md text-[var(--color-ink)] font-semibold">
                                         #{String(inspectingBill.id).slice(0, 8)}
                                     </span>
                                 </div>
                                 <div className="text-xs text-[var(--color-neutral)] mt-1 flex items-center gap-3 flex-wrap">
                                     <span>เวลา <strong className="tabular-nums text-[var(--color-ink)]">{formatThaiTimeOnly(inspectingBill.booking_time || inspectingBill.created_at)}</strong></span>
-                                    <span>ลูกค้า <strong className="text-[var(--color-ink)]">{inspectingBill.profiles?.display_name || inspectingBill.customer_name || 'ลูกค้าทั่วไป'}</strong></span>
+                                    {!linemanDisplay(inspectingBill) && (
+                                        <span>ลูกค้า <strong className="text-[var(--color-ink)]">{inspectingBill.profiles?.display_name || inspectingBill.customer_name || 'ลูกค้าทั่วไป'}</strong></span>
+                                    )}
                                 </div>
                             </div>
                             <button
@@ -499,6 +525,8 @@ export default function SimplifiedBillsSummaryList({
                         {/* Customer / Staff Note & Merged Notice */}
                         {(() => {
                             const inspectingTransfer = parseTableTransferInfo(inspectingBill, bookings)
+                            // LINE MAN: the tag already shows the code, so drop the bookkeeping markers from the note
+                            const shownRemark = linemanDisplay(inspectingBill) ? stripLinemanMarkers(inspectingTransfer.cleanRemark) : inspectingTransfer.cleanRemark
                             return (
                                 <>
                                     {inspectingTransfer.isMergedSource && (
@@ -520,10 +548,10 @@ export default function SimplifiedBillsSummaryList({
                                             </div>
                                         </div>
                                     )}
-                                    {(inspectingBill.customer_note || inspectingTransfer.cleanRemark) && (
+                                    {(inspectingBill.customer_note || shownRemark) && (
                                         <div className="mt-3 p-2 bg-[var(--color-paper-2)] border border-[var(--color-paper-3)] text-xs text-[var(--color-muted)] rounded-xs space-y-0.5">
                                             {inspectingBill.customer_note && <div>โน้ตลูกค้า: "{inspectingBill.customer_note}"</div>}
-                                            {inspectingTransfer.cleanRemark && <div>บันทึก: "{inspectingTransfer.cleanRemark}"</div>}
+                                            {shownRemark && <div>บันทึก: "{shownRemark}"</div>}
                                         </div>
                                     )}
                                 </>
@@ -573,7 +601,7 @@ export default function SimplifiedBillsSummaryList({
                                                         )}
                                                     </span>
                                                     <span className="tabular-nums">
-                                                        {round.items.length} รายการ · ฿{round.totalAmount.toLocaleString()}
+                                                        {round.items.length} รายการ{linemanDisplay(inspectingBill) ? '' : ` · ฿${round.totalAmount.toLocaleString()}`}
                                                     </span>
                                                 </div>
                                                 <div className="space-y-1 divide-y divide-[var(--color-paper-2)] pl-1">
@@ -597,7 +625,7 @@ export default function SimplifiedBillsSummaryList({
                                                                 </div>
                                                                 <div className="text-right shrink-0">
                                                                     <span className=" font-bold text-[var(--color-ink)] tabular-nums text-xs">
-                                                                        ฿{lineTotal.toLocaleString()}
+                                                                        {linePriceText(inspectingBill, lineTotal)}
                                                                     </span>
                                                                 </div>
                                                             </div>
@@ -627,7 +655,7 @@ export default function SimplifiedBillsSummaryList({
                                                     </div>
                                                     <div className="text-right shrink-0">
                                                         <span className=" font-bold text-[var(--color-ink)] tabular-nums text-xs">
-                                                            ฿{lineTotal.toLocaleString()}
+                                                            {linePriceText(inspectingBill, lineTotal)}
                                                         </span>
                                                     </div>
                                                 </div>
@@ -667,6 +695,9 @@ export default function SimplifiedBillsSummaryList({
                             <div className="flex justify-between items-center text-sm font-bold text-[var(--color-ink)]">
                                 <span>ยอดสุทธิทั้งสิ้น:</span>
                                 {(() => {
+                                    if (linemanDisplay(inspectingBill)) {
+                                        return <LinemanStockOnly booking={inspectingBill} long className="text-base text-right" />
+                                    }
                                     const modalTransfer = parseTableTransferInfo(inspectingBill, bookings)
                                     if (modalTransfer.isMergedSource) {
                                         return (
@@ -694,7 +725,7 @@ export default function SimplifiedBillsSummaryList({
                         {/* Modal Action Buttons */}
                         <div className="pt-3 mt-2 flex items-center justify-between border-t border-[var(--color-rule)]">
                             <span className="text-xs tabular-nums text-[var(--color-neutral)]">
-                                สถานะ: {inspectingBill.status}
+                                สถานะ: {linemanDisplay(inspectingBill)?.stateLabel || inspectingBill.status}
                             </span>
                             <button
                                 type="button"
