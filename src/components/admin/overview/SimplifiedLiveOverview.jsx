@@ -8,6 +8,8 @@ import { getThaiDate, formatThaiTimeOnly, formatThaiDateOnly, calculateDurationM
 import { parseTableTransferInfo, isGhostPickupBooking, isInternalBlockBooking, isDuplicateGhostBooking } from '../../../utils/tableTransferHelper'
 import { formatOrderItemOptions } from '../../../utils/menuHelper'
 import { isLinemanBooking } from '../../../utils/linemanHelper'
+import { linemanDisplay, linePriceText } from '../../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from '../../shared/LinemanBillTag'
 import { groupOrderItemsIntoRounds } from '../../../utils/orderRoundHelper'
 import { playAdminOrderAlert } from '../../../utils/audioHelper'
 import OnlineAdvanceOrdersHub from './OnlineAdvanceOrdersHub'
@@ -1796,6 +1798,9 @@ export default function SimplifiedLiveOverview({
             <AnimatePresence>
             {inspectingTable && (() => {
                 const inspectingRounds = inspectingTable.orderRoundsInfo || groupOrderItemsIntoRounds(inspectingTable.orderItems, inspectingTable.startTime)
+                // A LINE MAN bill opened from the online hub: stock only, so no money on screen
+                const inspectLm = linemanDisplay(inspectingTable.booking)
+                const inspectBill = inspectingTable.booking
                 return (
                     <motion.div
                         key="inspect-table"
@@ -1816,15 +1821,26 @@ export default function SimplifiedLiveOverview({
                             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--color-rule)]">
                                 <div className="min-w-0">
                                     <div className="flex items-center gap-2">
-                                        <h3 className="tabular-nums text-xl font-bold text-[var(--color-ink)]">
-                                            {inspectingTable.table.table_name}
-                                        </h3>
-                                        <span className="tabular-nums text-xs px-2 py-0.5 bg-[var(--color-paper-3)] rounded-md text-[var(--color-ink)] font-semibold">
-                                            {inspectingTable.table.capacity} ที่นั่ง
-                                        </span>
+                                        {inspectLm ? (
+                                            <LinemanTag booking={inspectBill} size="lg" />
+                                        ) : (
+                                            <>
+                                                <h3 className="tabular-nums text-xl font-bold text-[var(--color-ink)]">
+                                                    {inspectingTable.table.table_name}
+                                                </h3>
+                                                <span className="tabular-nums text-xs px-2 py-0.5 bg-[var(--color-paper-3)] rounded-md text-[var(--color-ink)] font-semibold">
+                                                    {inspectingTable.table.capacity} ที่นั่ง
+                                                </span>
+                                            </>
+                                        )}
                                     </div>
                                     <div className="text-[13px] text-[var(--color-neutral)] mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                                        {inspectingTable.state.status === 'occupied' ? (
+                                        {inspectLm ? (
+                                            <>
+                                                <span>เปิดบิล <span className="tabular-nums font-semibold text-[var(--color-ink)]">{formatThaiTimeOnly(inspectBill?.booking_time || inspectBill?.created_at)}</span></span>
+                                                <span className="font-semibold text-[var(--brand-plum)]">{inspectLm.stateLabel}</span>
+                                            </>
+                                        ) : inspectingTable.state.status === 'occupied' ? (
                                             <>
                                                 <span>เปิดโต๊ะ <span className="tabular-nums font-semibold text-[var(--color-ink)]">{formatThaiTimeOnly(inspectingTable.booking?.booking_time)}</span></span>
                                                 <span>นั่งมาแล้ว <span className="font-semibold text-[var(--brand-plum)]"><LiveDuration startTime={inspectingTable.startTime} /></span></span>
@@ -1930,7 +1946,7 @@ export default function SimplifiedLiveOverview({
                                                             )}
                                                         </div>
                                                         <span className="font-bold text-[var(--brand-plum)] tabular-nums text-xs">
-                                                            {round.items.length} รายการ · ฿{round.totalAmount.toLocaleString()}
+                                                            {round.items.length} รายการ{inspectLm ? '' : ` · ฿${round.totalAmount.toLocaleString()}`}
                                                         </span>
                                                     </div>
 
@@ -1964,9 +1980,9 @@ export default function SimplifiedLiveOverview({
                                                                     </div>
                                                                     <div className="text-right shrink-0">
                                                                         <span className=" font-bold text-[var(--color-ink)] tabular-nums text-sm">
-                                                                            ฿{lineTotal.toLocaleString()}
+                                                                            {linePriceText(inspectBill, lineTotal)}
                                                                         </span>
-                                                                        {item.quantity > 1 && (
+                                                                        {item.quantity > 1 && !inspectLm && (
                                                                             <span className="block text-xs text-[var(--color-neutral)] tabular-nums">
                                                                                 (@ ฿{price.toLocaleString()})
                                                                             </span>
@@ -2001,7 +2017,7 @@ export default function SimplifiedLiveOverview({
                                                         )}
                                                     </div>
                                                     <span className="tabular-nums text-[var(--color-neutral)]">
-                                                        {round.items.length} รายการ · ฿{round.totalAmount.toLocaleString()}
+                                                        {round.items.length} รายการ{inspectLm ? '' : ` · ฿${round.totalAmount.toLocaleString()}`}
                                                     </span>
                                                 </div>
 
@@ -2035,9 +2051,9 @@ export default function SimplifiedLiveOverview({
                                                                 </div>
                                                                 <div className="text-right shrink-0">
                                                                     <span className=" tabular-nums text-sm text-[var(--color-muted)]">
-                                                                        ฿{lineTotal.toLocaleString()}
+                                                                        {linePriceText(inspectBill, lineTotal)}
                                                                     </span>
-                                                                    {item.quantity > 1 && (
+                                                                    {item.quantity > 1 && !inspectLm && (
                                                                         <span className="block text-xs text-[var(--color-neutral)] tabular-nums">
                                                                             (@ ฿{price.toLocaleString()})
                                                                         </span>
@@ -2092,9 +2108,9 @@ export default function SimplifiedLiveOverview({
                                             </div>
                                             <div className="text-right shrink-0">
                                                 <span className=" font-bold text-[var(--color-ink)] tabular-nums text-sm">
-                                                    ฿{lineTotal.toLocaleString()}
+                                                    {linePriceText(inspectBill, lineTotal)}
                                                 </span>
-                                                {item.quantity > 1 && (
+                                                {item.quantity > 1 && !inspectLm && (
                                                     <span className="block text-xs text-[var(--color-neutral)] tabular-nums">
                                                         (@ ฿{price.toLocaleString()})
                                                     </span>
@@ -2108,7 +2124,7 @@ export default function SimplifiedLiveOverview({
 
                         {/* Bill Total Footer */}
                         <div className="pt-3 border-t border-[var(--color-rule)] bg-[var(--color-paper-2)] p-3 rounded-sm space-y-2 text-xs">
-                            {inspectingRounds.hasAdditionalOrders && (
+                            {inspectingRounds.hasAdditionalOrders && !inspectLm && (
                                 <div className="flex items-center gap-1.5 flex-wrap tabular-nums text-xs text-[var(--color-muted)] pb-2 border-b border-[var(--color-paper-3)]">
                                     <span className="font-bold text-[var(--color-ink)]">สรุปยอดตามรอบ:</span>
                                     {inspectingRounds.rounds.map(r => (
@@ -2118,12 +2134,19 @@ export default function SimplifiedLiveOverview({
                                     ))}
                                 </div>
                             )}
-                            <div className="flex justify-between items-center text-sm font-bold text-[var(--color-ink)]">
-                                <span>ยอดรวมค่าอาหารทั้งบิล ({inspectingTable.orderItems.length} รายการ):</span>
-                                <span className=" text-base text-[var(--brand-plum)] tabular-nums">
-                                    ฿{inspectingTable.billTotal.toLocaleString()}
-                                </span>
-                            </div>
+                            {inspectLm ? (
+                                <div className="flex justify-between items-baseline gap-3 text-sm font-bold text-[var(--color-ink)]">
+                                    <span>{inspectingTable.orderItems.length} รายการ</span>
+                                    <LinemanStockOnly booking={inspectBill} long className="text-base text-right" />
+                                </div>
+                            ) : (
+                                <div className="flex justify-between items-center text-sm font-bold text-[var(--color-ink)]">
+                                    <span>ยอดรวมค่าอาหารทั้งบิล ({inspectingTable.orderItems.length} รายการ):</span>
+                                    <span className=" text-base text-[var(--brand-plum)] tabular-nums">
+                                        ฿{inspectingTable.billTotal.toLocaleString()}
+                                    </span>
+                                </div>
+                            )}
                         </div>
 
                         {/* Modal Footer (Read-only Remote Cockpit) */}
