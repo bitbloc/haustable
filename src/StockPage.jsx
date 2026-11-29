@@ -26,6 +26,8 @@ import StockUsageReport from './components/stock/StockUsageReport'; // Added
 import CategoryManager from './components/stock/CategoryManager';
 import StockItemForm from './components/stock/StockItemForm'; // Added
 import RecipeBuilder from './components/recipes/RecipeBuilder'; // Added
+import MenuUsageSheet from './components/stock/MenuUsageSheet';
+import { activityText } from './utils/menuUsage';
 import { toast } from 'sonner';
 import './StockPage.css';
 
@@ -67,6 +69,7 @@ export default function StockPage() {
     const [lastCountByItem, setLastCountByItem] = useState({});
     const [livePosting, setLivePosting] = useState(false); // global live-deduction switch
     const [showPriority, setShowPriority] = useState(true);
+    const [showMenuUsage, setShowMenuUsage] = useState(false); // "เทสช็อต": recipe out of stock, no bill
 
     // Track items currently being adjusted to prevent realtime flicker
     const pendingAdjustIds = useRef(new Set());
@@ -299,6 +302,34 @@ export default function StockPage() {
             fetchItems();
         } finally {
             pendingAdjustIds.current.delete(itemId);
+        }
+    };
+
+    // A menu's recipe taken off stock without a bill (record_menu_usage already wrote the ledger):
+    // log it like the other stock actions and read back the items it changed.
+    const handleMenuUsageRecorded = async (result, menu) => {
+        const performedBy = currentUser?.user_metadata?.full_name || currentUser?.email || 'Staff';
+        const lines = result?.lines || [];
+        logStaffActivity('stock', 'menu_usage', {
+            staffName: performedBy,
+            amount: Number(result?.quantity) || 0,
+            reason: activityText(result, menu),
+            metadata: {
+                module: 'stock',
+                menu_item_id: result?.menu_item_id,
+                menu_name: result?.menu_name,
+                quantity: result?.quantity,
+                stock_reason: result?.reason,
+                ref_id: result?.ref_id,
+                lines
+            }
+        });
+        const ids = lines.map(l => l.stock_item_id).filter(Boolean);
+        if (!ids.length) return;
+        const { data: fresh } = await supabase.from('stock_items').select('*').in('id', ids);
+        if (fresh?.length) {
+            const byId = new Map(fresh.map(r => [r.id, r]));
+            setItems(prev => prev.map(i => byId.get(i.id) || i));
         }
     };
 
@@ -956,6 +987,10 @@ export default function StockPage() {
                         <span className="sp-cta__hint">ตามบิล พร้อมค่าใช้จ่าย</span>
                     </button>
                 </div>
+                <button type="button" onClick={() => setShowMenuUsage(true)} className="sp-cta sp-cta--row">
+                    <span className="sp-cta__label">เทสช็อต</span>
+                    <span className="sp-cta__hint">ตัดสต๊อกตามสูตร ไม่ผ่านบิล</span>
+                </button>
             </section>
 
             {/* Smart Priority Strip: actively selling items to check or fix first (Shadow Mode) */}
@@ -1078,6 +1113,14 @@ export default function StockPage() {
                         setEditingItem(selectedItem);
                         setShowItemForm(true);
                     }}
+                />
+            )}
+
+            {showMenuUsage && (
+                <MenuUsageSheet
+                    performedBy={currentUser?.user_metadata?.full_name || currentUser?.email || 'Staff'}
+                    onClose={() => setShowMenuUsage(false)}
+                    onRecorded={handleMenuUsageRecorded}
                 />
             )}
 

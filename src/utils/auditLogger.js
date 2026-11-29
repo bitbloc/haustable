@@ -392,6 +392,8 @@ function formatAuditTitle(actionType, metadata = {}, booking = null) {
             return `รับของเข้าสต็อก`;
         case 'prep_production':
             return `ผลิต: ${metadata.item_name || ''}`;
+        case 'menu_usage':
+            return `ตัดสต๊อกตามสูตร (ไม่มีบิล): ${metadata.menu_name || ''}`;
         default:
             return actionType.replace(/_/g, ' ').toUpperCase();
     }
