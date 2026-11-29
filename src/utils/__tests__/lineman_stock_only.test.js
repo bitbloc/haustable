@@ -107,13 +107,19 @@ describe('LINE MAN predicate', () => {
         expect(isLinemanBooking(lmOpen())).toBe(true);
         expect(isLinemanBooking(lmClosed())).toBe(true);
         expect(isLinemanBooking({ source: 'pos', payment_method: 'lineman' })).toBe(true);
-        // a select without source / payment_method still finds it by the remark tag or contact
+        // a select without source / payment_method still finds it by the remark tag
         expect(isLinemanBooking({ staff_remark: 'LINE MAN 55 [LINEMAN_POS] (Offline Sync)' })).toBe(true);
-        expect(isLinemanBooking({ pickup_contact_name: 'LINE MAN' })).toBe(true);
     });
 
-    it('mirrors getOrderOrigin and leaves normal bills alone', () => {
-        expect(isLinemanBooking({ customer_name: 'LM-77' })).toBe(true);
+    it('never matches a normal bill that only mentions LINE MAN in a note or name', () => {
+        // these decide ฿0 pricing and tax numbering, so loose text matches are not enough
+        expect(isLinemanBooking({ source: 'pos', booking_type: 'pickup', customer_note: 'lineman rider picks up' })).toBe(false);
+        expect(isLinemanBooking({ source: 'pos', staff_remark: 'Walk-in Pick-up lineman' })).toBe(false);
+        expect(isLinemanBooking({ source: 'pos', pickup_contact_name: 'LINE MAN' })).toBe(false);
+        expect(isLinemanBooking({ source: 'pos', customer_name: 'LM-77' })).toBe(false);
+    });
+
+    it('leaves normal bills alone', () => {
         expect(isLinemanBooking(cashBill())).toBe(false);
         expect(isLinemanBooking(takeaway())).toBe(false);
         expect(isLinemanBooking(null)).toBe(false);

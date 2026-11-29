@@ -23,24 +23,19 @@ export const LINEMAN_CODE_MAX = 16;
 const lower = (v) => String(v || '').toLowerCase();
 
 /**
- * True for a LINE MAN bill. Same signals as getOrderOrigin in AdminBookings.jsx, plus the
- * payment method this feature writes when a bill is closed.
+ * True for a LINE MAN bill, by the explicit markers this feature writes only: source
+ * 'lineman', payment_method 'lineman', or the [LINEMAN_POS] tag in staff_remark.
+ *
+ * Deliberately stricter than getOrderOrigin (AdminBookings.jsx), which also matches any note
+ * or name that mentions "lineman": this predicate decides whether a bill's lines are saved at
+ * ฿0 and whether it leaves the shop's figures and tax numbering, so a normal bill whose note
+ * happens to say "lineman" must never match.
  */
 export function isLinemanBooking(b) {
     if (!b || typeof b !== 'object') return false;
-    const source = lower(b.source);
-    const payment = lower(b.payment_method);
-    const remark = lower(b.staff_remark);
-    const note = lower(b.customer_note);
-    const contact = lower(b.pickup_contact_name).trim();
-    const name = lower(b.customer_name || b.pickup_contact_name || b.profiles?.display_name);
-    return source === LINEMAN_SOURCE
-        || payment === LINEMAN_PAYMENT_METHOD
-        || remark.includes('lineman')
-        || note.includes('lineman')
-        || name.includes('line man')
-        || name.startsWith('lm-')
-        || contact.startsWith('line man');
+    return lower(b.source) === LINEMAN_SOURCE
+        || lower(b.payment_method) === LINEMAN_PAYMENT_METHOD
+        || lower(b.staff_remark).includes(LINEMAN_POS_TAG.toLowerCase());
 }
 
 /** Bills that belong in the shop's own figures (bill counts, average ticket, cost %, visits). */

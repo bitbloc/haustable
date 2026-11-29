@@ -270,18 +270,14 @@ async function sendTelegramCard(
 
 // LINE MAN bills are keyed at the POS only to deduct stock (price 0, owner decision 2026-11-29).
 // They are not shop sales: no bill message, and they never count in a summary. Same signals as
-// isLinemanBooking in src/utils/linemanHelper.js.
+// isLinemanBooking in src/utils/linemanHelper.js: explicit markers only, so a normal bill whose
+// note mentions "lineman" is never dropped from the summary.
 function isLinemanBill(b: any): boolean {
   if (!b) return false
   const low = (v: unknown) => String(v || '').toLowerCase()
-  const name = low(b.customer_name || b.pickup_contact_name)
   return low(b.source) === 'lineman'
     || low(b.payment_method) === 'lineman'
-    || low(b.staff_remark).includes('lineman')
-    || low(b.customer_note).includes('lineman')
-    || name.includes('line man')
-    || name.startsWith('lm-')
-    || low(b.pickup_contact_name).trim().startsWith('line man')
+    || low(b.staff_remark).includes('[lineman_pos]')
 }
 
 async function loadBooking(id: string | number) {
