@@ -155,6 +155,36 @@ export function findLinemanDuplicate(bookings, code, now = new Date()) {
     }) || null;
 }
 
+/** Where a LINE MAN bill stands, for the "keyed today" list: open | closed | void. */
+export function linemanBillState(b) {
+    const s = lower(b?.status);
+    if (['void', 'cancelled', 'no_show'].includes(s)) return 'void';
+    if (['completed', 'paid'].includes(s) || lower(b?.payment_method) === LINEMAN_PAYMENT_METHOD) return 'closed';
+    return 'open';
+}
+
+export const LINEMAN_STATE_LABEL = Object.freeze({ open: 'ยังเปิดอยู่', closed: 'ปิดบิลแล้ว', void: 'ยกเลิก' });
+
+/**
+ * LINE MAN bills of the shop day `now` belongs to (05:00 cut), newest first, one row per bill:
+ * { id, code, at, state }. `bookings` may hold the same bill twice (POS cache, then the
+ * database): the later copy wins, so pass the fresher source last.
+ */
+export function linemanBillsToday(bookings, now = new Date()) {
+    if (!Array.isArray(bookings)) return [];
+    const today = shopDayOf(now);
+    const byId = new Map();
+    for (const b of bookings) {
+        if (!b || !isLinemanBooking(b)) continue;
+        const at = new Date(b.booking_time || b.created_at || 0);
+        if (Number.isNaN(at.getTime()) || shopDayOf(at) !== today) continue;
+        byId.set(String(b.id), b);
+    }
+    return [...byId.values()]
+        .map(b => ({ id: b.id, code: getLinemanCode(b), at: b.booking_time || b.created_at, state: linemanBillState(b) }))
+        .sort((x, y) => new Date(y.at) - new Date(x.at));
+}
+
 /** Start of the shop day that `now` belongs to, minus a margin, for a database query. */
 export function linemanDuplicateQueryFrom(now = new Date()) {
     return new Date(now.getTime() - 30 * 60 * 60 * 1000).toISOString();

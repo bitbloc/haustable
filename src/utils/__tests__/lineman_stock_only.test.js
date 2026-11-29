@@ -74,6 +74,7 @@ import {
     isLinemanBooking, isShopSalesBooking, needsPrintedSlip, isStaffKeyedLinemanBooking,
     priceLinemanLine, priceLinesForBill, normalizeLinemanCode, linemanCodeKey, getLinemanCode,
     linemanContactName, linemanStaffRemark, linemanCloseRemark, findLinemanDuplicate,
+    linemanBillsToday, linemanBillState, LINEMAN_STATE_LABEL,
     LINEMAN_ITEM_CHANNEL
 } from '../linemanHelper';
 import { calculateShiftMetrics } from '../shiftHelper';
@@ -412,5 +413,37 @@ describe('Stock parity at the JS level: a LINE MAN line deducts like a pick-up l
         expect(isTakeawayLikeSql(null, lmRow.channel)).toBe(true);
         expect({ menu: lmRow.menu_item_id, qty: lmRow.quantity, choices: lmRow.selected_options.map(o => o.choice_id) })
             .toEqual({ menu: pickupRow.menu_item_id, qty: pickupRow.quantity, choices: pickupRow.selected_options.map(o => o.choice_id) });
+    });
+});
+
+describe('LINE MAN bills keyed today (shown in the LINE MAN entry window)', () => {
+    // 2026-11-29 06:00 Bangkok = 2026-11-28T23:00Z
+    const now = new Date('2026-11-28T23:00:00Z');
+
+    it('lists this shop day only, newest first, with code and state', () => {
+        const a = lmClosed({ id: 'a', booking_time: '2026-11-28T22:10:00Z' });                     // 05:10, closed
+        const b = lmOpen({ id: 'b', pickup_contact_name: 'LINE MAN LM-77', customer_note: 'LINE MAN LM-77', staff_remark: 'LINE MAN LM-77 [LINEMAN_POS]', booking_time: '2026-11-28T22:50:00Z' }); // 05:50, open
+        const yesterday = lmClosed({ id: 'y', booking_time: '2026-11-28T21:30:00Z' });            // 04:30, previous shop day
+        const voided = lmOpen({ id: 'v', status: 'void', booking_time: '2026-11-28T22:20:00Z' });
+        const list = linemanBillsToday([a, b, yesterday, voided, cashBill({ booking_time: '2026-11-28T22:40:00Z' })], now);
+        expect(list.map(x => x.id)).toEqual(['b', 'v', 'a']);
+        expect(list.map(x => x.code)).toEqual(['LM-77', 'LM-1234', 'LM-1234']);
+        expect(list.map(x => x.state)).toEqual(['open', 'void', 'closed']);
+        expect(LINEMAN_STATE_LABEL.open).toBe('ยังเปิดอยู่');
+    });
+
+    it('the same bill from the cache and the database appears once, the later copy wins', () => {
+        const cached = lmOpen({ id: 'x', booking_time: '2026-11-28T22:30:00Z' });
+        const fromDb = lmClosed({ id: 'x', booking_time: '2026-11-28T22:30:00Z' });
+        const list = linemanBillsToday([cached, fromDb], now);
+        expect(list).toHaveLength(1);
+        expect(list[0].state).toBe('closed');
+    });
+
+    it('state: completed or paid by LINE MAN is closed, void/cancelled is void, else open', () => {
+        expect(linemanBillState(lmClosed())).toBe('closed');
+        expect(linemanBillState(lmOpen({ status: 'cancelled' }))).toBe('void');
+        expect(linemanBillState(lmOpen())).toBe('open');
+        expect(linemanBillsToday(null, now)).toEqual([]);
     });
 });

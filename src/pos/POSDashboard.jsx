@@ -65,7 +65,7 @@ import {
     playSystemAlertSound as playSystemAlertSoundUtil
 } from '../utils/audioHelper';
 import { useWakeLock } from '../hooks/useWakeLock';
-import { needsPrintedSlip, isLinemanBooking, isStaffKeyedLinemanBooking, linemanContactName, linemanBillTitle, normalizeLinemanCode, linemanCodeKey, findLinemanDuplicate, linemanDuplicateQueryFrom, priceLinemanLine, LINEMAN_SOURCE } from '../utils/linemanHelper';
+import { needsPrintedSlip, isLinemanBooking, isStaffKeyedLinemanBooking, linemanContactName, linemanBillTitle, normalizeLinemanCode, linemanCodeKey, findLinemanDuplicate, linemanDuplicateQueryFrom, priceLinemanLine, LINEMAN_SOURCE, linemanBillsToday, LINEMAN_STATE_LABEL } from '../utils/linemanHelper';
 import { Users, Lock, Key, Plus, Minus, LogIn, LogOut, Printer, X, Search, Coins, Check, ReceiptText, AlertCircle, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
 
 // Clearing a table voids its live sessions (incl. pending QR walk-ins) but never an unseated
@@ -3010,6 +3010,8 @@ export default function POSDashboard() {
     const [linemanCodeInput, setLinemanCodeInput] = useState('');
     const [linemanDuplicate, setLinemanDuplicate] = useState(null); // { key, booking } after the first press
     const [isCheckingLineman, setIsCheckingLineman] = useState(false);
+    const [linemanCodeMissing, setLinemanCodeMissing] = useState(false);
+    const [linemanToday, setLinemanToday] = useState({ loading: false, bills: [] }); // this shop day's LINE MAN bills
 
     const handleSelectTable = useCallback(async (table) => {
         if (!table) return;
@@ -3359,15 +3361,9 @@ export default function POSDashboard() {
         setView('menu');
     }, [pickupNoteInput]);
 
-    const handleNewLinemanOrder = useCallback(() => {
-        setLinemanCodeInput('');
-        setLinemanDuplicate(null);
-        setShowLinemanModal(true);
-    }, []);
-
-    // Same code already keyed in this shop day (05:00 cut)? Reads only; never blocks.
-    const findSameDayLinemanBill = async (code) => {
-        const now = new Date();
+    // LINE MAN bills this device knows (POS cache) plus, when online, those in the database since
+    // shortly before this shop day. Database rows come last so they win over cached copies.
+    const loadLinemanCandidates = async (now = new Date()) => {
         let candidates = posCache.getBookings() || [];
         if (isOnline()) {
             try {
@@ -3379,35 +3375,59 @@ export default function POSDashboard() {
                     .limit(300);
                 if (!error && Array.isArray(data)) candidates = [...candidates, ...data];
             } catch (e) {
-                console.warn('[LINE MAN] duplicate check skipped:', e);
+                console.warn('[LINE MAN] today list read skipped:', e);
             }
         }
-        return findLinemanDuplicate(candidates, code, now);
+        return candidates;
+    };
+
+    const handleNewLinemanOrder = useCallback(() => {
+        setLinemanCodeInput('');
+        setLinemanDuplicate(null);
+        setLinemanCodeMissing(false);
+        setLinemanToday({ loading: true, bills: [] });
+        setShowLinemanModal(true);
+        // Show what was already keyed today, so staff can see an order is in before keying it again
+        const now = new Date();
+        loadLinemanCandidates(now)
+            .then(list => setLinemanToday({ loading: false, bills: linemanBillsToday(list, now) }))
+            .catch(() => setLinemanToday({ loading: false, bills: [] }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Same code already keyed in this shop day (05:00 cut)? Reads only; never blocks.
+    const findSameDayLinemanBill = async (code) => {
+        const now = new Date();
+        return findLinemanDuplicate(await loadLinemanCandidates(now), code, now);
     };
 
     const confirmNewLinemanOrder = async () => {
         if (isCheckingLineman) return;
         const code = normalizeLinemanCode(linemanCodeInput);
-        if (code) {
-            const key = linemanCodeKey(code);
-            // Second press on the same code after the warning goes ahead: a warning, never a block
-            if (linemanDuplicate?.key !== key) {
-                setIsCheckingLineman(true);
-                let dup = null;
-                try {
-                    dup = await findSameDayLinemanBill(code);
-                } finally {
-                    setIsCheckingLineman(false);
-                }
-                if (dup) {
-                    setLinemanDuplicate({ key, booking: dup });
-                    return;
-                }
+        // The code is required: without it the same-order check cannot work
+        if (!code) {
+            setLinemanCodeMissing(true);
+            return;
+        }
+        const key = linemanCodeKey(code);
+        // Second press on the same code after the warning goes ahead: a warning, never a block
+        if (linemanDuplicate?.key !== key) {
+            setIsCheckingLineman(true);
+            let dup = null;
+            try {
+                dup = await findSameDayLinemanBill(code);
+            } finally {
+                setIsCheckingLineman(false);
+            }
+            if (dup) {
+                setLinemanDuplicate({ key, booking: dup });
+                return;
             }
         }
         setShowLinemanModal(false);
         setLinemanCodeInput('');
         setLinemanDuplicate(null);
+        setLinemanCodeMissing(false);
         setSelectedTable(null);
         localStorage.removeItem('pos_active_table_id');
         setActiveBooking(null);
@@ -5779,7 +5799,7 @@ export default function POSDashboard() {
                 </div>
             )}
 
-            {/* LINE MAN order entry: code is optional; same code in this shop day warns once, never blocks */}
+            {/* LINE MAN order entry: code required; same code in this shop day warns once, never blocks; today's bills listed */}
             {/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */}
             {showLinemanModal && (
                 <div className="fixed inset-0 bg-[var(--color-ink)]/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="lineman-entry-title">
@@ -5790,7 +5810,7 @@ export default function POSDashboard() {
                         </div>
                         <div className="px-6 py-6 space-y-2">
                             <label htmlFor="lineman-code-input" className="block text-base leading-[1.6] font-semibold">
-                                รหัสออเดอร์ LINE MAN <span className="font-normal text-[var(--color-neutral)]">(ไม่บังคับ)</span>
+                                รหัสออเดอร์ LINE MAN
                             </label>
                             <input
                                 id="lineman-code-input"
@@ -5803,16 +5823,25 @@ export default function POSDashboard() {
                                 onChange={(e) => {
                                     setLinemanCodeInput(e.target.value);
                                     if (linemanDuplicate) setLinemanDuplicate(null);
+                                    if (linemanCodeMissing) setLinemanCodeMissing(false);
                                 }}
+                                aria-invalid={linemanCodeMissing || undefined}
+                                aria-describedby={linemanCodeMissing ? 'lineman-code-error' : undefined}
                                 onKeyDown={(e) => {
                                     if (e.key === 'Enter') confirmNewLinemanOrder();
                                 }}
                                 className="w-full min-h-[56px] bg-[var(--color-paper)] border border-[var(--color-rule)] px-4 font-mono text-lg uppercase text-[var(--color-ink)] outline-none focus:border-[var(--color-plum)] focus:ring-2 focus:ring-[var(--color-plum)]/30"
                                 autoFocus
                             />
-                            <p className="text-base leading-[1.6] text-[var(--color-neutral)]">
-                                รายการบันทึกราคา ฿0 เพื่อตัดสต๊อก <span className="whitespace-nowrap">ไม่พิมพ์ใบครัวหรือใบบาร์</span>
-                            </p>
+                            {linemanCodeMissing ? (
+                                <p id="lineman-code-error" className="text-base leading-[1.6] font-semibold text-[var(--color-plum)]" role="alert">
+                                    ใส่รหัสจากแอป LINE MAN ก่อน ระบบใช้รหัสนี้กันคีย์ซ้ำ
+                                </p>
+                            ) : (
+                                <p className="text-base leading-[1.6] text-[var(--color-neutral)]">
+                                    รายการบันทึกราคา ฿0 เพื่อตัดสต๊อก <span className="whitespace-nowrap">ไม่พิมพ์ใบครัวหรือใบบาร์</span>
+                                </p>
+                            )}
                             {linemanDuplicate && (
                                 <div className="border border-[var(--color-plum)] bg-[var(--color-plum-pale)] px-4 py-3 text-base leading-[1.6] text-[var(--color-plum)]" role="alert">
                                     <p className="font-semibold">
@@ -5821,6 +5850,31 @@ export default function POSDashboard() {
                                     </p>
                                     <p>กดเปิดบิลอีกครั้งถ้าเป็นออเดอร์ใหม่จริง</p>
                                 </div>
+                            )}
+                        </div>
+                        <div className="border-t border-[var(--color-rule)] px-6 py-4">
+                            <p className="text-base leading-[1.6] font-semibold">
+                                {linemanToday.loading
+                                    ? 'กำลังโหลดบิลวันนี้'
+                                    : linemanToday.bills.length
+                                        ? `วันนี้คีย์แล้ว ${linemanToday.bills.length} ใบ`
+                                        : 'วันนี้ยังไม่มีบิล LINE MAN'}
+                            </p>
+                            {!linemanToday.loading && linemanToday.bills.length > 0 && (
+                                <ul className="mt-2 divide-y divide-[var(--color-rule)] border-y border-[var(--color-rule)]">
+                                    {linemanToday.bills.slice(0, 6).map(bill => (
+                                        <li key={bill.id} className="grid grid-cols-[1fr_auto_auto] items-baseline gap-x-4 py-2 text-base leading-[1.6]">
+                                            <span className="font-mono uppercase truncate">{bill.code || 'ไม่มีรหัส'}</span>
+                                            <span className="font-mono text-[var(--color-neutral)]">{formatPosDateTime(bill.at).timeLabel}</span>
+                                            <span className={bill.state === 'open' ? 'font-semibold text-[var(--color-plum)]' : 'text-[var(--color-neutral)]'}>
+                                                {LINEMAN_STATE_LABEL[bill.state]}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {!linemanToday.loading && linemanToday.bills.length > 6 && (
+                                <p className="mt-2 text-base leading-[1.6] text-[var(--color-neutral)]">และอีก {linemanToday.bills.length - 6} ใบ ดูได้ในรายการบิล</p>
                             )}
                         </div>
                         <div className="grid grid-cols-2 border-t border-[var(--color-rule)]">
