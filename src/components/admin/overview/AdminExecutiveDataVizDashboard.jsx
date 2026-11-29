@@ -1,6 +1,7 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · macrostructure: Bento Workbench · theme: Atelier (Thai Modern OKLCH) */
 import React, { useState, useMemo } from 'react'
 import { getThaiDate, formatThaiDateOnly, formatThaiTimeOnly } from '../../../utils/timeUtils'
+import { isLinemanBooking } from '../../../utils/linemanHelper'
 
 const OPERATING_HOURS = [11, 13, 15, 17, 19, 21, 23]
 
@@ -82,6 +83,7 @@ export default function AdminExecutiveDataVizDashboard({
 
         bookings.forEach(b => {
             if (['cancelled', 'void'].includes(b.status)) return
+            if (isLinemanBooking(b)) return
             const h = getBangkokHour(b.booking_time || b.created_at)
             if (h >= 11 && h <= 23 && hourMap[h]) {
                 const amt = Number(b.total_amount || b.total_price || 0)

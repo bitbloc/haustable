@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabaseClient';
 import { parseTableTransferInfo } from '../utils/tableTransferHelper';
 import { getBookingPaymentBreakdown } from '../utils/shiftHelper';
 import { getBookingSplitRounds } from '../utils/splitPaymentHelper';
+import { isLinemanBooking, LINEMAN_NOTE_TH } from '../utils/linemanHelper';
 // Loaded only when staff open "issue / print tax invoice". They pull in the PDF library (~680 KB),
 // which otherwise had to be parsed every time REPORTS, CRM or a bill opened on the Sunmi.
 const TaxInvoiceModal = lazy(() => import('../components/admin/tax/TaxInvoiceModal'));
@@ -515,7 +516,10 @@ function POSBillDetailsContent({ booking: initialBooking, onClose }) {
                 
                 {/* Footer */}
                 <div className="p-4 bg-white border-t border-[#D1D1CD] shrink-0 flex items-center gap-2">
-                    {existingInvoice ? (
+                    {isLinemanBooking(booking) ? (
+                        /* LINE MAN: stock-only bill, never a receipt or tax invoice */
+                        <p className="flex-1 text-base leading-[1.6] text-[var(--color-plum)]">LINE MAN · {LINEMAN_NOTE_TH}</p>
+                    ) : existingInvoice ? (
                         <div className="flex-1 flex items-center gap-2">
                             <button 
                                 type="button"

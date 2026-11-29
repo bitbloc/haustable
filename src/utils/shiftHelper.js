@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { addToOfflineQueue } from './offlineHelper';
 import { SPLIT_ROUNDS_TAG_RE } from './splitPaymentHelper';
+import { isShopSalesBooking } from './linemanHelper';
 
 const CURRENT_SHIFT_KEY = 'pos_current_shift';
 const SHIFT_HISTORY_KEY = 'pos_shift_history';
@@ -205,7 +206,8 @@ export function calculateShiftMetrics(shift, bookingsData = []) {
         };
     }
 
-    const completed = (bookingsData || []).filter(b => b && (b.status === 'completed' || b.status === 'paid' || b.status === 'success'));
+    // LINE MAN bills (฿0, stock only) are not shop sales: they never count as bills or online orders
+    const completed = (bookingsData || []).filter(b => b && (b.status === 'completed' || b.status === 'paid' || b.status === 'success') && isShopSalesBooking(b));
     let cashSales = 0;
     let qrSales = 0;
     let creditSales = 0;

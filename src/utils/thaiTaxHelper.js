@@ -1,3 +1,4 @@
+import { isLinemanBooking } from './linemanHelper';
 /**
  * Thai Tax & Invoicing Helper Utilities
  * Compliant with Thai Revenue Department (กรมสรรพากร) standards.
@@ -237,7 +238,8 @@ export function bangkokYearStartIso(year) {
  * only bills that were paid and closed. Open tables, pending reservations and voids are not sales.
  */
 export function isTaxableSale(booking) {
-    return String(booking?.status || '').toLowerCase() === 'completed';
+    // LINE MAN bills are stock-only (owner decision): never a sale, never a bill number or tax invoice
+    return String(booking?.status || '').toLowerCase() === 'completed' && !isLinemanBooking(booking);
 }
 
 /** Amount of a POS bill as charged to the customer. */

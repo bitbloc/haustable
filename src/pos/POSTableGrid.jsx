@@ -79,7 +79,7 @@ const formatUpcomingResTime = (timeStr) => {
 };
 
 
-const POSTableGrid = memo(function POSTableGrid({ onSelectTable, onNewWalkInPickup, hasPendingOrders, refreshKey, onOpenNotifDrawer, unreadNotifCount, activeTableId = null, activeBooking = null }) {
+const POSTableGrid = memo(function POSTableGrid({ onSelectTable, onNewWalkInPickup, onNewLinemanOrder, hasPendingOrders, refreshKey, onOpenNotifDrawer, unreadNotifCount, activeTableId = null, activeBooking = null }) {
     const [tables, setTables] = useState([]);
     const [loading, setLoading] = useState(true);
     const [floorplanUrl, setFloorplanUrl] = useState(null);
@@ -744,6 +744,16 @@ const POSTableGrid = memo(function POSTableGrid({ onSelectTable, onNewWalkInPick
                             className="min-h-[38px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-md transition-[background-color,transform] duration-150 cursor-pointer touch-manipulation bg-[var(--color-ink)] hover:bg-[var(--color-accent)] text-[var(--color-paper)] font-mono text-xs font-bold uppercase tracking-wider shadow-xs active:scale-95"
                         >
                             + ออเดอร์กลับบ้าน
+                        </button>
+                    )}
+                    {onNewLinemanOrder && (
+                        <button
+                            type="button"
+                            onClick={onNewLinemanOrder}
+                            title="คีย์ออเดอร์ LINE MAN เพื่อตัดสต๊อกเท่านั้น (ไม่นับยอดร้าน ไม่พิมพ์ใบครัว)"
+                            className="min-h-[38px] flex items-center px-3.5 py-1.5 rounded-md transition-[background-color,transform] duration-150 cursor-pointer touch-manipulation bg-plum hover:bg-plum-2 text-cream font-mono text-xs font-bold uppercase tracking-wider shadow-xs active:scale-95"
+                        >
+                            + LINE MAN
                         </button>
                     )}
                     <div className="flex bg-[var(--color-paper)] p-1 rounded-md border border-[var(--color-rule)] shrink-0 font-mono text-xs font-bold uppercase tracking-wider touch-manipulation">

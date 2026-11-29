@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabaseClient';
 import { getBookingPaymentBreakdown } from './shiftHelper';
 import { parseTableTransferInfo } from './tableTransferHelper';
 import { getBookingSplitRounds } from './splitPaymentHelper';
+import { needsPrintedSlip, isShopSalesBooking } from './linemanHelper';
 
 let cachedPrinterConfig = null;
 let printerConfigChannel = null;
@@ -2205,9 +2206,13 @@ export function compileShiftReportData(shift = {}, bookingsData = [], categories
 
     const isSaleItem = (item) => item && item.status !== 'void' && item.status !== 'cancelled';
 
-    const completedBookings = bookingsData.filter(b => b && (b.status === 'completed' || b.status === 'paid' || b.status === 'success'));
-    const voidBookings = bookingsData.filter(b => b && (b.status === 'void'));
-    const cancelledBookings = bookingsData.filter(b => b && (b.status === 'cancelled'));
+    // Shop figures leave LINE MAN bills out (฿0, stock only). allCompletedBookings is kept only for the
+    // existing LINE MAN channel counter below, which stays as it was.
+    const allCompletedBookings = bookingsData.filter(b => b && (b.status === 'completed' || b.status === 'paid' || b.status === 'success'));
+    const completedBookings = allCompletedBookings.filter(isShopSalesBooking);
+    const shopBookingsData = bookingsData.filter(b => b && isShopSalesBooking(b));
+    const voidBookings = shopBookingsData.filter(b => b.status === 'void');
+    const cancelledBookings = shopBookingsData.filter(b => b.status === 'cancelled');
 
     // 1. Category & Top Items Sales
     const categorySalesMap = {};
@@ -2340,7 +2345,7 @@ export function compileShiftReportData(shift = {}, bookingsData = [], categories
     let walkinCount = 0;
     let walkinAmount = 0;
 
-    completedBookings.forEach(b => {
+    allCompletedBookings.forEach(b => {
         const amt = getEffectiveBillAmount(b);
         const remark = (b.staff_remark || '').toLowerCase();
         const note = (b.customer_note || '').toLowerCase();
@@ -2348,7 +2353,7 @@ export function compileShiftReportData(shift = {}, bookingsData = [], categories
         if (remark.includes('lineman') || remark.includes('line man') || note.includes('lineman') || note.includes('line man')) {
             linemanCount++;
             linemanAmount += amt;
-        } else {
+        } else if (isShopSalesBooking(b)) {
             walkinCount++;
             walkinAmount += amt;
         }
@@ -2363,7 +2368,7 @@ export function compileShiftReportData(shift = {}, bookingsData = [], categories
     let cancelItemCount = 0;
     let cancelItemAmount = 0;
 
-    bookingsData.forEach(b => {
+    shopBookingsData.forEach(b => {
         (b.order_items || []).forEach(item => {
             if (item.status === 'void') {
                 const q = Number(item.quantity) || 0;
@@ -3177,6 +3182,12 @@ export async function printKitchenStations(booking, optionMap = {}, { printerTyp
     const orderItems = booking?.order_items || [];
     if (orderItems.length === 0) return outcome;
 
+    // LINE MAN: the kitchen gets the order from LINE MAN's own device, so no slip is printed.
+    // Report the lines as handled, so every caller marks them printed and no poller retries them.
+    if (!needsPrintedSlip(booking)) {
+        return { ...outcome, printedAny: true, printedItems: [...orderItems], skipped: 'lineman' };
+    }
+
     if (printerType !== 'sunmi' && printerType !== 'rawbt' && printerType !== 'bluetooth') {
         outcome.failedItems = [...orderItems];
         return outcome;
@@ -3404,6 +3415,8 @@ export function prewarmPrintOptionMap() {
 
 export async function silentPrintSlip(booking, slipType = 'receipt', optionMap = {}, result = null) {
     if (!booking) return false;
+    // LINE MAN prints nothing (no kitchen, bar or customer slip); true = done, so no manual fallback opens
+    if (!needsPrintedSlip(booking)) return true;
     try {
         if (Object.keys(optionMap).length === 0) {
             optionMap = await getCachedOptionMap();

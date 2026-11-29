@@ -65,6 +65,7 @@ import {
     playSystemAlertSound as playSystemAlertSoundUtil
 } from '../utils/audioHelper';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { needsPrintedSlip, isLinemanBooking, isStaffKeyedLinemanBooking, linemanContactName, linemanBillTitle, normalizeLinemanCode, linemanCodeKey, findLinemanDuplicate, linemanDuplicateQueryFrom, priceLinemanLine, LINEMAN_SOURCE } from '../utils/linemanHelper';
 import { Users, Lock, Key, Plus, Minus, LogIn, LogOut, Printer, X, Search, Coins, Check, ReceiptText, AlertCircle, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
 
 // Clearing a table voids its live sessions (incl. pending QR walk-ins) but never an unseated
@@ -1052,6 +1053,16 @@ export default function POSDashboard() {
                 remarkStr.includes('lineman');
 
             if (!isTableQrOrder && !isOnlineTableReservation && !isOnlinePickupOrDelivery) return;
+
+            // LINE MAN: no slip ever. Flag its lines printed so no device or heartbeat picks them up again.
+            if (!needsPrintedSlip(fullBooking)) {
+                const lineIds = fullBooking.order_items.map(i => i.id).filter(Boolean);
+                if (lineIds.length > 0) {
+                    addLocallyPrintedIds(bookingId, lineIds);
+                    markItemsPrinted(lineIds.filter(id => !fullBooking.order_items.find(i => i.id === id && isDbPrinted(i))));
+                }
+                return;
+            }
 
             // Advance online table reservations must NOT auto-seat or auto-print until the guest is actually seated!
             if (isOnlineTableReservation && fullBooking.status !== 'seated') {
@@ -2208,7 +2219,7 @@ export default function POSDashboard() {
                         );
 
                         // In-store walk-in pickup or walk-in table created right here at POS: do not fire online toast or modal
-                        if (isLocalStaffSubmission || isWalkInPickup || isExplicitInHouse) {
+                        if (isLocalStaffSubmission || isWalkInPickup || isExplicitInHouse || isStaffKeyedLinemanBooking(newRow)) {
                             return;
                         }
 
@@ -2522,7 +2533,8 @@ export default function POSDashboard() {
                                 const isWalkInPickup = bData.booking_type === 'pickup' && isExplicitInHouse;
 
                                 // Strictly suppress notifications ONLY if confirmed in-house cashier submission on this terminal or inactive states.
-                                if ((isExplicitInHouse && isLocalStaffSubmission) || isWalkInPickup || bData.status === 'completed' || bData.status === 'cancelled' || bData.status === 'void') {
+                                // A LINE MAN bill is keyed by staff and prints nothing, so its lines never alert either.
+                                if ((isExplicitInHouse && isLocalStaffSubmission) || isWalkInPickup || isLinemanBooking(bData) || bData.status === 'completed' || bData.status === 'cancelled' || bData.status === 'void') {
                                     return;
                                 }
 
@@ -2657,6 +2669,7 @@ export default function POSDashboard() {
             processingQrPrintRef.current.add(lockedBookingId);
             localStaffSubmittedBookingsRef.current.set(String(lockedBookingId), Date.now());
         }
+        const isLinemanBill = Boolean(currentOrder?.lineman) || isLinemanBooking(activeBooking);
         try {
             if (currentOrder.items.length === 0 && !activeBooking) {
                 toast.error("No items in order to print");
@@ -2672,7 +2685,9 @@ export default function POSDashboard() {
                 const pickupNote = currentOrder.customer || 'ออเดอร์กลับบ้าน';
                 const newBooking = selectedTable 
                     ? await createWalkIn(selectedTable, null, memberIdToPass)
-                    : await createWalkInPickup(pickupNote, memberIdToPass);
+                    : (currentOrder?.lineman
+                        ? await createWalkInPickup(linemanContactName(currentOrder.lineman.code), null, { lineman: currentOrder.lineman })
+                        : await createWalkInPickup(pickupNote, memberIdToPass));
                 if (!newBooking) return;
                 bookingId = newBooking.id;
                 currentBooking = newBooking;
@@ -2686,8 +2701,8 @@ export default function POSDashboard() {
                 localStaffSubmittedBookingsRef.current.set(String(bookingId), Date.now());
             }
 
-            // Attach CRM member if attached in local draft state
-            const memberToAttach = attachedMemberCrm || activeBooking?.profiles;
+            // Attach CRM member if attached in local draft state (never on a LINE MAN bill: no points, no visits)
+            const memberToAttach = isLinemanBill ? null : (attachedMemberCrm || activeBooking?.profiles);
             if (memberToAttach?.id && bookingId && (!currentBooking?.user_id || currentBooking.user_id !== memberToAttach.id)) {
                 await attachCustomerToBooking(bookingId, memberToAttach.id);
                 currentBooking = { ...currentBooking, user_id: memberToAttach.id, profiles: memberToAttach };
@@ -2697,7 +2712,7 @@ export default function POSDashboard() {
             const newItems = currentOrder.items.filter(i => !i.db_id);
             let newlyInsertedRows = [];
             if (newItems.length > 0) {
-                const result = await submitOrderItems(bookingId, newItems);
+                const result = await submitOrderItems(bookingId, newItems, { lineman: isLinemanBill });
                 if (!result) return;
                 if (typeof result === 'object' && result.bookingId) {
                     bookingId = result.bookingId;
@@ -2812,7 +2827,8 @@ export default function POSDashboard() {
                 if (type === 'kitchen' && newlyInsertedRows.length > 0) {
                     printBooking = { ...targetBooking, order_items: newlyInsertedRows };
                 }
-                openSlipOrSilentPrint(printBooking, type);
+                // LINE MAN prints nothing; its lines were flagged printed when saved (submitOrderItems)
+                if (!isLinemanBill) openSlipOrSilentPrint(printBooking, type);
 
                 const targetTableId = targetBooking?.table_id || selectedTable?.id;
                 if (targetTableId) {
@@ -2849,13 +2865,15 @@ export default function POSDashboard() {
                     // Reset CFD to idle screen
                     window.dispatchEvent(new CustomEvent('pos-cfd-broadcast', { detail: { type: 'IDLE', timestamp: Date.now() } }));
 
-                    toast.success("ส่งเข้าครัวสำเร็จ! ออเดอร์กลับบ้านถูกบันทึกลง 'Open Bills' เรียบร้อย");
+                    toast.success(isLinemanBill
+                        ? "บันทึกบิล LINE MAN แล้ว ตัดสต๊อก ไม่พิมพ์ใบครัว (อยู่ใน 'Open Bills')"
+                        : "ส่งเข้าครัวสำเร็จ! ออเดอร์กลับบ้านถูกบันทึกลง 'Open Bills' เรียบร้อย");
                 }
             }
         } catch (err) {
             console.error("Failed to send order to kitchen or print slip:", err);
             toast.error(`เกิดข้อผิดพลาด: ${err.message || 'ไม่สามารถส่งเข้าครัวได้'}`);
-            if (activeBooking || currentOrder?.items?.length > 0) {
+            if (!isLinemanBill && (activeBooking || currentOrder?.items?.length > 0)) {
                 const fallbackBooking = activeBooking || {
                     id: lockedBookingId || `local_${Date.now()}`,
                     tables_layout: selectedTable,
@@ -2941,7 +2959,7 @@ export default function POSDashboard() {
             localStorage.removeItem('pos_active_table_id');
         }
 
-        if (fullBooking.profiles) {
+        if (fullBooking.profiles && !isLinemanBooking(fullBooking)) {
             setAttachedMemberCrm(fullBooking.profiles);
         } else {
             setAttachedMemberCrm(null);
@@ -2953,7 +2971,8 @@ export default function POSDashboard() {
         const existingItems = (fullBooking.order_items || []).map(formatDbOrderItemToCart).filter(Boolean);
 
         const defaultWalkIns = ['walk-in guest', 'walk-in pick-up', 'walk-in customer', 'walk-in', 'walk-in customer (offline)', 'walk-in pick-up (offline)', 'anonymous user', 'walk-in-customer'];
-        const customerName = fullBooking.profiles?.display_name 
+        const customerName = (isLinemanBooking(fullBooking) ? linemanBillTitle(fullBooking) : null)
+            || fullBooking.profiles?.display_name 
             || (fullBooking.customer_name && !defaultWalkIns.includes(fullBooking.customer_name.toLowerCase().trim()) ? fullBooking.customer_name : null)
             || (fullBooking.pickup_contact_name && !defaultWalkIns.includes(fullBooking.pickup_contact_name.toLowerCase().trim()) ? fullBooking.pickup_contact_name : null)
             || (tableObj ? `Table ${tableObj.table_name}` : 'Walk-in Guest');
@@ -2972,7 +2991,7 @@ export default function POSDashboard() {
         }
     }, []);
 
-    const { getActiveBooking, createWalkIn, createWalkInPickup, completeCheckout, submitOrderItems, acceptOrder, attachCustomerToBooking, updateGuestCount, deleteOrderItem, updateOrderItemDbQty } = usePOSOrder();
+    const { getActiveBooking, createWalkIn, createWalkInPickup, completeCheckout, completeLinemanCheckout, submitOrderItems, acceptOrder, attachCustomerToBooking, updateGuestCount, deleteOrderItem, updateOrderItemDbQty } = usePOSOrder();
 
     const [openTableModalData, setOpenTableModalData] = useState(null);
     const [openTablePaxInput, setOpenTablePaxInput] = useState('2');
@@ -2985,6 +3004,12 @@ export default function POSDashboard() {
     // Walk-in Pickup Modal State
     const [showPickupModal, setShowPickupModal] = useState(false);
     const [pickupNoteInput, setPickupNoteInput] = useState('');
+
+    // LINE MAN order entry (stock and slips only, never shop sales)
+    const [showLinemanModal, setShowLinemanModal] = useState(false);
+    const [linemanCodeInput, setLinemanCodeInput] = useState('');
+    const [linemanDuplicate, setLinemanDuplicate] = useState(null); // { key, booking } after the first press
+    const [isCheckingLineman, setIsCheckingLineman] = useState(false);
 
     const handleSelectTable = useCallback(async (table) => {
         if (!table) return;
@@ -3334,6 +3359,69 @@ export default function POSDashboard() {
         setView('menu');
     }, [pickupNoteInput]);
 
+    const handleNewLinemanOrder = useCallback(() => {
+        setLinemanCodeInput('');
+        setLinemanDuplicate(null);
+        setShowLinemanModal(true);
+    }, []);
+
+    // Same code already keyed in this shop day (05:00 cut)? Reads only; never blocks.
+    const findSameDayLinemanBill = async (code) => {
+        const now = new Date();
+        let candidates = posCache.getBookings() || [];
+        if (isOnline()) {
+            try {
+                const { data, error } = await supabase
+                    .from('bookings')
+                    .select('id, status, source, payment_method, staff_remark, customer_note, pickup_contact_name, customer_name, booking_time, created_at')
+                    .eq('source', LINEMAN_SOURCE)
+                    .gte('booking_time', linemanDuplicateQueryFrom(now))
+                    .limit(300);
+                if (!error && Array.isArray(data)) candidates = [...candidates, ...data];
+            } catch (e) {
+                console.warn('[LINE MAN] duplicate check skipped:', e);
+            }
+        }
+        return findLinemanDuplicate(candidates, code, now);
+    };
+
+    const confirmNewLinemanOrder = async () => {
+        if (isCheckingLineman) return;
+        const code = normalizeLinemanCode(linemanCodeInput);
+        if (code) {
+            const key = linemanCodeKey(code);
+            // Second press on the same code after the warning goes ahead: a warning, never a block
+            if (linemanDuplicate?.key !== key) {
+                setIsCheckingLineman(true);
+                let dup = null;
+                try {
+                    dup = await findSameDayLinemanBill(code);
+                } finally {
+                    setIsCheckingLineman(false);
+                }
+                if (dup) {
+                    setLinemanDuplicate({ key, booking: dup });
+                    return;
+                }
+            }
+        }
+        setShowLinemanModal(false);
+        setLinemanCodeInput('');
+        setLinemanDuplicate(null);
+        setSelectedTable(null);
+        localStorage.removeItem('pos_active_table_id');
+        setActiveBooking(null);
+        if (activeBookingRef) activeBookingRef.current = null;
+        setAttachedMemberCrm(null);
+        setCurrentOrder({
+            items: [],
+            customer: linemanContactName(code),
+            table: null,
+            lineman: { code }
+        });
+        setView('menu');
+    };
+
     useEffect(() => {
         const autoSelectPending = async () => {
             setView('online_hub');
@@ -3386,8 +3474,10 @@ export default function POSDashboard() {
         }
     }, [activeBooking, currentOrder, selectedTable, view]);
 
-    const handleAddToOrder = useCallback((item) => {
+    const handleAddToOrder = useCallback((rawItem) => {
         setCurrentOrder(prev => {
+            // LINE MAN bill: every line at ฿0, options kept (their ingredients are deducted)
+            const item = (prev?.lineman || isLinemanBooking(activeBookingRef.current)) ? priceLinemanLine(rawItem) : rawItem;
             const currentItems = (prev && Array.isArray(prev.items)) ? prev.items : [];
             const addQty = item.quantity || item.qty || 1;
             const itemOpts = item.selected_options || item.optionsSummary || [];
@@ -3577,9 +3667,12 @@ export default function POSDashboard() {
                 if (!currentBookingId) {
                     const memberIdToPass = attachedMemberCrm?.id || resolvedBooking?.user_id || resolvedBooking?.profiles?.id || null;
                     const pickupNote = currentOrderRef.current?.customer || 'ออเดอร์กลับบ้าน';
+                    const draftLineman = currentOrderRef.current?.lineman || null;
                     const newBooking = selectedTable
                         ? await createWalkIn(selectedTable, null, memberIdToPass)
-                        : await createWalkInPickup(pickupNote, memberIdToPass);
+                        : (draftLineman
+                            ? await createWalkInPickup(linemanContactName(draftLineman.code), null, { lineman: draftLineman })
+                            : await createWalkInPickup(pickupNote, memberIdToPass));
                     if (newBooking) {
                         currentBookingId = newBooking.id;
                         resolvedBooking = newBooking;
@@ -3591,7 +3684,7 @@ export default function POSDashboard() {
                 if (currentBookingId) {
                     processingQrPrintRef.current.add(currentBookingId);
                     localStaffSubmittedBookingsRef.current.set(String(currentBookingId), Date.now());
-                    const result = await submitOrderItems(currentBookingId, [{ ...targetItem, quantity: nextQty }]);
+                    const result = await submitOrderItems(currentBookingId, [{ ...targetItem, quantity: nextQty }], { lineman: Boolean(currentOrderRef.current?.lineman) || isLinemanBooking(resolvedBooking) });
                     const insertedRows = (typeof result === 'object' && result?.insertedItems) ? result.insertedItems : [];
                     if (insertedRows.length > 0) {
                         const newDbRow = insertedRows[0];
@@ -3612,7 +3705,9 @@ export default function POSDashboard() {
         }
 
         // 3. Auto-print Kitchen / Bar notification slip for the confirmed +/- quantity change
-        if (options?.autoPrint) {
+        //    (never for LINE MAN: it prints no slips at all)
+        const isLinemanQtyChange = Boolean(currentOrderRef.current?.lineman) || isLinemanBooking(resolvedBooking) || isLinemanBooking(activeBookingRef.current);
+        if (options?.autoPrint && !isLinemanQtyChange) {
             const absDelta = Math.abs(delta);
             const actionTag = delta > 0 ? '[สั่งเพิ่ม]' : (nextQty === 0 ? '[ยกเลิกรายการ]' : '[ลดจำนวน]');
             const actionNote = delta > 0
@@ -3910,6 +4005,10 @@ export default function POSDashboard() {
     };
 
     const handleUpdateDiscount = useCallback(async (discountData) => {
+        if (currentOrderRef.current?.lineman || isLinemanBooking(activeBookingRef.current)) {
+            toast.error('บิล LINE MAN ใช้ส่วนลดไม่ได้');
+            return false;
+        }
         const { discountAmount, discountVal, discountType, promo } = discountData;
         const roundedDiscount = Math.round(discountAmount || 0);
 
@@ -4117,6 +4216,49 @@ export default function POSDashboard() {
             }
     };
 
+    // ปิดบิล LINE MAN: no payment modal, no receipt, no shift money. Lines must be sent to the kitchen first.
+    const handleCloseLinemanBill = async () => {
+        if (submittingOrderRef.current || isSubmittingOrder) return false;
+        const booking = activeBookingRef.current || activeBooking;
+        if (!booking?.id) {
+            toast.error('บันทึกรายการก่อน แล้วจึงปิดบิล LINE MAN');
+            return false;
+        }
+        if ((currentOrderRef.current?.items || []).some(i => !i.db_id)) {
+            toast.error('ยังมีรายการที่ยังไม่บันทึก กดบันทึกรายการก่อน');
+            return false;
+        }
+        submittingOrderRef.current = true;
+        setIsSubmittingOrder(true);
+        try {
+            const ok = await completeLinemanCheckout(booking.id, booking);
+            if (!ok) return false;
+
+            // Internal bill: the customer display just goes back to idle (no receipt, no ฿0 animation)
+            const cfdIdleDetail = { type: 'IDLE', timestamp: Date.now() };
+            window.dispatchEvent(new CustomEvent('pos-cfd-broadcast', { detail: cfdIdleDetail }));
+            try {
+                if (window.AndroidCfdBridge && typeof window.AndroidCfdBridge.sendCfdEvent === 'function') {
+                    window.AndroidCfdBridge.sendCfdEvent(JSON.stringify(cfdIdleDetail));
+                }
+            } catch (e) {}
+
+            localStorage.removeItem('pos_active_table_id');
+            setCurrentOrder({ items: [], customer: null, table: null });
+            setActiveBooking(null);
+            if (activeBookingRef) activeBookingRef.current = null;
+            setSelectedTable(null);
+            setAttachedMemberCrm(null);
+            setRefreshKey(prev => prev + 1);
+            triggerDebouncedRefresh();
+            setView('tables');
+            return true;
+        } finally {
+            submittingOrderRef.current = false;
+            setIsSubmittingOrder(false);
+        }
+    };
+
     const handleCheckout = async (
         paymentMethod, 
         includeTax, 
@@ -4132,6 +4274,10 @@ export default function POSDashboard() {
         changeDue = 0
     ) => {
         // Returns true only when the bill is really closed; the payment modal waits for this.
+        // A LINE MAN bill never takes a payment: it closes at ฿0 through its own action.
+        if (currentOrder?.lineman || isLinemanBooking(activeBooking)) {
+            return handleCloseLinemanBill();
+        }
         if (submittingOrderRef.current || isSubmittingOrder) return false;
         if (currentOrder.items.length === 0) return false;
         submittingOrderRef.current = true;
@@ -4844,6 +4990,10 @@ export default function POSDashboard() {
 
     // Returns true only when the round is saved; the split modal resets/advances only then.
     const handleExecuteSplitPayment = async (splitPayload) => {
+        if (isLinemanBooking(activeBooking) || currentOrder?.lineman) {
+            toast.error('บิล LINE MAN ไม่รับชำระเงิน ใช้ปุ่มปิดบิล LINE MAN');
+            return false;
+        }
         if (!activeBooking) {
             console.warn("[Split Payment] No active booking to settle");
             toast.error("ไม่พบบิลที่เปิดอยู่สำหรับแบ่งชำระ");
@@ -5118,6 +5268,8 @@ export default function POSDashboard() {
         return await printSplitQrSlip(activeBooking, splitDetails);
     };
 
+    const isLinemanContextNow = () => Boolean(currentOrderRef.current?.lineman) || isLinemanBooking(activeBookingRef.current);
+
     // Stable callback dispatcher ref so React.memo on POSLayout, POSTableGrid, and POSOrderPanel is never broken by inline arrow functions
     const dashboardActionsRef = useRef({});
     dashboardActionsRef.current = {
@@ -5156,6 +5308,8 @@ export default function POSDashboard() {
         },
         onBack: () => handleBackToTables(),
         onNewWalkInPickup: () => handleNewWalkInPickup(),
+        onNewLinemanOrder: () => handleNewLinemanOrder(),
+        onCloseLineman: () => handleCloseLinemanBill(),
         onOpenNotifDrawer: () => {
             setShowNotifDrawer(true);
             setUnreadNotifCount(0);
@@ -5163,13 +5317,13 @@ export default function POSDashboard() {
         onSelectOpenBill: (b) => handleSelectOpenBill(b),
         onOpenSlip: (booking, slipType) => openSlipOrSilentPrint(booking, slipType),
         onViewSlipImage: (url) => setViewSlipImageUrl(url),
-        onSelectCrmCustomer: (m) => handleSelectCrmCustomer(m),
+        onSelectCrmCustomer: (m) => (isLinemanContextNow() ? toast.error('บิล LINE MAN ไม่ผูกสมาชิก') : handleSelectCrmCustomer(m)),
         onUpdateQuantity: (id, delta, opts) => handleUpdateQuantity(id, delta, opts),
         onUpdateItemNote: (id, note) => handleUpdateItemNote(id, note),
         onClear: () => handleClearOrderOrTable(),
         onCheckout: (...args) => handleCheckout(...args),
         onOpenMenu: () => setView('menu'),
-        onInjectRewardItem: (...args) => handleInjectRewardItem(...args),
+        onInjectRewardItem: (...args) => (isLinemanContextNow() ? toast.error('บิล LINE MAN ใช้คูปองหรือรางวัลไม่ได้') : handleInjectRewardItem(...args)),
         onRemoveRewardItem: (...args) => handleRemoveRewardItem(...args),
         onAddEmergencyItem: (...args) => handleAddToOrder(...args),
         onMoveTable: () => handleOpenMoveModal(),
@@ -5278,6 +5432,10 @@ export default function POSDashboard() {
             }
         },
         onOpenSplitPayment: (tax, panelNetTotal, panelPoints) => {
+            if (isLinemanContextNow()) {
+                toast.error('บิล LINE MAN ไม่รับชำระเงิน ใช้ปุ่มปิดบิล LINE MAN');
+                return;
+            }
             setSplitPointsEstimate(Number(panelPoints) || 0);
             // The order panel's net total already has every discount (member, promo, manual, xhaus,
             // rewards, free drink); the split modal must charge exactly that, not the raw item sum.
@@ -5293,6 +5451,10 @@ export default function POSDashboard() {
             setShowSplitModal(true);
         },
         onAttachCustomer: async (member) => {
+            if (isLinemanContextNow()) {
+                toast.error('บิล LINE MAN ไม่ผูกสมาชิก');
+                return;
+            }
             if (!member?.id) return;
             let fullMember = member;
             try {
@@ -5420,6 +5582,8 @@ export default function POSDashboard() {
     const stableOnViewChange = useCallback((v) => dashboardActionsRef.current.onViewChange(v), []);
     const stableOnBack = useCallback(() => dashboardActionsRef.current.onBack(), []);
     const stableOnNewWalkInPickup = useCallback(() => dashboardActionsRef.current.onNewWalkInPickup(), []);
+    const stableOnNewLinemanOrder = useCallback(() => dashboardActionsRef.current.onNewLinemanOrder(), []);
+    const stableOnCloseLineman = useCallback(() => dashboardActionsRef.current.onCloseLineman(), []);
     const stableOnOpenNotifDrawer = useCallback(() => dashboardActionsRef.current.onOpenNotifDrawer(), []);
     const stableOnSelectOpenBill = useCallback((b) => dashboardActionsRef.current.onSelectOpenBill(b), []);
     const stableOnOpenSlip = useCallback((b, t) => dashboardActionsRef.current.onOpenSlip(b, t), []);
@@ -5465,6 +5629,7 @@ export default function POSDashboard() {
                             <POSTableGrid 
                                 onSelectTable={handleSelectTable} 
                                 onNewWalkInPickup={stableOnNewWalkInPickup}
+                                onNewLinemanOrder={stableOnNewLinemanOrder}
                                 hasPendingOrders={hasPendingOrders} 
                                 refreshKey={refreshKey}
                                 activeTableId={selectedTable?.id}
@@ -5561,6 +5726,7 @@ export default function POSDashboard() {
                             onUpdateCustomerProfile={stableOnUpdateCustomerProfile}
                             onOpenSlip={stableOnSaveAndOpenSlip}
                             onUpdateDiscount={stableOnUpdateDiscount}
+                            onCloseLineman={stableOnCloseLineman}
                         />
                     </div>
                 </div>
@@ -5607,6 +5773,74 @@ export default function POSDashboard() {
                                 className="flex-1 bg-[var(--brand-plum)] hover:bg-[var(--brand-plum)] text-white py-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider transition-colors shadow-md"
                             >
                                 Create Order
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* LINE MAN order entry: code is optional; same code in this shop day warns once, never blocks */}
+            {/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */}
+            {showLinemanModal && (
+                <div className="fixed inset-0 bg-[var(--color-ink)]/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="lineman-entry-title">
+                    <div className="bg-[var(--color-paper)] border border-[var(--color-rule)] w-full max-w-md font-sans text-[var(--color-ink)]">
+                        <div className="bg-plum text-cream px-6 py-4">
+                            <h3 id="lineman-entry-title" className="font-display text-2xl leading-[1.5] not-italic">ออเดอร์ LINE MAN</h3>
+                            <p className="text-base leading-[1.6] text-[var(--on-plum-2)]">ไม่นับยอดร้าน ตัดสต๊อกเท่านั้น</p>
+                        </div>
+                        <div className="px-6 py-6 space-y-2">
+                            <label htmlFor="lineman-code-input" className="block text-base leading-[1.6] font-semibold">
+                                รหัสออเดอร์ LINE MAN <span className="font-normal text-[var(--color-neutral)]">(ไม่บังคับ)</span>
+                            </label>
+                            <input
+                                id="lineman-code-input"
+                                type="text"
+                                inputMode="text"
+                                autoComplete="off"
+                                maxLength={24}
+                                placeholder="เช่น LM-1234"
+                                value={linemanCodeInput}
+                                onChange={(e) => {
+                                    setLinemanCodeInput(e.target.value);
+                                    if (linemanDuplicate) setLinemanDuplicate(null);
+                                }}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') confirmNewLinemanOrder();
+                                }}
+                                className="w-full min-h-[56px] bg-[var(--color-paper)] border border-[var(--color-rule)] px-4 font-mono text-lg uppercase text-[var(--color-ink)] outline-none focus:border-[var(--color-plum)] focus:ring-2 focus:ring-[var(--color-plum)]/30"
+                                autoFocus
+                            />
+                            <p className="text-base leading-[1.6] text-[var(--color-neutral)]">
+                                รายการบันทึกราคา ฿0 เพื่อตัดสต๊อก <span className="whitespace-nowrap">ไม่พิมพ์ใบครัวหรือใบบาร์</span>
+                            </p>
+                            {linemanDuplicate && (
+                                <div className="border border-[var(--color-plum)] bg-[var(--color-plum-pale)] px-4 py-3 text-base leading-[1.6] text-[var(--color-plum)]" role="alert">
+                                    <p className="font-semibold">
+                                        รหัสนี้มีบิลแล้ววันนี้ ({formatPosDateTime(linemanDuplicate.booking.booking_time || linemanDuplicate.booking.created_at).timeLabel}
+                                        {['completed', 'paid'].includes(linemanDuplicate.booking.status) ? ' · ปิดบิลแล้ว' : ' · ยังเปิดอยู่'})
+                                    </p>
+                                    <p>กดเปิดบิลอีกครั้งถ้าเป็นออเดอร์ใหม่จริง</p>
+                                </div>
+                            )}
+                        </div>
+                        <div className="grid grid-cols-2 border-t border-[var(--color-rule)]">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowLinemanModal(false);
+                                    setLinemanDuplicate(null);
+                                }}
+                                className="min-h-[56px] border-r border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-plum)] text-base font-semibold leading-[1.5] hover:bg-[var(--color-paper-2)] transition-colors duration-150 cursor-pointer touch-manipulation"
+                            >
+                                ยกเลิก
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isCheckingLineman}
+                                onClick={confirmNewLinemanOrder}
+                                className="min-h-[56px] bg-action hover:bg-action-hover text-cream text-base font-semibold leading-[1.5] transition-colors duration-150 cursor-pointer touch-manipulation disabled:opacity-60 disabled:cursor-wait"
+                            >
+                                {isCheckingLineman ? 'กำลังตรวจรหัส' : (linemanDuplicate ? 'เปิดบิลซ้ำ' : 'เปิดบิล LINE MAN')}
                             </button>
                         </div>
                     </div>

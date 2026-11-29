@@ -33,6 +33,7 @@ import {
 import { sendTrackingBroadcast, sendPOSBroadcast, subscribePOSBroadcast } from '../utils/realtimeNotifier';
 import POSVolumeControl from './POSVolumeControl';
 import { guardReservationCheckIn } from '../utils/reservationCheckIn';
+import { isStaffKeyedLinemanBooking } from '../utils/linemanHelper';
 
 export default function POSOnlineHub({ activeShift, onOpenSlipModal, onViewSlipImage, onSelectOrder, refreshKey, isActive = true }) {
     const [orders, setOrders] = useState([]);
@@ -236,6 +237,11 @@ export default function POSOnlineHub({ activeShift, onOpenSlipModal, onViewSlipI
                     
                     // In-store walk-in orders & physical table QR orders must NEVER trigger persistent alerts or sound in Online Hub!
                     if (isExplicitInHouse) return;
+                    // A LINE MAN bill keyed by staff at the POS is not an incoming order: list it, no alert
+                    if (isStaffKeyedLinemanBooking(b)) {
+                        if (isActiveRef.current) scheduleFetchOnlineData(180);
+                        return;
+                    }
 
                     // Physical dine-in table QR orders belong strictly to Table Grid / Floorplan, NEVER to Online Hub!
                     const isTableQrOrder = Boolean(b.table_id) && (sourceLower === 'qr' || remarkLower.includes('qr') || b.booking_type === 'walk_in');

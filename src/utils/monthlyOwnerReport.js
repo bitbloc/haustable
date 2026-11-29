@@ -12,6 +12,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { isGhostPickupBooking, isInternalBlockBooking, parseTableTransferInfo } from './tableTransferHelper';
 import { getBookingPaymentBreakdown } from './shiftHelper';
+import { isLinemanBooking } from './linemanHelper';
 import { EXPENSE_CATEGORIES, getCleanCategoryLabel } from './expenseConstants';
 import { rankVariance, summarizeRanking, summarizeWithdrawals } from './stockReports';
 import { THRESHOLD_KEYS, thresholdsFromSettings } from './stockCount';
@@ -43,8 +44,10 @@ const monthBounds = (ym) => ({
 const bkkDate = (iso) => new Date(new Date(iso).getTime() + BKK_OFFSET_MS);
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+// LINE MAN bills (stock only, no money) are not shop sales: no bills, no pax, no recorded food cost
 const isPaidBill = (b) =>
     PAID.has(String(b.status || '').toLowerCase()) &&
+    !isLinemanBooking(b) &&
     !isInternalBlockBooking(b) &&
     !isGhostPickupBooking(b) &&
     !parseTableTransferInfo(b).isMergedSource;

@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { resolveMenuItemId } from './menuHelper';
 import { extractCarryOverTags, getBookingSplitRounds } from './splitPaymentHelper';
 import { addLocallyPrintedIds, markItemsPrinted } from './printClaim';
+import { LINEMAN_PAYMENT_METHOD, linemanCloseRemark } from './linemanHelper';
 
 const OFFLINE_QUEUE_KEY = 'pos_offline_queue';
 const CACHE_MENU_ITEMS = 'pos_cache_menu_items';
@@ -313,7 +314,9 @@ export async function syncOfflineQueue(isManual = false) {
             }
 
             else if (action.type === 'create_pickup') {
-                const { tempBookingId, customerNote, status, bookingTime } = action.payload;
+                const { tempBookingId, customerNote, status, bookingTime, source, staffRemark } = action.payload;
+                // A LINE MAN bill keeps source 'lineman' and its remark (code + POS tag); take-away stays as before
+                const isLinemanSync = source === 'lineman';
 
                 const { data, error } = await supabase
                     .from('bookings')
@@ -321,12 +324,12 @@ export async function syncOfflineQueue(isManual = false) {
                         table_id: null,
                         status: status || 'pending',
                         booking_type: 'pickup',
-                        source: 'pos',
+                        source: isLinemanSync ? 'lineman' : 'pos',
                         booking_time: bookingTime || new Date().toISOString(),
                         pax: 1,
                         customer_note: customerNote,
                         pickup_contact_name: customerNote,
-                        staff_remark: 'Walk-in Pick-up (Offline Sync)'
+                        staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'
                     })
                     .select()
                     .single();
@@ -402,6 +405,7 @@ export async function syncOfflineQueue(isManual = false) {
                         menu_item_id: resolveMenuItemId(item),
                         quantity: item.quantity,
                         price_at_time: item.price,
+                        ...(item.channel ? { channel: item.channel } : {}),
                         selected_options: finalOpts,
                         custom_name: isCustom ? customName : null,
                         is_custom: isCustom,
@@ -450,7 +454,7 @@ export async function syncOfflineQueue(isManual = false) {
                     updatePayload.user_id = profileId;
                 }
                 try {
-                    const { data: curB } = await supabase.from('bookings').select('staff_remark').eq('id', bookingId).maybeSingle();
+                    const { data: curB } = await supabase.from('bookings').select('staff_remark, pickup_contact_name, customer_note').eq('id', bookingId).maybeSingle();
                     const transferTags = extractCarryOverTags(curB?.staff_remark || '');
                     const isCashMethod = String(paymentMethod || '').toLowerCase() === 'cash';
                     const numCashRecv = Number(cashReceived) || 0;
@@ -460,7 +464,16 @@ export async function syncOfflineQueue(isManual = false) {
                         ? `Paid by ${paymentMethod.toUpperCase()} | Reward: ${rewardCode}${cashTag} (Offline Sync)`
                         : `Paid by ${paymentMethod.toUpperCase()}${cashTag} (Offline Sync)`;
                     updatePayload.staff_remark = transferTags ? `${baseRemark} ${transferTags}`.trim() : baseRemark;
+                    if (String(paymentMethod || '').toLowerCase() === LINEMAN_PAYMENT_METHOD) {
+                        updatePayload.staff_remark = `${linemanCloseRemark(curB || {}, transferTags)} (Offline Sync)`;
+                    }
                 } catch (e) {
+                }
+                // LINE MAN close: no money and the payment method that keeps it out of shop figures
+                if (String(paymentMethod || '').toLowerCase() === LINEMAN_PAYMENT_METHOD) {
+                    updatePayload.total_amount = 0;
+                    updatePayload.discount_amount = 0;
+                    updatePayload.payment_method = LINEMAN_PAYMENT_METHOD;
                 }
 
                 const { error } = await supabase
