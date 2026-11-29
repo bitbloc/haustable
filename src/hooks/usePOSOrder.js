@@ -10,6 +10,7 @@ import { isAdvanceUnseatedReservation } from '../utils/availabilityUtils';
 import { pickActiveTableSession } from '../utils/tableTransferHelper';
 import { extractCarryOverTags } from '../utils/splitPaymentHelper';
 import { addLocallyPrintedIds, markItemsPrinted } from '../utils/printClaim';
+import { LINEMAN_SOURCE, LINEMAN_PAYMENT_METHOD, isLinemanBooking, linemanContactName, linemanStaffRemark, linemanCloseRemark, priceLinesForBill } from '../utils/linemanHelper';
 
 /**
  * Robust dining session validation: ensures stale bookings from past days do NOT mark table occupied.
@@ -333,22 +334,30 @@ export function usePOSOrder() {
         }
     };
 
-    const createWalkInPickup = async (note = 'Walk-in Pick-up', userId = null) => {
+    // opts.lineman = { code }: a LINE MAN bill (stock and slips only, never shop sales).
+    // Same path as take-away; only source, remark and contact differ, and no member is attached.
+    const createWalkInPickup = async (note = 'Walk-in Pick-up', userId = null, opts = {}) => {
+        const lineman = opts && opts.lineman ? opts.lineman : null;
+        const source = lineman ? LINEMAN_SOURCE : 'pos';
+        const contact = lineman ? linemanContactName(lineman.code) : note;
+        const baseRemark = lineman ? linemanStaffRemark(lineman.code) : 'Walk-in Pick-up';
+        const memberId = lineman ? null : (userId || null);
+
         if (!isOnline()) {
             console.log('[Offline Mode] Creating offline walk-in pickup');
             const tempId = `local_pickup_${Date.now()}`;
             const mockBooking = {
                 id: tempId,
                 table_id: null,
-                source: 'pos',
+                source,
                 status: 'seated',
                 booking_type: 'pickup',
                 booking_time: new Date().toISOString(),
                 pax: 1,
-                customer_note: note,
-                pickup_contact_name: note,
-                staff_remark: 'Walk-in Pick-up (Offline)',
-                user_id: userId || null
+                customer_note: contact,
+                pickup_contact_name: contact,
+                staff_remark: `${baseRemark} (Offline)`,
+                user_id: memberId
             };
 
             const bookings = posCache.getBookings();
@@ -357,13 +366,15 @@ export function usePOSOrder() {
 
             addToOfflineQueue('create_pickup', {
                 tempBookingId: tempId,
-                customerNote: note,
+                customerNote: contact,
                 status: 'seated',
                 bookingTime: mockBooking.booking_time,
-                userId: userId || null
+                userId: memberId,
+                source,
+                staffRemark: lineman ? mockBooking.staff_remark : undefined
             });
 
-            toast.warning('⚠️ ออฟไลน์: เปิดบิลรับกลับบ้านในเครื่องแล้ว');
+            toast.warning(lineman ? 'ออฟไลน์: เปิดบิล LINE MAN ในเครื่องแล้ว' : '⚠️ ออฟไลน์: เปิดบิลรับกลับบ้านในเครื่องแล้ว');
             return mockBooking;
         }
 
@@ -372,15 +383,15 @@ export function usePOSOrder() {
                 .from('bookings')
                 .insert({
                     table_id: null,
-                    source: 'pos',
+                    source,
                     status: 'seated',
                     booking_type: 'pickup',
                     booking_time: new Date().toISOString(),
                     pax: 1,
-                    customer_note: note,
-                    pickup_contact_name: note,
-                    staff_remark: 'Walk-in Pick-up',
-                    user_id: userId || null
+                    customer_note: contact,
+                    pickup_contact_name: contact,
+                    staff_remark: baseRemark,
+                    user_id: memberId
                 })
                 .select('*, profiles(*)')
                 .single();
@@ -398,14 +409,14 @@ export function usePOSOrder() {
             const mockBooking = {
                 id: tempId,
                 table_id: null,
-                source: 'pos',
+                source,
                 status: 'seated',
                 booking_type: 'pickup',
                 booking_time: new Date().toISOString(),
                 pax: 1,
-                customer_note: note,
-                pickup_contact_name: note,
-                staff_remark: 'Walk-in Pick-up (Offline Fallback)'
+                customer_note: contact,
+                pickup_contact_name: contact,
+                staff_remark: `${baseRemark} (Offline Fallback)`
             };
 
             const bookings = posCache.getBookings();
@@ -414,18 +425,25 @@ export function usePOSOrder() {
 
             addToOfflineQueue('create_pickup', {
                 tempBookingId: tempId,
-                customerNote: note,
+                customerNote: contact,
                 status: 'seated',
-                bookingTime: mockBooking.booking_time
+                bookingTime: mockBooking.booking_time,
+                source,
+                staffRemark: lineman ? mockBooking.staff_remark : undefined
             });
 
-            toast.warning('⚠️ บันทึกการเปิดบิลรับกลับบ้านเข้าคิวออฟไลน์');
+            toast.warning(lineman ? 'บันทึกการเปิดบิล LINE MAN เข้าคิวออฟไลน์' : '⚠️ บันทึกการเปิดบิลรับกลับบ้านเข้าคิวออฟไลน์');
             return mockBooking;
         }
     };
 
-    const submitOrderItems = async (bookingId, items) => {
-        if (!items || items.length === 0) return true;
+    // opts.lineman: the bill is LINE MAN, so every line is saved at price 0 (stock only).
+    // The cached booking is checked as well, so a caller that forgets the flag cannot put money on it.
+    const submitOrderItems = async (bookingId, rawItems, opts = {}) => {
+        if (!rawItems || rawItems.length === 0) return true;
+        const cachedForPricing = (posCache.getBookings() || []).find(b => b && b.id === bookingId);
+        const isLinemanBill = Boolean(opts?.lineman) || isLinemanBooking(cachedForPricing);
+        const items = priceLinesForBill(rawItems, isLinemanBill);
 
         // If booking is a local temporary booking but network is available, attempt to sync booking online first
         if (typeof bookingId === 'string' && bookingId.startsWith('local_') && isOnline()) {
@@ -442,7 +460,11 @@ export function usePOSOrder() {
                             booking_time: localBooking.booking_time || new Date().toISOString(),
                             pax: localBooking.pax || 2,
                             user_id: localBooking.user_id || null,
-                            staff_remark: localBooking.staff_remark || 'Walk-in Guest'
+                            staff_remark: localBooking.staff_remark || 'Walk-in Guest',
+                            // Keep what tells a take-away or LINE MAN bill apart (undefined is not sent)
+                            source: localBooking.source || undefined,
+                            customer_note: localBooking.customer_note || undefined,
+                            pickup_contact_name: localBooking.pickup_contact_name || undefined
                         })
                         .select('*, tables_layout(*)')
                         .single();
@@ -500,6 +522,7 @@ export function usePOSOrder() {
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,
                     price_at_time: item.price,
+                    ...(item.channel ? { channel: item.channel } : {}),
                     selected_options: finalOpts,
                     name: resolvedName,
                     custom_name: isCustom ? resolvedName : null,
@@ -545,6 +568,7 @@ export function usePOSOrder() {
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,
                     price_at_time: item.price,
+                    ...(item.channel ? { channel: item.channel } : {}),
                     selected_options: finalOpts,
                     custom_name: isCustom ? customName : null,
                     is_custom: isCustom,
@@ -639,6 +663,7 @@ export function usePOSOrder() {
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,
                     price_at_time: item.price,
+                    ...(item.channel ? { channel: item.channel } : {}),
                     selected_options: finalOpts,
                     name: resolvedName,
                     custom_name: isCustom ? (item.custom_name || resolvedName) : null,
@@ -938,6 +963,83 @@ export function usePOSOrder() {
             setLoading(false);
             toast.success('✅ เช็คบิลเรียบร้อยแล้ว (เข้าคิวรอส่งเซิร์ฟเวอร์)');
             return true;
+        }
+    };
+
+    // Close a LINE MAN bill: no payment modal, no money, no shift transaction, no points.
+    // Total and discounts are 0; payment_method 'lineman' and source 'lineman' keep it out of
+    // every shop figure. Stock was already deducted when the lines were saved.
+    const completeLinemanCheckout = async (bookingId, booking = null) => {
+        if (!bookingId) return false;
+        setLoading(true);
+        const zeroPayload = {
+            status: 'completed',
+            total_amount: 0,
+            discount_amount: 0,
+            xhaus_earned: 0,
+            xhaus_redeemed: 0,
+            xhaus_discount: 0,
+            payment_method: LINEMAN_PAYMENT_METHOD
+        };
+
+        const queueOffline = () => {
+            const bookings = posCache.getBookings();
+            posCache.setBookings(bookings.map(b => (b.id === bookingId
+                ? { ...b, ...zeroPayload, staff_remark: linemanCloseRemark(b, extractCarryOverTags(b.staff_remark)) }
+                : b)));
+            addToOfflineQueue('complete_checkout', {
+                bookingId,
+                totalAmount: 0,
+                paymentMethod: LINEMAN_PAYMENT_METHOD,
+                discountAmount: 0,
+                xhausEarned: 0,
+                xhausRedeemed: 0,
+                xhausDiscount: 0,
+                rewardCode: null,
+                rewardId: null,
+                profileId: null,
+                cashReceived: 0,
+                changeDue: 0
+            });
+            setLoading(false);
+            toast.success('ปิดบิล LINE MAN แล้ว (บันทึกออฟไลน์ในเครื่อง)');
+            return true;
+        };
+
+        if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
+            return queueOffline();
+        }
+
+        try {
+            let current = booking;
+            try {
+                const { data: curB } = await supabase.from('bookings')
+                    .select('staff_remark, pickup_contact_name, customer_note, source, tracking_token')
+                    .eq('id', bookingId).maybeSingle();
+                if (curB) current = { ...(booking || {}), ...curB };
+            } catch (e) {}
+
+            const { error } = await supabase
+                .from('bookings')
+                .update({ ...zeroPayload, staff_remark: linemanCloseRemark(current, extractCarryOverTags(current?.staff_remark || '')) })
+                .eq('id', bookingId);
+            if (error) throw error;
+
+            sendPOSBroadcast('online_order_status_updated', { booking_id: bookingId, status: 'completed' });
+
+            const currentCached = posCache.getBookings() || [];
+            posCache.setBookings(currentCached.filter(b => b.id !== bookingId));
+            setLoading(false);
+            toast.success('ปิดบิล LINE MAN แล้ว');
+            return true;
+        } catch (err) {
+            if (!isNetworkError(err)) {
+                console.error('LINE MAN close rejected by the database (not queued):', err);
+                setLoading(false);
+                toast.error(`ปิดบิล LINE MAN ไม่สำเร็จ: ${err?.message || 'ฐานข้อมูลไม่รับข้อมูล'}`);
+                return false;
+            }
+            return queueOffline();
         }
     };
 
@@ -1249,6 +1351,7 @@ export function usePOSOrder() {
         createWalkInPickup,
         submitOrderItems,
         completeCheckout,
+        completeLinemanCheckout,
         acceptOrder,
         uploadPaymentSlip,
         attachCustomerToBooking,

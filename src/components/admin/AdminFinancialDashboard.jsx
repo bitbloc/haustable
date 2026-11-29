@@ -26,6 +26,7 @@ import TrafficAndVelocityDuo from './financial/TrafficAndVelocityDuo'
 import OperationalMarginBreakdown from './financial/OperationalMarginBreakdown'
 import { classifyMenuCategory, formatCategoryLabel, MENU_CATEGORY_KEYS } from '../../utils/categoryClassifier'
 import { getBookingPaymentBreakdown } from '../../utils/shiftHelper'
+import { isLinemanBooking } from '../../utils/linemanHelper'
 import { parseTableTransferInfo, isInternalBlockBooking, isGhostPickupBooking } from '../../utils/tableTransferHelper'
 
 export default function AdminFinancialDashboard() {
@@ -393,6 +394,8 @@ export default function AdminFinancialDashboard() {
             // Filter strictly for settled revenue-generating orders (excluding unpaid open tables and merged source bills)
             const validOrders = (bookingsRes.data || []).filter(b => 
                 ['completed', 'paid', 'success'].includes(b.status) &&
+                // LINE MAN bills are ฿0 stock-only bills: they would add bills, guests and recipe cost with no revenue
+                !isLinemanBooking(b) &&
                 !isInternalBlockBooking(b) &&
                 !isGhostPickupBooking(b) &&
                 !parseTableTransferInfo(b).isMergedSource

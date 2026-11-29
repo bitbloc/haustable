@@ -268,6 +268,18 @@ async function sendTelegramCard(
 
 // ---------- data loaders ----------
 
+// LINE MAN bills are keyed at the POS only to deduct stock (price 0, owner decision 2026-11-29).
+// They are not shop sales: no bill message, and they never count in a summary. Same signals as
+// isLinemanBooking in src/utils/linemanHelper.js: explicit markers only, so a normal bill whose
+// note mentions "lineman" is never dropped from the summary.
+function isLinemanBill(b: any): boolean {
+  if (!b) return false
+  const low = (v: unknown) => String(v || '').toLowerCase()
+  return low(b.source) === 'lineman'
+    || low(b.payment_method) === 'lineman'
+    || low(b.staff_remark).includes('[lineman_pos]')
+}
+
 async function loadBooking(id: string | number) {
   const { data } = await supabase.from('bookings').select('*').eq('id', id).maybeSingle()
   return data
@@ -397,6 +409,7 @@ async function onBillPaid(s: Settings, p: any) {
   if (!flag(s, 'telegram_notify_bill')) return 'skipped'
   let b = await loadBooking(p.booking_id)
   if (!b) return 'skipped'
+  if (isLinemanBill(b)) return 'skipped'
   // Offline-synced bills insert the booking before its items; give the items a moment to land.
   if (Date.now() - new Date(b.created_at || b.booking_time).getTime() < 30_000) {
     await sleep(4000)
@@ -607,7 +620,7 @@ async function buildDailySummary(start: Date, end: Date, title: string) {
     .gte('booking_time', startIso)
     .lt('booking_time', endIso)
 
-  const all = (bookings || []).filter((b: any) => b.pickup_contact_name !== 'MAINTENANCE')
+  const all = (bookings || []).filter((b: any) => b.pickup_contact_name !== 'MAINTENANCE' && !isLinemanBill(b))
   const paid = all.filter((b: any) => b.status === 'completed')
   const paidIds = paid.map((b: any) => b.id)
 

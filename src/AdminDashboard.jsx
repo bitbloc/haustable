@@ -17,6 +17,7 @@ import SimplifiedBillsSummaryList from './components/admin/overview/SimplifiedBi
 import { AdminSkeletonRows } from './components/admin/AdminKit'
 import { isGhostPickupBooking, isInternalBlockBooking, isDuplicateGhostBooking } from './utils/tableTransferHelper'
 import { computeDailyOverviewMetrics } from './utils/overviewMetricsHelper'
+import { isLinemanBooking } from './utils/linemanHelper'
 import { withoutSecretSettings } from './utils/secretSettingKeys'
 
 // Pro Analytics blocks load only when that mode is opened (keeps Live Now light)
@@ -524,7 +525,7 @@ export default function AdminDashboard() {
         if (!isToday) {
             const historicalGuests = dailyBookings.reduce((sum, b) => {
                 if (['cancelled', 'void'].includes(b.status)) return sum
-                if (isInternalBlockBooking(b)) return sum
+                if (isInternalBlockBooking(b) || isLinemanBooking(b)) return sum
                 return sum + Number(b.guest_count || b.pax || 2)
             }, 0)
             const uniqueTables = new Set(
@@ -539,7 +540,7 @@ export default function AdminDashboard() {
             }
         }
 
-        const seatedBookings = dailyBookings.filter(b => b.status === 'seated' && !isInternalBlockBooking(b))
+        const seatedBookings = dailyBookings.filter(b => b.status === 'seated' && !isInternalBlockBooking(b) && !isLinemanBooking(b))
         const occupiedTableSet = new Set(seatedBookings.map(b => b.table_id).filter(Boolean))
         const activeGuests = seatedBookings.reduce((sum, b) => sum + Number(b.guest_count || b.pax || 2), 0)
         return {

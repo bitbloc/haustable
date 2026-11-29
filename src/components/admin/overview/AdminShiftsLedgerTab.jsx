@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2
 import { supabase } from '../../../lib/supabaseClient'
 import { classifyAdjustmentNote } from './DailyShiftsCashFlowWidget'
 import { fetchShiftBookings } from '../../../utils/shiftHelper'
+import { isShopSalesBooking } from '../../../utils/linemanHelper'
 import { toast } from 'sonner'
 
 const DailySummarySlipModal = lazy(() => import('./DailySummarySlipModal'))
@@ -59,7 +60,7 @@ export default function AdminShiftsLedgerTab({
                 )
 
                 const itemCounts = {}
-                ;(data || []).forEach(b => {
+                ;(data || []).filter(isShopSalesBooking).forEach(b => {
                     b.order_items?.forEach(item => {
                         const name = item.custom_name || item.menu_items?.name || 'รายการทั่วไป'
                         const qty = Number(item.quantity || 1)

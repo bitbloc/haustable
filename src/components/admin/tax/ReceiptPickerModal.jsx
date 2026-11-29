@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { getShortBookingId } from '../../../utils/printerHelper';
+import { isLinemanBooking } from '../../../utils/linemanHelper';
 
 export default function ReceiptPickerModal({ 
     onSelectReceipt, 
@@ -166,6 +167,8 @@ export default function ReceiptPickerModal({
     // Filter Logic
     const filteredBookings = useMemo(() => {
         return bookings.filter(b => {
+            // LINE MAN bills are stock-only: never offered for a tax invoice
+            if (isLinemanBooking(b)) return false;
             // Status check
             const isCompletedOrConfirmed = b.status === 'completed' || b.status === 'confirmed' || b.status === 'paid' || !b.status;
             if (statusFilter === 'completed' && !isCompletedOrConfirmed) return false;

@@ -3,6 +3,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react'
 import { supabase } from '../../../lib/supabaseClient'
 import { callGemini, getGeminiPreferredModel } from '../../../utils/geminiOcrHelper'
 import { toast } from 'sonner'
+import { isLinemanBooking } from '../../../utils/linemanHelper'
 
 // Helper: Extract Asia/Bangkok hour (0 - 23) reliably & high-performance (UTC+7, no DST)
 const getBangkokHour = (timeInput) => {
@@ -460,7 +461,7 @@ export default function IntradayVelocityDaypartCockpit({
                 // Query bookings for past 4 weeks (removed total_price to prevent column error)
                 const { data, error } = await supabase
                     .from('bookings')
-                    .select('id, booking_time, created_at, pax, total_amount, deposit_amount, status')
+                    .select('id, booking_time, created_at, pax, total_amount, deposit_amount, status, source, payment_method, staff_remark, customer_note, pickup_contact_name')
                     .in('status', ['completed', 'paid', 'success', 'seated', 'confirmed', 'ready'])
                     .gte('booking_time', `${earliestDate}T00:00:00+07:00`)
                     .lte('booking_time', `${latestDate}T23:59:59+07:00`)
@@ -473,6 +474,7 @@ export default function IntradayVelocityDaypartCockpit({
                 const daysWithData = new Set()
 
                 ;(data || []).forEach(b => {
+                    if (isLinemanBooking(b)) return
                     const t = b.booking_time || b.created_at
                     if (!t) return
                     const dStr = getBangkokDateStr(t)
@@ -603,7 +605,7 @@ export default function IntradayVelocityDaypartCockpit({
         const validStatuses = ['completed', 'paid', 'success', 'seated', 'confirmed', 'ready']
         return (bookings || []).filter(b => {
             const st = (b.status || '').toLowerCase()
-            return validStatuses.includes(st) && st !== 'cancelled' && st !== 'void'
+            return validStatuses.includes(st) && st !== 'cancelled' && st !== 'void' && !isLinemanBooking(b)
         })
     }, [bookings])
 

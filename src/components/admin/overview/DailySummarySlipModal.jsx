@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { supabase } from '../../../lib/supabaseClient'
 import { getThaiDate } from '../../../utils/timeUtils'
 import { getBookingPaymentBreakdown } from '../../../utils/shiftHelper'
+import { isLinemanBooking } from '../../../utils/linemanHelper'
 
 export default function DailySummarySlipModal({
     bookings = [],
@@ -58,9 +59,16 @@ export default function DailySummarySlipModal({
         const completedBookings = []
         const activeUnpaidBookings = []
         const cancelledBookings = []
+        // LINE MAN bills (฿0, stock only) stay out of every shop figure; only the existing
+        // "เดลิเวอรี่" counter below still counts the settled ones, as before.
+        const settledLinemanBookings = []
 
         ;(bookings || []).forEach(b => {
             const st = b.status
+            if (isLinemanBooking(b)) {
+                if (st === 'completed' || st === 'paid' || st === 'success') settledLinemanBookings.push(b)
+                return
+            }
             if (st === 'completed' || st === 'paid' || st === 'success') {
                 completedBookings.push(b)
             } else if (st === 'seated' || st === 'confirmed') {
@@ -170,6 +178,11 @@ export default function DailySummarySlipModal({
             })
         })
 
+        settledLinemanBookings.forEach(b => {
+            linemanCount++
+            linemanAmount += parseFloat(b.total_amount || b.total_price || 0)
+        })
+
         let activeUnpaidTotal = 0
         const activeTablesList = activeUnpaidBookings.map(b => {
             const amt = parseFloat(b.total_amount || b.total_price || 0)
@@ -203,7 +216,7 @@ export default function DailySummarySlipModal({
             completedCount: completedBookings.length,
             activeCount: activeUnpaidBookings.length,
             cancelledCount: cancelledBookings.length,
-            totalBills: bookings.length,
+            totalBills: (bookings || []).filter(b => !isLinemanBooking(b)).length,
             activeUnpaidTotal,
             activeTablesList,
             totalDayVolume,

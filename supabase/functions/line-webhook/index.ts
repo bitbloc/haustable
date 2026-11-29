@@ -1488,6 +1488,8 @@ Deno.serve(async (req) => {
               .select('id, order_items(quantity, menu_item_id, menu_items(name))')
               .gte('booking_time', dbStart)
               .lte('booking_time', dbEnd)
+              // LINE MAN bills are stock-only (price 0): never part of the shop's figures
+              .or('source.is.null,source.neq.lineman')
               .not('status', 'eq', 'void')
               .not('status', 'eq', 'cancelled')
 
@@ -2131,6 +2133,8 @@ Deno.serve(async (req) => {
               .select('id, total_amount, discount_amount, staff_remark, payment_method, payment_slip_url, status, booking_type, booking_time')
               .gte('booking_time', dbStart)
               .lte('booking_time', dbEnd)
+              // LINE MAN bills are stock-only (price 0): never part of the shop's figures
+              .or('source.is.null,source.neq.lineman')
 
             if (bookingsErr) throw bookingsErr
 
@@ -2353,6 +2357,8 @@ Deno.serve(async (req) => {
               .from('bookings')
               .select('id, booking_time, created_at, pax, status')
               .in('status', ['completed', 'paid', 'success', 'seated', 'confirmed', 'ready'])
+              // LINE MAN bills are stock-only (price 0): never part of the shop's figures
+              .or('source.is.null,source.neq.lineman')
               .gte('booking_time', `${earliestPastDate}T00:00:00+07:00`)
               .lte('booking_time', `${latestPastDate}T23:59:59+07:00`)
 
@@ -2398,6 +2404,8 @@ Deno.serve(async (req) => {
               .select('id, booking_time, created_at, pax, status, total_amount')
               .gte('booking_time', dbStart)
               .lte('booking_time', dbEnd)
+              // LINE MAN bills are stock-only (price 0): never part of the shop's figures
+              .or('source.is.null,source.neq.lineman')
 
             if (todayErr) throw todayErr
 

@@ -40,6 +40,7 @@ import {
 import { getCurrentShift, getShiftHistory, syncShiftHistoryFromCloud, voidShiftTransaction, getBookingPaymentBreakdown, calculateShiftMetrics, fetchShiftBookings } from '../utils/shiftHelper';
 import { isOnline } from '../utils/offlineHelper';
 import { parseTableTransferInfo } from '../utils/tableTransferHelper';
+import { isShopSalesBooking } from '../utils/linemanHelper';
 
 export { getBookingPaymentBreakdown };
 
@@ -155,7 +156,7 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
                 setActiveShiftSummary(metrics);
 
                 const itemCounts = {};
-                data.forEach(b => {
+                data.filter(isShopSalesBooking).forEach(b => {
                     b.order_items?.forEach(item => {
                         const name = item.custom_name || item.menu_items?.name || item.name || 'เมนูเพิ่มเติม';
                         const qty = item.quantity || 0;
@@ -224,7 +225,7 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
                 );
 
                 const itemCounts = {};
-                (data || []).forEach(b => {
+                (data || []).filter(isShopSalesBooking).forEach(b => {
                     b.order_items?.forEach(item => {
                         const name = item.custom_name || item.menu_items?.name || item.name || 'เมนูเพิ่มเติม';
                         const qty = item.quantity || 0;
@@ -399,7 +400,9 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
         return categories.reduce((acc, cat) => ({ ...acc, [cat.id]: cat.name }), {});
     }, [categories]);
 
+    // The bill list keeps LINE MAN bills (labelled, ฿0); the shop figures use shopCompletedBookings
     const completedBookings = useMemo(() => bookings.filter(b => b.status === 'completed'), [bookings]);
+    const shopCompletedBookings = useMemo(() => completedBookings.filter(isShopSalesBooking), [completedBookings]);
     const mergedBookings = useMemo(() => bookings.filter(b => parseTableTransferInfo(b, bookings).isMergedSource), [bookings]);
     const pureVoidedBookings = useMemo(() => bookings.filter(b => (b.status === 'void' || b.status === 'cancelled') && !parseTableTransferInfo(b, bookings).isMergedSource), [bookings]);
     const voidedBookings = useMemo(() => bookings.filter(b => b.status === 'void' || b.status === 'cancelled'), [bookings]);
@@ -412,21 +415,21 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
         return (br.cash || 0) + (br.qr || 0) + (br.credit || 0);
     };
 
-    const totalSales = completedBookings.reduce((sum, b) => sum + getEffectiveBillTotal(b), 0);
-    const totalDiscounts = completedBookings.reduce((sum, b) => sum + (b.discount_amount || 0), 0);
+    const totalSales = shopCompletedBookings.reduce((sum, b) => sum + getEffectiveBillTotal(b), 0);
+    const totalDiscounts = shopCompletedBookings.reduce((sum, b) => sum + (b.discount_amount || 0), 0);
     const activeUnpaid = activeBookings.reduce((sum, b) => sum + (b.total_amount || 0), 0);
 
     // Accurate calculation of cash, qr, and credit sales
     const { cashSales, qrSales, creditSales } = useMemo(() => {
         let cash = 0, qr = 0, credit = 0;
-        completedBookings.forEach(b => {
+        shopCompletedBookings.forEach(b => {
             const breakdown = getBookingPaymentBreakdown(b);
             cash += breakdown.cash;
             qr += breakdown.qr;
             credit += breakdown.credit;
         });
         return { cashSales: cash, qrSales: qr, creditSales: credit };
-    }, [completedBookings]);
+    }, [shopCompletedBookings]);
 
     // Filter bookings based on payment method tab and search query
     const filteredForBreakdown = useMemo(() => {
@@ -472,7 +475,7 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
     // Category sales compile
     const categoryList = useMemo(() => {
         const categorySales = {};
-        filteredForBreakdown.forEach(b => {
+        filteredForBreakdown.filter(isShopSalesBooking).forEach(b => {
             b.order_items?.forEach(item => {
                 const catId = item.menu_items?.category_id || item.category_id || (item.destination === 'bar' ? 'bar' : 'kitchen');
                 const catName = categoryMap[catId] || (item.destination === 'bar' ? 'เครื่องดื่ม' : item.destination === 'kitchen' ? 'อาหาร' : 'อื่นๆ / Uncategorized');
@@ -630,7 +633,7 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
                     </div>
                     <div class="section">
                         <div class="section-title">Sales Summary</div>
-                        <div class="row"><span>Total Bills</span> <span>${completedBookings.length}</span></div>
+                        <div class="row"><span>Total Bills</span> <span>${shopCompletedBookings.length}</span></div>
                         <div class="row"><span>Total Discounts</span> <span>-฿${totalDiscounts.toLocaleString()}</span></div>
                         <div class="row"><span>Cash Sales</span> <span>฿${cashSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                         <div class="row"><span>QR Transfer</span> <span>฿${qrSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
@@ -851,7 +854,7 @@ export default function POSReportsPanel({ isActive = true, refreshKey = 0 }) {
                                 <TrendingUp size={11} className="text-[var(--brand-plum)]" /> NET REVENUE
                             </div>
                             <p className="text-xl font-mono font-bold text-[var(--color-ink)] mt-1.5">฿{totalSales.toLocaleString()}</p>
-                            <p className="text-[9px] font-mono text-[var(--color-neutral)] uppercase">{completedBookings.length} BILLS COMPLETED</p>
+                            <p className="text-[9px] font-mono text-[var(--color-neutral)] uppercase">{shopCompletedBookings.length} BILLS COMPLETED</p>
                         </div>
 
                         {/* Cash Sales */}
