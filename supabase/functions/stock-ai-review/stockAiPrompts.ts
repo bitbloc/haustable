@@ -587,14 +587,14 @@ export function buildWeeklyMessage(input: {
   const blocks: string[] = []
   let group = ''
   for (const f of shown) {
-    if (f.severity !== group) {
-      group = f.severity
-      blocks.push(`<b>${SEVERITY_TH[group]}</b>`)
-    }
     const r = recipes.get(f.r)!
     const g = f.g === null ? null : ing.get(f.g)
     const where = g ? esc(g[1]) : 'วัตถุดิบหลักหายไป'
-    blocks.push(`${esc(r.n)} · ${where}\n${esc(f.what_th)}\nเสนอ: ${esc(f.fix_th)}`)
+    const body = `${esc(r.n)} · ${where}\n${esc(f.what_th)}\nเสนอ: ${esc(f.fix_th)}`
+    // A severity heading sits right above the first finding of its group.
+    const head = f.severity !== group ? `<b>${SEVERITY_TH[f.severity]}</b>\n` : ''
+    group = f.severity
+    blocks.push(`${head}${body}`)
   }
   if (rows.length > shown.length) blocks.push(`+${rows.length - shown.length} จุด`)
   lines.push(`<blockquote expandable>${blocks.join('\n\n')}</blockquote>`)

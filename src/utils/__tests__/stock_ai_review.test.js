@@ -226,7 +226,7 @@ describe('stock AI review: Telegram text', () => {
         const f = (r, g, severity, what) => ({ r, g, issue: 'qty_too_high', severity, what_th: what, fix_th: 'ลดเหลือ 0.05 กำ', to: 0.05, unit: 'bunch' });
         const text = buildWeeklyMessage({ ctx: rctx(recipes, ing), findings: [f(2, 2, 'medium', 'ใช้ 3 ชุดต่อแก้ว'), f(1, 1, 'high', 'ผักชี 5 กำต่อจาน'), f(1, null, 'low', 'ไม่มีน้ำสลัด')] });
         expect(text.split('\n').slice(0, 2)).toEqual(['<b>ตรวจสูตรประจำสัปดาห์</b>', 'ตรวจทุกสูตร 3 สูตร · พบ 3 จุด · ข้อเสนอจาก AI ยังไม่ได้แก้สูตร']);
-        const order = ['<b>ควรแก้ก่อน</b>', 'สลัด &lt;ใหญ่&gt; · ผักชี\nผักชี 5 กำต่อจาน\nเสนอ: ลดเหลือ 0.05 กำ', '<b>ควรตรวจ</b>', 'สูตร 2 · น้ำมะนาวคั้น', '<b>ดูเพิ่มเติม</b>', 'สลัด &lt;ใหญ่&gt; · วัตถุดิบหลักหายไป'];
+        const order = ['<blockquote expandable><b>ควรแก้ก่อน</b>\nสลัด &lt;ใหญ่&gt; · ผักชี\nผักชี 5 กำต่อจาน\nเสนอ: ลดเหลือ 0.05 กำ\n\n', '<b>ควรตรวจ</b>\nสูตร 2 · น้ำมะนาวคั้น', '<b>ดูเพิ่มเติม</b>\nสลัด &lt;ใหญ่&gt; · วัตถุดิบหลักหายไป'];
         let at = -1;
         for (const piece of order) {
             const next = text.indexOf(piece, at + 1);
