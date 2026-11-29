@@ -26,7 +26,7 @@ export const STOCK_REASONS = Object.freeze({
 });
 
 // PGRST202: function not in PostgREST schema cache. 42883: undefined_function in Postgres.
-const isRpcMissing = (error) =>
+export const isRpcMissing = (error) =>
     !!error && (error.code === 'PGRST202' || error.code === '42883' ||
         /could not find the function|does not exist/i.test(error.message || ''));
 
