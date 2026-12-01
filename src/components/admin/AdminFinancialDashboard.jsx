@@ -14,7 +14,6 @@ import TopMenuInfographic from './financial/TopMenuInfographic'
 import CRMFinancialSummary from './financial/CRMFinancialSummary'
 import CasualDiningInsights from './financial/CasualDiningInsights'
 import UnmetNeedAnalytics from './financial/UnmetNeedAnalytics'
-import ProfitWaterfallChart from './financial/ProfitWaterfallChart'
 import InteractiveBcgScatter from './financial/InteractiveBcgScatter'
 import IntradayVelocityDaypartCockpit from './financial/IntradayVelocityDaypartCockpit'
 import ExecutiveKpiStrip from './financial/ExecutiveKpiStrip'
@@ -23,7 +22,7 @@ import SmartAnomalyAlerts from './financial/SmartAnomalyAlerts'
 import SalesDriversTable from './financial/SalesDriversTable'
 import MenuEngineeringMatrix from './financial/MenuEngineeringMatrix'
 import TrafficAndVelocityDuo from './financial/TrafficAndVelocityDuo'
-import OperationalMarginBreakdown from './financial/OperationalMarginBreakdown'
+import ProfitCostPanel from './financial/ProfitCostPanel'
 import { classifyMenuCategory, formatCategoryLabel, MENU_CATEGORY_KEYS } from '../../utils/categoryClassifier'
 import { getBookingPaymentBreakdown } from '../../utils/shiftHelper'
 import { isLinemanBooking } from '../../utils/linemanHelper'
@@ -448,6 +447,7 @@ export default function AdminFinancialDashboard() {
             let dineInAmt = 0, takeawayAmt = 0
             let dineInTables = 0, takeawayOrders = 0
             let totalCostRecorded = 0
+            let costedRevenue = 0, itemRevenue = 0
 
             // Casual dining breakdown (6 core categories)
             let foodRev = 0, snackRev = 0, setRev = 0, dessertRev = 0, bevRev = 0, alcRev = 0
@@ -606,6 +606,8 @@ export default function AdminFinancialDashboard() {
                     const itemUnitCost = parseFloat(item.cost_at_sale ?? mItem?.fixed_cost ?? 0)
                     const itemTotalCost = itemUnitCost * qty
                     totalCostRecorded += itemTotalCost
+                    itemRevenue += itemRev
+                    if (itemUnitCost > 0) costedRevenue += itemRev
 
                     const rawCatName = mItem?.menu_categories?.name || item.category_name || item.category || 'ทั่วไป'
                     const catKey = classifyMenuCategory(rawCatName, itemName)
@@ -724,9 +726,12 @@ export default function AdminFinancialDashboard() {
                 prevAvgTicket: prevAvgBill
             })
 
-            const calculatedFoodCostPct = (netRev > 0 && totalCostRecorded > 0)
-                ? parseFloat(((totalCostRecorded / netRev) * 100).toFixed(1))
-                : 30.0
+            // Recipe cost as a share of the sales it covers. Null (no alert, no guess) when fewer
+            // than half of the period's item sales carry a recipe cost: lines sold before
+            // 2026-11-24 have none, and a guessed 30% used to stand in for them.
+            const calculatedFoodCostPct = (costedRevenue > 0 && costedRevenue >= itemRevenue * 0.5)
+                ? parseFloat(((totalCostRecorded / costedRevenue) * 100).toFixed(1))
+                : null
 
             setLiveMetrics({
                 totalGrossRevenue: totalGross,
@@ -1471,6 +1476,7 @@ export default function AdminFinancialDashboard() {
                 >
                     {[
                         { id: 'master', label: 'ภาพรวม' },
+                        { id: 'profit', label: 'กำไรและต้นทุน' },
                         { id: 'velocity_daypart', label: 'ความเร็วและช่วงเวลา' },
                         { id: 'ledger', label: `สมุดบัญชีธุรกรรม (${rawTransactionsData.length})` },
                         { id: 'summary', label: 'สรุปยอดและกระทบยอด' },
@@ -1558,11 +1564,10 @@ export default function AdminFinancialDashboard() {
                             </div>
                             <div className="lg:col-span-5">
                                 <SmartAnomalyAlerts
-                                    foodCostPct={liveMetrics.calculatedFoodCostPct || 30.0}
+                                    foodCostPct={liveMetrics.calculatedFoodCostPct}
                                     foodCostTarget={30.0}
                                     avgTicketGrowthPct={comparisonMetrics.avgTicketGrowthPct}
                                     currentAvgTicket={liveMetrics.avgBillSize}
-                                    deliveryFeeRatioPct={diningChannelsData.find(c => c.code === 'PICKUP' || c.name?.includes('Takeaway'))?.percent || 0}
                                     daypartAnomalies={[]}
                                 />
                             </div>
@@ -1648,14 +1653,14 @@ export default function AdminFinancialDashboard() {
                             </div>
                         </div>
 
-                        {/* Level 7: Operational Contribution vs Accounting Profit */}
-                        <OperationalMarginBreakdown
-                            grossSales={liveMetrics.totalGrossRevenue}
-                            discounts={liveMetrics.totalDiscounts}
-                            fixedExpenses={liveMetrics.totalExpenses}
-                            foodCostPct={liveMetrics.calculatedFoodCostPct || 30.0}
-                            packagingPct={2.5}
-                            platformFeePct={4.5}
+                        {/* Level 7: Profit and cost from purchases, HR labour and recorded expenses */}
+                        <ProfitCostPanel
+                            compact
+                            filterMode={filterMode}
+                            selectedDate={selectedDate}
+                            selectedMonth={selectedMonth}
+                            selectedYear={selectedYear}
+                            onOpenFull={() => setActiveTab('profit')}
                         />
 
                         {/* Progressive Disclosure Jump Links (Deep Sub-tabs) */}
@@ -1689,6 +1694,16 @@ export default function AdminFinancialDashboard() {
                         </div>
 
                     </div>
+                )}
+
+                {/* Profit & Cost Tab: purchases, HR labour, expenses by category, ads */}
+                {activeTab === 'profit' && (
+                    <ProfitCostPanel
+                        filterMode={filterMode}
+                        selectedDate={selectedDate}
+                        selectedMonth={selectedMonth}
+                        selectedYear={selectedYear}
+                    />
                 )}
 
                 {/* Dedicated Intraday & Monthly Velocity Daypart Tab */}

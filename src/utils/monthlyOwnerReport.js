@@ -45,7 +45,7 @@ const bkkDate = (iso) => new Date(new Date(iso).getTime() + BKK_OFFSET_MS);
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 // LINE MAN bills (stock only, no money) are not shop sales: no bills, no pax, no recorded food cost
-const isPaidBill = (b) =>
+export const isPaidBill = (b) =>
     PAID.has(String(b.status || '').toLowerCase()) &&
     !isLinemanBooking(b) &&
     !isInternalBlockBooking(b) &&
