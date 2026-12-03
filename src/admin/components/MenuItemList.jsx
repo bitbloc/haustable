@@ -10,6 +10,7 @@ import { arrayMove, SortableContext, rectSortingStrategy, verticalListSortingStr
 import { CSS } from '@dnd-kit/utilities'
 import { toast } from 'sonner'
 import { logStaffActivity } from '../../utils/auditLogger'
+import { toHHMM, hasSaleWindow, saleWindowLabel, isOutsideSaleWindow, saleWindowFromName, saleWindowError } from '../../utils/menuSaleWindow'
 
 // --- Reusable Rams Confirmation Dialog ---
 function ConfirmModal({ isOpen, title, message, confirmText = 'ยืนยัน', cancelText = 'ยกเลิก', isDanger = false, onConfirm, onCancel }) {
@@ -45,6 +46,17 @@ function ConfirmModal({ isOpen, title, message, confirmText = 'ยืนยั�
     )
 }
 
+// Tooltip of the quick stock toggle. With a sale window, a manual change lasts until the next opening or closing time.
+function stockToggleTitle(item) {
+    const isOn = item.is_available !== false
+    if (!hasSaleWindow(item)) return isOn ? 'คลิกเพื่อตั้งเป็นของหมด' : 'คลิกเพื่อเปิดขาย'
+    const win = saleWindowLabel(item)
+    if (isOn) return `เปิดขายตามเวลา ${win} · คลิกเพื่อตั้งเป็นของหมดจนถึงรอบเปิดถัดไป`
+    return isOutsideSaleWindow(item)
+        ? `นอกเวลาขาย ${win} · ระบบเปิดให้เองเมื่อถึงเวลา คลิกเพื่อเปิดขายเองจนถึงเวลาปิดรอบถัดไป`
+        : `ของหมด · ระบบเปิดให้ใหม่รอบถัดไป (${win})`
+}
+
 // --- Sortable Item Card Component (Grid Mode) ---
 const SortableMenuItem = React.memo(function SortableMenuItem({ 
     item, 
@@ -58,6 +70,7 @@ const SortableMenuItem = React.memo(function SortableMenuItem({
 }) {
     const isRecommended = item.is_recommended
     const isOutOfStock = item.is_available === false
+    const isOffHours = isOutsideSaleWindow(item)
 
     const {
         attributes,
@@ -129,8 +142,8 @@ const SortableMenuItem = React.memo(function SortableMenuItem({
                     )}
                     {isOutOfStock && (
                         <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                            <span className="text-[11px] tabular-nums font-bold text-[var(--color-paper)] bg-red-700 px-1 py-0.5 rounded-xs">
-                                หมด
+                            <span className={`text-[11px] tabular-nums font-bold text-[var(--color-paper)] px-1 py-0.5 rounded-xs ${isOffHours ? 'bg-[var(--color-ink)]' : 'bg-red-700'}`}>
+                                {isOffHours ? 'นอกเวลา' : 'หมด'}
                             </span>
                         </div>
                     )}
@@ -156,6 +169,11 @@ const SortableMenuItem = React.memo(function SortableMenuItem({
                         <span className="text-[11px] tabular-nums text-[var(--color-muted)] bg-[var(--color-paper-2)] border border-[var(--color-rule)] px-1.5 py-0.5 rounded-xs">
                             {item.menu_categories?.name || item.category || 'ทั่วไป'}
                         </span>
+                        {hasSaleWindow(item) && (
+                            <span className="text-[11px] tabular-nums text-[var(--brand-plum)] bg-[var(--color-paper)] border border-[var(--brand-plum)] px-1.5 py-0.5 rounded-xs whitespace-nowrap">
+                                ตามเวลา {saleWindowLabel(item)}
+                            </span>
+                        )}
                         {item.remaining_stock !== null && item.remaining_stock !== undefined && (
                             <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded-xs border tabular-nums ${
                                 item.remaining_stock <= 0
@@ -251,14 +269,16 @@ const SortableMenuItem = React.memo(function SortableMenuItem({
                     {/* Quick Stock Toggle (Silent Update) */}
                     <button
                         onClick={(e) => handleToggleStock(e, item)}
-                        className={`px-2 py-1 rounded-xs text-xs tabular-nums font-bold border transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] ${
+                        className={`px-2 py-1 rounded-xs text-xs tabular-nums font-bold border transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] ${
                             item.is_available !== false 
                                 ? 'bg-[oklch(95%_0.03_150)] text-[oklch(32%_0.08_150)] border-[oklch(85%_0.05_150)] hover:bg-[oklch(92%_0.04_150)]' 
-                                : 'bg-[oklch(95%_0.03_25)] text-[oklch(42%_0.14_25)] border-[oklch(85%_0.06_25)] hover:bg-[oklch(92%_0.04_25)]'
+                                : isOffHours
+                                    ? 'bg-[var(--color-paper-2)] text-[var(--color-muted)] border-[var(--color-rule)] hover:bg-[var(--color-paper-3)]'
+                                    : 'bg-[oklch(95%_0.03_25)] text-[oklch(42%_0.14_25)] border-[oklch(85%_0.06_25)] hover:bg-[oklch(92%_0.04_25)]'
                         }`}
-                        title={item.is_available !== false ? 'คลิกเพื่อตั้งเป็นของหมด' : 'คลิกเพื่อเปิดขาย'}
+                        title={stockToggleTitle(item)}
                     >
-                        {item.is_available !== false ? 'มีของ' : 'หมด'}
+                        {item.is_available !== false ? 'มีของ' : isOffHours ? 'ปิดอยู่' : 'หมด'}
                     </button>
 
                     {/* Quick Pickup Toggle (Silent Update) */}
@@ -290,6 +310,7 @@ const SortableMenuTableRow = React.memo(function SortableMenuTableRow({
     handleToggleRecommended
 }) {
     const isOutOfStock = item.is_available === false
+    const isOffHours = isOutsideSaleWindow(item)
     const {
         attributes,
         listeners,
@@ -341,11 +362,16 @@ const SortableMenuTableRow = React.memo(function SortableMenuTableRow({
 
             {/* Name & Category */}
             <td className="py-2 px-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span className="font-bold font-sans text-sm text-[var(--color-ink)] leading-normal">{item.name}</span>
                     {item.is_drink_stamp_eligible && (
                         <span className="text-[11px] tabular-nums font-bold bg-amber-50 text-amber-900 border border-amber-300 px-1 py-0.2 rounded-xs">
                             10 FREE 1
+                        </span>
+                    )}
+                    {hasSaleWindow(item) && (
+                        <span className="text-[11px] tabular-nums text-[var(--brand-plum)] border border-[var(--brand-plum)] px-1 py-0.2 rounded-xs whitespace-nowrap">
+                            ตามเวลา {saleWindowLabel(item)}
                         </span>
                     )}
                 </div>
@@ -396,13 +422,16 @@ const SortableMenuTableRow = React.memo(function SortableMenuTableRow({
             <td className="py-2 px-3 text-center" onClick={e => e.stopPropagation()}>
                 <button
                     onClick={(e) => handleToggleStock(e, item)}
-                    className={`px-2 py-1 rounded-xs text-xs font-bold border transition-colors duration-150 cursor-pointer ${
+                    className={`px-2 py-1 rounded-xs text-xs font-bold border transition-colors duration-150 cursor-pointer whitespace-nowrap ${
                         item.is_available !== false
                             ? 'bg-green-50 text-green-800 border-green-300 hover:bg-green-100'
-                            : 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+                            : isOffHours
+                                ? 'bg-[var(--color-paper-2)] text-[var(--color-muted)] border-[var(--color-rule)] hover:bg-[var(--color-paper-3)]'
+                                : 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
                     }`}
+                    title={stockToggleTitle(item)}
                 >
-                    {item.is_available !== false ? 'มีของ' : 'หมด'}
+                    {item.is_available !== false ? 'มีของ' : isOffHours ? 'ปิดอยู่' : 'หมด'}
                 </button>
             </td>
 
@@ -489,6 +518,9 @@ export default function MenuItemList() {
         is_pickup_available: true,
         is_drink_stamp_eligible: false,
         remaining_stock: '',
+        sale_window_enabled: false,
+        sale_from: '',
+        sale_until: '',
         material_cost: 0 
     })
 
@@ -613,6 +645,9 @@ export default function MenuItemList() {
             is_pickup_available: true,
             is_drink_stamp_eligible: defaultCat?.is_drink_stamp_eligible === true,
             remaining_stock: '',
+            sale_window_enabled: false,
+            sale_from: '',
+            sale_until: '',
             material_cost: 0
         })
         setIsModalOpen(true)
@@ -635,6 +670,9 @@ export default function MenuItemList() {
             is_pickup_available: item.is_pickup_available !== false,
             is_drink_stamp_eligible: item.is_drink_stamp_eligible === true,
             remaining_stock: item.remaining_stock !== null && item.remaining_stock !== undefined ? String(item.remaining_stock) : '',
+            sale_window_enabled: hasSaleWindow(item),
+            sale_from: toHHMM(item.sale_from),
+            sale_until: toHHMM(item.sale_until),
             material_cost: 0
         })
 
@@ -749,6 +787,10 @@ export default function MenuItemList() {
     const recommendedShownIds = useMemo(() => new Set(
         recommendedItems.filter(i => i.is_available !== false).slice(0, RECOMMENDED_SLOTS).map(i => i.id)
     ), [recommendedItems])
+
+    // The sale-window columns exist only after 20261204100000_menu_sale_window.sql is applied.
+    // Until then the control stays hidden and a save never names them.
+    const saleWindowReady = menuItems.length > 0 && 'sale_from' in menuItems[0]
 
     const handleToggleRecommended = async (e, item) => {
         if (e && e.stopPropagation) e.stopPropagation()
@@ -1017,6 +1059,15 @@ export default function MenuItemList() {
             return
         }
 
+        const useSaleWindow = saleWindowReady && formData.sale_window_enabled
+        if (useSaleWindow) {
+            const windowError = saleWindowError(formData.sale_from, formData.sale_until)
+            if (windowError) {
+                toast.error(windowError)
+                return
+            }
+        }
+
         // One save at a time: a repeated tap used to run delete-then-insert on
         // menu_item_options twice (409 duplicate key) and could create the menu twice.
         if (savingRef.current) return
@@ -1066,6 +1117,11 @@ export default function MenuItemList() {
                 remaining_stock: stockVal,
                 stock_quantity: stockVal,
                 image_url: imageUrl || ''
+            }
+            // With a window, the database sets is_available from the clock as soon as the times change.
+            if (saleWindowReady) {
+                payload.sale_from = useSaleWindow ? formData.sale_from : null
+                payload.sale_until = useSaleWindow ? formData.sale_until : null
             }
 
             let savedItemId = editingItem?.id
@@ -1325,12 +1381,17 @@ export default function MenuItemList() {
                                             <div className={`text-sm font-bold truncate leading-normal ${isShown ? 'text-[var(--color-ink)]' : 'text-[var(--color-neutral)]'}`}>
                                                 {item.name}
                                             </div>
-                                            <div className="text-xs leading-normal text-[var(--color-neutral)]">
+                                            <div className="flex flex-wrap gap-x-2 text-xs leading-normal text-[var(--color-neutral)]">
                                                 <span className=" tabular-nums">฿{item.price}</span>
-                                                {isOut ? (
-                                                    <span className="ml-2 text-red-700">ของหมด · ไม่แสดง</span>
+                                                {isOutsideSaleWindow(item) ? (
+                                                    <>
+                                                        <span className="whitespace-nowrap">นอกเวลาขาย</span>
+                                                        <span className="whitespace-nowrap tabular-nums">{saleWindowLabel(item)}</span>
+                                                    </>
+                                                ) : isOut ? (
+                                                    <span className="text-red-700">ของหมด · ไม่แสดง</span>
                                                 ) : !isShown ? (
-                                                    <span className="ml-2">เกิน {RECOMMENDED_SLOTS} ช่อง · ไม่แสดง</span>
+                                                    <span>เกิน {RECOMMENDED_SLOTS} ช่อง · ไม่แสดง</span>
                                                 ) : null}
                                             </div>
                                         </div>
@@ -1628,7 +1689,9 @@ export default function MenuItemList() {
                                     />
                                     <div>
                                         <div className="text-xs tabular-nums font-bold text-[var(--color-ink)]">มีสินค้า (In Stock)</div>
-                                        <div className="text-xs text-[var(--color-neutral)] tabular-nums">เปิดให้สั่งซื้อได้</div>
+                                        <div className="text-xs text-[var(--color-neutral)] tabular-nums">
+                                            {saleWindowReady && formData.sale_window_enabled ? 'ระบบสลับให้เองตามเวลาด้านล่าง' : 'เปิดให้สั่งซื้อได้'}
+                                        </div>
                                     </div>
                                 </label>
 
@@ -1670,6 +1733,67 @@ export default function MenuItemList() {
                                         <div className="text-xs text-[var(--color-neutral)] tabular-nums">สิทธิ์ Drink Stamp</div>
                                     </div>
                                 </label>
+
+                                {/* Daily sale window: the database opens and closes the item by the clock */}
+                                {saleWindowReady && (
+                                    <div className="sm:col-span-2 bg-[var(--color-paper)] rounded-xs border border-[var(--color-rule)]">
+                                        <label className="flex items-center gap-2.5 p-2.5 cursor-pointer hover:bg-[var(--color-paper-2)] transition-colors duration-150">
+                                            <input
+                                                type="checkbox"
+                                                checked={formData.sale_window_enabled}
+                                                onChange={e => {
+                                                    const enabled = e.target.checked
+                                                    const fromName = enabled && !formData.sale_from && !formData.sale_until
+                                                        ? saleWindowFromName(formData.name)
+                                                        : null
+                                                    setFormData({
+                                                        ...formData,
+                                                        sale_window_enabled: enabled,
+                                                        ...(fromName ? { sale_from: fromName.from, sale_until: fromName.until } : {})
+                                                    })
+                                                }}
+                                                className="w-4 h-4 accent-[var(--brand-plum)]"
+                                            />
+                                            <div>
+                                                <div className="text-xs tabular-nums font-bold text-[var(--color-ink)]">เปิดขายตามเวลา (อัตโนมัติ)</div>
+                                                <div className="text-xs text-[var(--color-neutral)] tabular-nums">ระบบเปิดและปิดเมนูนี้เองทุกวัน ไม่ต้องกดเอง</div>
+                                            </div>
+                                        </label>
+
+                                        {formData.sale_window_enabled && (
+                                            <div className="p-2.5 border-t border-[var(--color-rule)]">
+                                                <div className="flex flex-wrap items-end gap-3">
+                                                    <label className="block">
+                                                        <span className="block text-xs font-bold text-[var(--color-muted)] mb-1">เปิดขาย</span>
+                                                        <input
+                                                            type="time"
+                                                            step={300}
+                                                            value={formData.sale_from}
+                                                            onChange={e => setFormData({ ...formData, sale_from: e.target.value })}
+                                                            className="h-10 bg-[var(--color-paper)] border border-[var(--color-rule)] rounded-xs px-2.5 text-sm tabular-nums text-[var(--color-ink)] focus:border-[var(--brand-plum)] focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)]"
+                                                        />
+                                                    </label>
+                                                    <label className="block">
+                                                        <span className="block text-xs font-bold text-[var(--color-muted)] mb-1">ปิดขาย</span>
+                                                        <input
+                                                            type="time"
+                                                            step={300}
+                                                            value={formData.sale_until}
+                                                            onChange={e => setFormData({ ...formData, sale_until: e.target.value })}
+                                                            className="h-10 bg-[var(--color-paper)] border border-[var(--color-rule)] rounded-xs px-2.5 text-sm tabular-nums text-[var(--color-ink)] focus:border-[var(--brand-plum)] focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)]"
+                                                        />
+                                                    </label>
+                                                </div>
+                                                <p className="mt-2 text-xs leading-normal text-[var(--color-neutral)]">
+                                                    ทุกวัน ตามเวลาไทย ระบบสลับให้ภายใน 5 นาที นอกช่วงนี้เมนูไม่แสดงให้ลูกค้าและ POS
+                                                </p>
+                                                <p className="mt-1 text-xs leading-normal text-[var(--color-neutral)]">
+                                                    ของหมดก่อนเวลา กด "หมด" เองได้ ระบบจะเปิดให้ใหม่ในรอบถัดไป
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             {/* Section 6: Option Groups Linking */}
