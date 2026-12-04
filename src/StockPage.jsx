@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from './lib/supabaseClient';
 import { fetchAllRows } from './utils/fetchAllRows';
-import { stockStatus, STOCK_STATUS_LABEL, packCapacity } from './utils/stockUtils';
-import { qtyInWords, displayUnit, shopDayOf, addDays } from './utils/stockCount';
+import { stockStatus, STOCK_STATUS_LABEL } from './utils/stockUtils';
+import { displayUnit, shopDayOf, addDays } from './utils/stockCount';
 import { stockHealth } from './utils/stockHealth';
 import { buildStockPriorityQueue } from './utils/stockReports';
 import { isLiveDeducted } from './utils/stockLiveDeduction';
@@ -521,7 +521,7 @@ export default function StockPage() {
                     transaction_type,
                     reason,
                     performed_by,
-                    stock_items ( name, unit, pack_unit, pack_size, item_type, current_quantity, min_stock_threshold, reorder_point, usage_unit, conversion_factor )
+                    stock_items ( id, name, unit, category, pack_unit, current_quantity, min_stock_threshold, reorder_point, usage_unit, conversion_factor )
                 `)
                 .gt('created_at', oneHourAgo)
                 .order('created_at', { ascending: true });
@@ -534,286 +534,15 @@ export default function StockPage() {
                 return;
             }
 
-            // 2. Group by Item to prevent duplicate lines if updated multiple times
-            // However, seeing the log of actions might be good. 
-            // User requirement: "สรุปการอัพเดท stock... push message ลงกลุ่มแค่รายการที่อัพเดทใน 1 ชม. นั้น"
-            // Let's list the unique items that were updated, and show their CURRENT status.
-            
-            const itemMap = {}; 
-            const performers = new Set();
+            // 2. Same card the LINE bot sends for "sthour" (brand v2, grouped by category,
+            //    amounts in the words the count sheet uses), so the two never drift apart.
+            const now = new Date();
+            const dateStr = now.toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Bangkok" })
+                + " " + now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }) + " น.";
+            const flexPayload = buildStockSummaryMessage(txData, "อัพเดทสต๊อก (1 ชม. ล่าสุด)", dateStr);
+            const message = flexPayload.altText;
 
-            txData.forEach(tx => {
-                const itemName = tx.stock_items?.name || 'Unknown';
-                
-                if (tx.stock_items) {
-                    if (!itemMap[itemName]) {
-                        itemMap[itemName] = {
-                            item: tx.stock_items,
-                            types: new Set()
-                        };
-                    }
-                    // A base made in the shop reads as produced, its ingredients as used for it
-                    const kind = tx.reason === 'production_in' ? 'produce' : tx.reason === 'production_out' ? 'produce_use' : tx.transaction_type;
-                    if (kind) itemMap[itemName].types.add(kind);
-                }
-                if (tx.performed_by) performers.add(tx.performed_by);
-            });
-
-            // 3. Format Message
-            let message = `📦 สรุปอัพเดทสต็อก (1 ชม. ล่าสุด)\n\n`;
-            const flexItems = [];
-            const filteredStaff = Array.from(performers).filter(name => 
-                !name.toLowerCase().includes('antigravity') && 
-                !name.toLowerCase().includes('debug')
-            );
-            const staffNames = filteredStaff.length > 0 ? filteredStaff.join(', ') : 'Staff';
-            
-            let index = 1;
-            Object.values(itemMap).forEach(({ item, types }) => {
-                // Determine Status (Logic should match StockCard and Dashboard)
-                const qty = Number(Number(item.current_quantity).toFixed(4)) || 0;
-                const minThreshold = Number(Number(item.min_stock_threshold).toFixed(4)) || 0;
-                const reorderPoint = Number(Number(item.reorder_point).toFixed(4)) || 0;
-                const EPSILON = 0.0001;
-                
-                let statusLabel = 'ปกติ';
-                let statusText = 'OK';
-                let statusColor = '#635B5F'; // Brand v2 neutral
-
-                if (qty <= EPSILON) {
-                    statusLabel = 'หมด';
-                    statusText = 'OUT';
-                    statusColor = '#41032A'; // Brand v2 plum
-                } else if ((minThreshold > 0 && qty <= minThreshold + EPSILON) || qty <= minThreshold) {
-                    statusLabel = 'วิกฤต';
-                    statusText = 'CRITICAL';
-                    statusColor = '#B42318'; // Brand v2 error red
-                } else if (reorderPoint > 0 && qty <= reorderPoint + EPSILON) {
-                    statusLabel = 'ต้องเติม';
-                    statusText = 'REORDER';
-                    statusColor = '#41032A'; // Brand v2 plum
-                }
-                
-                // Same words as the stock card and count sheet: "1 ลัง + เปิดอยู่ 1 เหลือ 5 ขวด", Thai units
-                const qtyDisplay = qty <= EPSILON ? 'หมด' : qtyInWords(item, qty, packCapacity(item));
-
-                // Map Action Types
-                const actionLabels = Array.from(types).map(t => {
-                    if (t === 'produce') return 'ผลิต';
-                    if (t === 'produce_use') return 'ใช้ผลิต';
-                    if (t === 'in') return 'รับเข้า';
-                    if (t === 'out') return 'เบิกออก';
-                    if (t === 'set') return 'ปรับยอด';
-                    return t;
-                }).join(', ');
-
-                message += `${index}. ${item.name}\n   (ทำรายการ: ${actionLabels})\n   สถานะล่าสุด: ${qtyDisplay} [${statusLabel}] (จุดวิกฤต ${minThreshold} / จุดสั่งซื้อ ${reorderPoint} ${displayUnit(item.unit)})\n\n`;
-                
-                const displayIndex = String(index).padStart(2, '0');
-                
-                flexItems.push({
-                    type: "box",
-                    layout: "horizontal",
-                    margin: "md",
-                    contents: [
-                        {
-                            type: "box",
-                            layout: "vertical",
-                            flex: 6,
-                            contents: [
-                                {
-                                    type: "text",
-                                    text: `${displayIndex} // ${item.name}`,
-                                    weight: "bold",
-                                    size: "sm",
-                                    color: "#1C1C1C",
-                                    wrap: true
-                                },
-                                {
-                                    type: "text",
-                                    text: `ACTION: ${actionLabels.toUpperCase()}`,
-                                    size: "xxs",
-                                    color: "#8C8C8C",
-                                    margin: "xs"
-                                }
-                            ]
-                        },
-                        {
-                            type: "box",
-                            layout: "vertical",
-                            flex: 5,
-                            alignItems: "flex-end",
-                            contents: [
-                                {
-                                    type: "text",
-                                    text: qtyDisplay,
-                                    size: "sm",
-                                    weight: "bold",
-                                    color: "#1C1C1C",
-                                    align: "end",
-                                    wrap: true
-                                },
-                                {
-                                    type: "box",
-                                    layout: "horizontal",
-                                    spacing: "xs",
-                                    alignItems: "center",
-                                    margin: "xs",
-                                    contents: [
-                                        {
-                                            type: "text",
-                                            text: "●",
-                                            color: statusColor,
-                                            size: "xxs",
-                                            flex: 0
-                                        },
-                                        {
-                                            type: "text",
-                                            text: statusText,
-                                            size: "xxs",
-                                            color: "#8C8C8C",
-                                            weight: "bold",
-                                            flex: 0
-                                        }
-                                    ]
-                                },
-                                {
-                                    type: "text",
-                                    text: `Critical: ${minThreshold} | Reorder: ${reorderPoint}`,
-                                    size: "xxs",
-                                    color: "#8C8C8C",
-                                    align: "end",
-                                    margin: "xs"
-                                }
-                            ]
-                        }
-                    ]
-                });
-                
-                index++;
-            });
-
-            message += `โดย: ${staffNames}`;
-
-            const bubbles = [];
-            const chunkSize = 8;
-            for (let i = 0; i < flexItems.length; i += chunkSize) {
-                const chunk = flexItems.slice(i, i + chunkSize);
-                
-                // Add elegant separators between elements in the chunk
-                const chunkContents = [];
-                chunk.forEach((itemBox, itemIdx) => {
-                    if (itemIdx > 0) {
-                        chunkContents.push({
-                            type: "separator",
-                            color: "#EAEAEA",
-                            margin: "md"
-                        });
-                    }
-                    chunkContents.push(itemBox);
-                });
-
-                bubbles.push({
-                    type: "bubble",
-                    size: "mega",
-                    styles: {
-                        body: {
-                            backgroundColor: "#F4F4F4"
-                        },
-                        footer: {
-                            backgroundColor: "#F4F4F4",
-                            separator: true,
-                            separatorColor: "#EAEAEA"
-                        }
-                    },
-                    body: {
-                        type: "box",
-                        layout: "vertical",
-                        paddingAll: "xl",
-                        spacing: "md",
-                        contents: [
-                            {
-                                type: "text",
-                                text: "SYSTEM // STOCK UPDATE",
-                                size: "xxs",
-                                color: "#8C8C8C",
-                                weight: "bold"
-                            },
-                            {
-                                type: "text",
-                                text: `1 ชั่วโมงล่าสุด (หน้า ${bubbles.length + 1})`,
-                                size: "xl",
-                                weight: "bold",
-                                color: "#1C1C1C"
-                            },
-                            {
-                                type: "box",
-                                layout: "horizontal",
-                                spacing: "xs",
-                                alignItems: "center",
-                                contents: [
-                                    {
-                                        type: "text",
-                                        text: "●",
-                                        color: "#1C6C38",
-                                        size: "xs",
-                                        flex: 0
-                                    },
-                                    {
-                                        type: "text",
-                                        text: "REPORT GENERATED",
-                                        size: "xs",
-                                        weight: "bold",
-                                        color: "#1C1C1C",
-                                        flex: 1
-                                    }
-                                ]
-                            },
-                            {
-                                type: "separator",
-                                color: "#EAEAEA",
-                                margin: "md"
-                            },
-                            {
-                                type: "box",
-                                layout: "vertical",
-                                spacing: "md",
-                                contents: chunkContents
-                            }
-                        ]
-                    },
-                    footer: {
-                        type: "box",
-                        layout: "vertical",
-                        paddingAll: "md",
-                        contents: [
-                            {
-                                type: "text",
-                                text: "ONHAUS SYSTEM ©",
-                                size: "xxs",
-                                color: "#A5A5A5",
-                                weight: "bold",
-                                align: "center"
-                            }
-                        ]
-                    }
-                });
-            }
-
-            if (bubbles.length > 5) {
-                bubbles.length = 5;
-            }
-
-            const flexPayload = {
-                type: "flex",
-                altText: "📦 สรุปอัพเดทสต็อก (1 ชม. ล่าสุด)",
-                contents: bubbles.length === 1 ? bubbles[0] : {
-                    type: "carousel",
-                    contents: bubbles
-                }
-            };
-
-            // 4. Send
+            // 3. Send
             const { error: sendError } = await supabase.functions.invoke('send-line-notify', {
                 body: { message, flexPayload }
             });
