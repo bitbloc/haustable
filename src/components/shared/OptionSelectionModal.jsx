@@ -1,7 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import { Fragment, useState, useEffect, useRef } from 'react'
 import { X, Plus, Minus } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { toast } from 'sonner'
+import { supabase } from '../../lib/supabaseClient'
+import { defaultChoiceId, followUpKey, followUpsFor, loadFollowUpIndex, peekFollowUpIndex } from '../../utils/optionFollowUps'
 
 // Default copy matches what POS and booking have always shown; customer pages pass `labels`
 const DEFAULT_LABELS = {
@@ -32,51 +34,83 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
     const [selectedOptions, setSelectedOptions] = useState({})
     const [itemNote, setItemNote] = useState('')
     const confirmingRef = useRef(false)
+    // Which choices ask a second question (a set's drink asks that drink's sweetness level).
+    // Starts from what is already known, then refreshes; empty = the sheet as it always was.
+    const [followUpIndex, setFollowUpIndex] = useState(peekFollowUpIndex)
 
-    // Preselect single-choice options on load (only available choices)
+    useEffect(() => {
+        let alive = true
+        loadFollowUpIndex(supabase).then(index => { if (alive) setFollowUpIndex(index) })
+        return () => { alive = false }
+    }, [])
+
+    // Preselect single-choice options on load: the menu's own default, else the group's, else the first on sale
     useEffect(() => {
         confirmingRef.current = false;
         if (!item || !item.menu_item_options) return;
         const defaults = {};
         item.menu_item_options.forEach(rel => {
             const group = rel?.option_groups;
-            if (group && group.is_required && group.selection_type === 'single' && group.option_choices && group.option_choices.length > 0) {
-                const sortedChoices = [...group.option_choices]
-                    .filter(c => c.is_available !== false)
-                    .sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
-                if (sortedChoices.length > 0) {
-                    defaults[group.id] = [sortedChoices[0].id];
-                }
+            if (group && group.is_required && group.selection_type === 'single') {
+                const choiceId = defaultChoiceId(group, item.option_defaults?.[group.id]);
+                if (choiceId) defaults[group.id] = [choiceId];
             }
         });
         setSelectedOptions(defaults);
     }, [item]);
 
+    // A follow-up group that was never touched shows its default (the drink's own, when it has one)
+    const followUpSelections = (choiceId, followUp) => {
+        const picked = selectedOptions[followUpKey(choiceId, followUp.group.id)]
+        if (picked) return picked
+        const group = followUp.group
+        if (!group.is_required || group.selection_type !== 'single') return []
+        const choiceIdDefault = defaultChoiceId(group, followUp.defaultChoiceId)
+        return choiceIdDefault ? [choiceIdDefault] : []
+    }
+
+    // Every group on screen with what is selected in it: the item's own groups, each followed
+    // by the groups its selected choices ask for. `parent` is the choice that asked.
+    const visibleGroups = () => {
+        const list = []
+        const rels = [...(item.menu_item_options || [])].sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+        for (const rel of rels) {
+            const group = rel?.option_groups
+            if (!group) continue
+            const selections = selectedOptions[group.id] || []
+            list.push({ key: group.id, group, selections, parent: null })
+            const chosen = [...(group.option_choices || [])]
+                .filter(c => selections.includes(c.id))
+                .sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+            for (const choice of chosen) {
+                for (const followUp of followUpsFor(followUpIndex, item, choice.id)) {
+                    list.push({
+                        key: followUpKey(choice.id, followUp.group.id),
+                        group: followUp.group,
+                        selections: followUpSelections(choice.id, followUp),
+                        parent: choice,
+                    })
+                }
+            }
+        }
+        return list
+    }
+
     // Calculate Total Price
     const calculateTotal = () => {
         let optionsTotal = 0
-        if (item.menu_item_options) {
-            item.menu_item_options.forEach(optGroupRel => {
-                const group = optGroupRel?.option_groups
-                if (!group) return
-                const selections = selectedOptions[group.id] || []
-
-                if (group.option_choices) {
-                    group.option_choices.forEach(choice => {
-                        if (selections.includes(choice.id)) {
-                            optionsTotal += Number(choice.price_modifier || 0)
-                        }
-                    })
-                }
-            })
+        for (const { group, selections } of visibleGroups()) {
+            for (const choice of group.option_choices || []) {
+                if (selections.includes(choice.id)) optionsTotal += Number(choice.price_modifier || 0)
+            }
         }
         return ((item.price || 0) + optionsTotal) * quantity
     }
 
     const currentTotal = calculateTotal()
 
-    const handleOptionToggle = (group, choiceId) => {
-        const currentSelections = selectedOptions[group.id] || []
+    // `key` and `currentSelections` differ from the group's own only for a follow-up group
+    const handleOptionToggle = (group, choiceId, key = group.id, currentSelections = selectedOptions[key] || []) => {
 
         if (group.selection_type === 'single') {
             // Check if already selected - if so, deselect it unless it is required
@@ -84,13 +118,13 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
                 if (!group.is_required) {
                     setSelectedOptions(prev => ({
                         ...prev,
-                        [group.id]: []
+                        [key]: []
                     }))
                 }
             } else {
                 setSelectedOptions(prev => ({
                     ...prev,
-                    [group.id]: [choiceId]
+                    [key]: [choiceId]
                 }))
             }
         } else {
@@ -98,7 +132,7 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
             if (currentSelections.includes(choiceId)) {
                 setSelectedOptions(prev => ({
                     ...prev,
-                    [group.id]: currentSelections.filter(id => id !== choiceId)
+                    [key]: currentSelections.filter(id => id !== choiceId)
                 }))
             } else {
                 // Check max selection
@@ -108,24 +142,17 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
                 }
                 setSelectedOptions(prev => ({
                     ...prev,
-                    [group.id]: [...currentSelections, choiceId]
+                    [key]: [...currentSelections, choiceId]
                 }))
             }
         }
     }
 
     const validateSelections = () => {
-        if (!item.menu_item_options) return true
-
-        for (const rel of item.menu_item_options) {
-            const group = rel?.option_groups
-            if (!group) continue
-            if (group.is_required) {
-                const selections = selectedOptions[group.id] || []
-                if (selections.length < (group.min_selection || 1)) {
-                    toast.error(fill(L.toastRequired, { group: localize(group, 'name') }))
-                    return false
-                }
+        for (const { group, selections } of visibleGroups()) {
+            if (group.is_required && selections.length < (group.min_selection || 1)) {
+                toast.error(fill(L.toastRequired, { group: localize(group, 'name') }))
+                return false
             }
         }
         return true
@@ -137,23 +164,23 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
             confirmingRef.current = true;
             try {
                 // Prepare options summary for cart and slips
+                // A follow-up choice (the sweetness of a set's drink) is an ordinary entry right
+                // after the choice that asked for it; parent_choice_id says which one that was.
                 const optionsSummary = []
-                if (item.menu_item_options) {
-                    item.menu_item_options.forEach(rel => {
-                        const group = rel?.option_groups
-                        if (!group) return
-                        const selections = selectedOptions[group.id] || []
-                        group.option_choices?.forEach(choice => {
-                            if (selections.includes(choice.id)) {
-                                optionsSummary.push({
-                                    group_id: group.id,
-                                    group_name: group.name,
-                                    choice_id: choice.id,
-                                    name: choice.name,
-                                    price: Number(choice.price_modifier || 0)
-                                })
-                            }
-                        })
+                const chosenIds = {}
+                for (const { key, group, selections, parent } of visibleGroups()) {
+                    chosenIds[key] = selections
+                    group.option_choices?.forEach(choice => {
+                        if (selections.includes(choice.id)) {
+                            optionsSummary.push({
+                                group_id: group.id,
+                                group_name: group.name,
+                                choice_id: choice.id,
+                                name: choice.name,
+                                price: Number(choice.price_modifier || 0),
+                                ...(parent ? { parent_choice_id: parent.id } : {})
+                            })
+                        }
                     })
                 }
 
@@ -173,7 +200,7 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
                     qty: quantity,
                     price: unitPrice,
                     selected_options: optionsSummary,
-                    selectedOptions: selectedOptions, // Raw IDs for logic
+                    selectedOptions: chosenIds, // Raw IDs for logic (what is on screen, defaults included)
                     optionsSummary: optionsSummary, // readable text for UI
                     item_note: itemNote.trim(),
                     itemNote: itemNote.trim(),
@@ -224,7 +251,64 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
                     {item.menu_item_options?.sort((a, b) => a.display_order - b.display_order).map(rel => {
                         const group = rel.option_groups
                         const currentSelections = selectedOptions[group.id] || []
-                        
+
+                        // Second question of a selected choice (the sweetness of a set's drink): opens
+                        // right under that choice, tinted, so it reads as part of it.
+                        const renderFollowUps = (choice, isLast) => followUpsFor(followUpIndex, item, choice.id).map(followUp => {
+                            const sub = followUp.group
+                            const subKey = followUpKey(choice.id, sub.id)
+                            const subSelections = followUpSelections(choice.id, followUp)
+                            const isSingle = sub.selection_type === 'single'
+                            return (
+                                <div key={subKey} className={`${isLast ? 'border-t' : 'border-b'} border-[var(--color-rule)] bg-[var(--color-paper-2)] px-4 pt-3 pb-4`}>
+                                    <div className="flex justify-between items-baseline gap-3 mb-2">
+                                        <h5 className="text-base leading-normal text-[var(--color-ink)]">
+                                            <span className="font-bold">{localize(sub, 'name')}</span>
+                                            <span className="text-[var(--color-muted)]"> · {localize(choice, 'name')}</span>
+                                        </h5>
+                                        <div className={`text-xs text-[var(--color-neutral)] whitespace-nowrap ${labels ? '' : 'font-mono'}`}>
+                                            {sub.is_required && <span className="text-[var(--color-accent)] font-bold mr-1">{L.required}</span>}
+                                            {isSingle ? L.pickOne : fill(L.pickMax, { n: sub.max_selection })}
+                                        </div>
+                                    </div>
+                                    <div
+                                        role={isSingle ? 'radiogroup' : 'group'}
+                                        aria-label={`${localize(sub, 'name')} · ${localize(choice, 'name')}`}
+                                        className="grid grid-cols-2 gap-px bg-[var(--color-rule)] border border-[var(--color-rule)]"
+                                    >
+                                        {[...(sub.option_choices || [])].sort((a, b) => a.display_order - b.display_order).map(subChoice => {
+                                            const isSoldOut = subChoice.is_available === false
+                                            const isSelected = subSelections.includes(subChoice.id)
+                                            return (
+                                                <button
+                                                    key={subChoice.id}
+                                                    type="button"
+                                                    role={isSingle ? 'radio' : 'checkbox'}
+                                                    aria-checked={isSelected}
+                                                    disabled={isSoldOut}
+                                                    onClick={() => handleOptionToggle(sub, subChoice.id, subKey, subSelections)}
+                                                    className={`min-h-12 px-3 py-2 flex items-center gap-2 text-left bg-[var(--color-paper)] select-none touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand-plum)] ${
+                                                        isSoldOut ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer active:bg-[var(--color-paper-2)]'
+                                                    }`}
+                                                >
+                                                    <span aria-hidden="true" className={`w-5 h-5 flex items-center justify-center shrink-0 ${isSingle ? 'rounded-full' : 'rounded-sm'} border ${isSelected ? 'border-[var(--color-ink)]' : 'border-[var(--color-rule)]'}`}>
+                                                        {isSelected && <span className={`w-2.5 h-2.5 bg-[var(--color-ink)] ${isSingle ? 'rounded-full' : 'rounded-sm'}`} />}
+                                                    </span>
+                                                    <span className={`text-base leading-normal text-[var(--color-ink)] ${isSelected ? 'font-bold' : ''}`}>
+                                                        {localize(subChoice, 'name')}
+                                                        {isSoldOut && <span className="font-normal text-[var(--color-muted)]"> ({L.soldOut})</span>}
+                                                    </span>
+                                                    {Number(subChoice.price_modifier) > 0 && (
+                                                        <span className="ml-auto font-mono text-sm text-[var(--color-neutral)]">+{Number(subChoice.price_modifier)}</span>
+                                                    )}
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            )
+                        })
+
                         return (
                             <div key={group.id} className="mb-2 bg-[var(--color-paper)] border-b border-[var(--color-rule)]">
                                 <div className="flex justify-between items-baseline p-4 border-b border-[var(--color-rule)] bg-[var(--color-paper)]">
@@ -241,8 +325,8 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
                                         const isSelected = currentSelections.includes(choice.id)
                                         const isLast = index === group.option_choices.length - 1;
                                         return (
+                                            <Fragment key={choice.id}>
                                             <div
-                                                key={choice.id}
                                                 onClick={() => {
                                                     if (!isSoldOut) handleOptionToggle(group, choice.id);
                                                 }}
@@ -271,9 +355,12 @@ export default function OptionSelectionModal({ item, onClose, onConfirm, labels,
                                                     </span>
                                                 )}
                                             </div>
+                                            {isSelected && renderFollowUps(choice, isLast)}
+                                            </Fragment>
                                         )
                                     })}
                                 </div>
+
                             </div>
                         )
                     })}

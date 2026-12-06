@@ -53,6 +53,8 @@ const MenuOptionStockPanel = forwardRef(function MenuOptionStockPanel({ menuId, 
     const [saving, setSaving] = useState(null);
     const [search, setSearch] = useState({});       // choiceId -> text
     const [rowErrors, setRowErrors] = useState({}); // row.key -> message
+    // menu_items.option_defaults {group id: choice id}; null = the column is not in the database yet
+    const [menuDefaults, setMenuDefaults] = useState(null);
 
     const itemsById = useMemo(() => new Map(stockItems.map(i => [i.id, i])), [stockItems]);
     const menusById = useMemo(() => new Map(allMenus.map(m => [Number(m.id), m])), [allMenus]);
@@ -71,6 +73,8 @@ const MenuOptionStockPanel = forwardRef(function MenuOptionStockPanel({ menuId, 
         try {
             const { data: links, error: linkErr } = await supabase.from('menu_item_options').select('option_group_id').eq('menu_item_id', menuId);
             if (linkErr) throw linkErr;
+            const { data: own, error: ownErr } = await supabase.from('menu_items').select('option_defaults').eq('id', menuId).maybeSingle();
+            setMenuDefaults(ownErr ? null : (own?.option_defaults || {}));
             const groupIds = [...new Set((links || []).map(l => l.option_group_id).filter(Boolean))];
             if (!groupIds.length) { setGroups([]); setExisting([]); setDrafts({}); setDirty({}); setRowErrors({}); return; }
             const [{ data: gs, error: groupErr }, { data: menuList, error: menuErr }] = await Promise.all([
@@ -142,6 +146,16 @@ const MenuOptionStockPanel = forwardRef(function MenuOptionStockPanel({ menuId, 
         if (error) { toast.error('บันทึกไม่สำเร็จ: ' + error.message); return; }
         onSweetenerChanged?.(item.id, next);
         toast.success(next ? `${item.name} เป็นสารให้ความหวานแล้ว (ทุกเมนู)` : `${item.name} ไม่นับเป็นสารให้ความหวานแล้ว (ทุกเมนู)`);
+    };
+
+    // The level the order sheet preselects for this menu; null = follow the group's default
+    const saveMenuDefault = async (group, choice) => {
+        const next = { ...(menuDefaults || {}) };
+        if (choice) next[group.id] = choice.id; else delete next[group.id];
+        const { error } = await supabase.from('menu_items').update({ option_defaults: next }).eq('id', menuId);
+        if (error) { toast.error('บันทึกไม่สำเร็จ: ' + error.message); return; }
+        setMenuDefaults(next);
+        toast.success(choice ? `เมนูนี้เลือก "${choice.name}" ไว้ให้แล้ว` : 'เมนูนี้ใช้ค่าเริ่มต้นของกลุ่มแล้ว');
     };
 
     // Always from the latest rows, so quick edits (sign, then amount) never overwrite each other
@@ -286,6 +300,236 @@ const MenuOptionStockPanel = forwardRef(function MenuOptionStockPanel({ menuId, 
         );
     }
 
+    // One choice and its stock rules for this menu. `level` = a sweetness level: its rows are
+    // the amounts of that level as written, the level's multiplier is not applied to them.
+    const renderChoiceRules = (c, { level = false } = {}) => {
+        const rows = drafts[c.id] || [];
+        const generic = existing.filter(r => r.choice_id === c.id && r.menu_item_id === null);
+        const q = (search[c.id] || '').trim().toLowerCase();
+        const usedStock = new Set(rows.map(r => r.stock_item_id).filter(Boolean));
+        const usedMenus = new Set(rows.map(r => r.linked_menu_item_id).filter(v => v !== null && v !== undefined && v !== '').map(Number));
+        const stockAll = q ? stockItems.filter(i => !usedStock.has(i.id) && String(i.name || '').toLowerCase().includes(q)) : [];
+        const menuAll = q ? allMenus.filter(m => !usedMenus.has(Number(m.id)) && String(m.name || '').toLowerCase().includes(q) && String(m.id) !== String(menuId)) : [];
+        const stockMatches = stockAll.slice(0, STOCK_RESULTS);
+        const menuMatches = menuAll.slice(0, MENU_RESULTS);
+        const hiddenMatches = (stockAll.length - stockMatches.length) + (menuAll.length - menuMatches.length);
+        const searchId = `option-add-${c.id}`;
+        return (
+            <div key={c.id} className="@3xl/panel:grid @3xl/panel:grid-cols-[15rem_minmax(0,1fr)] @3xl/panel:divide-x @3xl/panel:divide-[var(--color-rule)]">
+                {/* The choice */}
+                <div className="px-3 pt-3 @3xl/panel:py-3 flex @3xl/panel:flex-col items-start justify-between @3xl/panel:justify-start gap-2">
+                    <div className="min-w-0">
+                        <div className={`text-sm font-medium leading-6 break-words ${INK}`}>{c.name}</div>
+                        {dirty[c.id] && (
+                            <p className="text-[13px] leading-5 font-medium text-[var(--brand-plum)]" role="status">ยังไม่ได้บันทึก</p>
+                        )}
+                    </div>
+                    {dirty[c.id] && (
+                        <button type="button" disabled={saving === c.id} onClick={() => saveChoice(c)}
+                            className="admin-btn h-9 shrink-0">
+                            {saving === c.id ? 'กำลังบันทึก…' : 'บันทึก'}
+                        </button>
+                    )}
+                </div>
+
+                {/* What the choice does to stock */}
+                <div className="@container/rules px-3 pb-3 pt-1 @3xl/panel:pt-3">
+                    <div className={`pl-3 border-l ${RULE} @3xl/panel:pl-0 @3xl/panel:border-l-0 space-y-2`}>
+                        {rows.length === 0 && (
+                            generic.length ? (
+                                <div className={`text-[13px] leading-5 ${INK}`}>
+                                    <div className="font-semibold">ตัดตามค่ากลาง (ใช้กับทุกเมนู)</div>
+                                    {generic.map(r => {
+                                        const sign = Number(r.quantity) > 0 ? '+' : '−';
+                                        if (r.linked_menu_item_id != null) {
+                                            const m = menusById.get(Number(r.linked_menu_item_id));
+                                            const fixed = (r.linked_choice_ids || []).map(id => linkedChoiceNames.get(id)).filter(Boolean);
+                                            return (
+                                                <div key={r.id} className="tabular-nums">
+                                                    {sign}{fmt(Math.abs(r.quantity))} ที่ สูตรเมนู: {m?.name || `#${r.linked_menu_item_id}`}
+                                                    {fixed.length > 0 && <span className={MUTED}> (ใช้เสมอ: {fixed.join(', ')})</span>}
+                                                </div>
+                                            );
+                                        }
+                                        const it = itemsById.get(r.stock_item_id);
+                                        return <div key={r.id} className="tabular-nums">{sign}{fmt(Math.abs(r.quantity))} {unitLabel(it?.usage_unit)} {it?.name || ''}</div>;
+                                    })}
+                                </div>
+                            ) : Number(c.price_modifier) > 0 ? (
+                                <p className="text-[13px] leading-6 font-medium text-[var(--brand-plum)]">
+                                    คิดเงินเพิ่ม <span className="tabular-nums">฿{fmt(c.price_modifier)}</span> แต่ยังไม่ตัดสต๊อก
+                                </p>
+                            ) : (
+                                <p className={`text-[13px] leading-6 ${NEUTRAL}`}>{level ? 'ใช้สูตรหลักคูณตัวคูณ' : 'ไม่ตัดสต๊อกเพิ่ม'}</p>
+                            )
+                        )}
+
+                        {rows.length > 0 && (
+                            <div className="divide-y divide-[var(--color-rule)]">
+                                {rows.map(r => {
+                                    const isLinkedMenu = r.linked_menu_item_id !== null && r.linked_menu_item_id !== undefined && r.linked_menu_item_id !== '';
+                                    const linkedMenu = isLinkedMenu ? menusById.get(Number(r.linked_menu_item_id)) : null;
+                                    const it = !isLinkedMenu ? itemsById.get(r.stock_item_id) : null;
+                                    const unit = isLinkedMenu ? 'ที่' : unitLabel(it?.usage_unit || it?.unit);
+                                    const rowName = isLinkedMenu ? `สูตรเมนู: ${linkedMenu?.name || `#${r.linked_menu_item_id}`}` : (it?.name || 'วัตถุดิบ');
+                                    const err = rowErrors[r.key];
+                                    // What this row adds to (or takes off) the cost of one serving
+                                    const signed = signedQuantity(r.sign, r.amount);
+                                    const rowCost = !isLinkedMenu && unitCostOf && Number.isFinite(signed) ? unitCostOf(r.stock_item_id) * signed : null;
+                                    return (
+                                        <div key={r.key} className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center gap-x-3 gap-y-2">
+                                            <div className={`order-1 flex-1 min-w-0 text-sm leading-6 break-words ${INK}`}>{rowName}</div>
+
+                                            <div className="order-3 basis-full @2xl/rules:order-2 @2xl/rules:basis-auto flex flex-wrap items-center gap-2">
+                                                <div
+                                                    className={`inline-flex border ${RULE} divide-x divide-[var(--color-rule)] shrink-0`}
+                                                    role="group"
+                                                    aria-label={`ทิศทางสต๊อก ${rowName}`}
+                                                >
+                                                    {[
+                                                        ['plus', 'ใช้เพิ่ม', 'bg-[var(--color-ink)] text-[var(--color-paper)]'],
+                                                        ['minus', 'ใช้น้อยลง', 'bg-[var(--brand-plum)] text-[var(--color-paper)]']
+                                                    ].map(([value, label, activeCls]) => (
+                                                        <button
+                                                            key={value}
+                                                            type="button"
+                                                            aria-pressed={r.sign === value}
+                                                            onClick={() => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, sign: value } : x), r.key)}
+                                                            className={`h-11 px-3 text-[13px] font-semibold whitespace-nowrap cursor-pointer touch-manipulation transition-colors ${FOCUS} ${
+                                                                r.sign === value
+                                                                    ? activeCls
+                                                                    : `bg-[var(--color-paper)] ${MUTED} hover:bg-[var(--color-paper-2)]`
+                                                            }`}
+                                                        >
+                                                            {label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+
+                                                <div className="flex flex-1 items-center gap-2 min-w-[11rem] @2xl/rules:flex-none">
+                                                    <div className={`flex flex-1 @2xl/rules:flex-none @2xl/rules:w-44 border ${err ? 'border-[var(--error-red)]' : RULE} divide-x divide-[var(--color-rule)] bg-[var(--color-paper)] focus-within:border-[var(--brand-plum)]`}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, amount: stepOptionAmount(x.amount, -1) } : x), r.key)}
+                                                            className={`w-11 h-11 shrink-0 flex items-center justify-center text-lg font-semibold leading-none ${INK} bg-[var(--color-paper)] hover:bg-[var(--color-paper-2)] active:bg-[var(--color-paper-3)] cursor-pointer touch-manipulation ${FOCUS}`}
+                                                            aria-label={`ลดจำนวน ${rowName} 1`}
+                                                        >
+                                                            −
+                                                        </button>
+                                                        <input
+                                                            type="text"
+                                                            inputMode="decimal"
+                                                            autoComplete="off"
+                                                            value={r.amount}
+                                                            placeholder="0"
+                                                            onChange={e => {
+                                                                const parsed = parseOptionAmountInput(e.target.value, r.sign);
+                                                                updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, sign: parsed.sign, amount: parsed.amount } : x), r.key);
+                                                            }}
+                                                            className={`flex-1 min-w-[52px] w-full h-11 px-2 bg-transparent text-center text-base font-medium tabular-nums ${INK} outline-none`}
+                                                            aria-label={`จำนวน ${rowName} (${unit})`}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, amount: stepOptionAmount(x.amount, 1) } : x), r.key)}
+                                                            className={`w-11 h-11 shrink-0 flex items-center justify-center text-lg font-semibold leading-none ${INK} bg-[var(--color-paper)] hover:bg-[var(--color-paper-2)] active:bg-[var(--color-paper-3)] cursor-pointer touch-manipulation ${FOCUS}`}
+                                                            aria-label={`เพิ่มจำนวน ${rowName} 1`}
+                                                        >
+                                                            +
+                                                        </button>
+                                                    </div>
+                                                    <span className={`w-12 shrink-0 text-[13px] leading-5 ${NEUTRAL}`}>{unit}</span>
+                                                    {rowCost !== null && rowCost !== 0 && (
+                                                        <span className={`w-16 shrink-0 text-right text-[13px] leading-5 font-semibold tabular-nums ${INK}`} title="ต้นทุนที่ตัวเลือกนี้เพิ่มหรือลดต่อ 1 ที่">
+                                                            {rowCost < 0 ? '−' : '+'}฿{baht(rowCost)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => updateDraft(c.id, cur => cur.filter(x => x.key !== r.key), r.key)}
+                                                className={`order-2 @2xl/rules:order-3 shrink-0 min-h-11 px-2 -mr-2 text-[13px] ${NEUTRAL} hover:text-[var(--error-red)] cursor-pointer touch-manipulation ${FOCUS}`}
+                                                aria-label={`ลบ ${rowName}`}
+                                            >
+                                                ลบ
+                                            </button>
+
+                                            {isLinkedMenu && (
+                                                <div className="order-4 basis-full empty:hidden">
+                                                    <FixedChoiceEditor
+                                                        menuName={linkedMenu?.name || ''}
+                                                        groups={linked.groupsByMenu[String(r.linked_menu_item_id)] || []}
+                                                        value={r.linked_choice_ids || []}
+                                                        loading={linked.loading}
+                                                        onChange={(next) => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, linked_choice_ids: next } : x), r.key)}
+                                                    />
+                                                </div>
+                                            )}
+
+                                            {err && (
+                                                <p className="order-5 basis-full text-[13px] text-[var(--error-red)] leading-5" role="alert">{err}</p>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        <div className="relative max-w-md">
+                            <label htmlFor={searchId} className="sr-only">เพิ่มวัตถุดิบหรือเมนูขายให้ตัวเลือก {c.name}</label>
+                            <input
+                                id={searchId}
+                                type="text"
+                                value={search[c.id] || ''}
+                                onChange={e => setSearch(prev => ({ ...prev, [c.id]: e.target.value }))}
+                                placeholder={rows.length === 0 && generic.length ? '+ ตั้งค่าเฉพาะเมนูนี้ (แทนค่ากลาง)' : '+ เพิ่มวัตถุดิบ หรือ พิมพ์ชื่อเมนูขาย'}
+                                className={`h-11 w-full px-3 border ${FIELD} bg-[var(--color-paper)] text-base @3xl/panel:text-sm ${INK} placeholder:text-[var(--color-neutral)] outline-none focus:border-[var(--brand-plum)]`}
+                            />
+                            {(stockMatches.length > 0 || menuMatches.length > 0) && (
+                                <ul className="absolute z-20 left-0 right-0 mt-1 border border-[var(--color-ink)] bg-[var(--color-paper)] divide-y divide-[var(--color-rule)]">
+                                    {stockMatches.map(i => (
+                                        <li key={i.id}>
+                                            <button type="button"
+                                                onClick={() => {
+                                                    updateDraft(c.id, cur => [...cur, { key: key(), id: null, stock_item_id: i.id, linked_menu_item_id: null, menu_item_id: menuId, sign: 'plus', amount: '' }]);
+                                                    setSearch(prev => ({ ...prev, [c.id]: '' }));
+                                                }}
+                                                className={`w-full min-h-11 text-left px-3 py-2.5 flex items-baseline justify-between gap-2 text-sm ${INK} hover:bg-[var(--color-paper-2)] cursor-pointer ${FOCUS}`}>
+                                                <span className="break-words">{i.name}</span>
+                                                <span className={`text-[13px] shrink-0 ${NEUTRAL}`}>{unitLabel(i.usage_unit || i.unit)}</span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                    {menuMatches.map(m => (
+                                        <li key={`menu_${m.id}`}>
+                                            <button type="button"
+                                                onClick={() => {
+                                                    updateDraft(c.id, cur => [...cur, { key: key(), id: null, stock_item_id: '', linked_menu_item_id: Number(m.id), linked_choice_ids: [], menu_item_id: menuId, sign: 'plus', amount: '1' }]);
+                                                    setSearch(prev => ({ ...prev, [c.id]: '' }));
+                                                }}
+                                                className={`w-full min-h-11 text-left px-3 py-2.5 flex items-baseline justify-between gap-2 text-sm ${INK} hover:bg-[var(--color-paper-2)] cursor-pointer ${FOCUS}`}>
+                                                <span className="break-words font-semibold">สูตรเมนู: {m.name}</span>
+                                                <span className="text-[13px] shrink-0 text-[var(--brand-plum)] font-semibold">เมนูขาย (ที่)</span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                    {hiddenMatches > 0 && (
+                                        <li className={`px-3 py-2 text-[13px] leading-5 ${NEUTRAL}`}>อีก {hiddenMatches} รายการ พิมพ์ชื่อเพิ่มเพื่อค้นให้แคบลง</li>
+                                    )}
+                                </ul>
+                            )}
+                            {q && stockMatches.length === 0 && menuMatches.length === 0 && (
+                                <p className={`mt-1 text-[13px] leading-5 ${NEUTRAL}`}>ไม่พบ “{search[c.id].trim()}” ในคลังวัตถุดิบหรือเมนูขาย</p>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
     const sweetenerLines = recipeLines.filter(r => r.item.is_sweetener);
     const band = `px-3 py-2.5 bg-[var(--color-paper-2)] border-b ${RULE}`;
 
@@ -360,9 +604,42 @@ const MenuOptionStockPanel = forwardRef(function MenuOptionStockPanel({ menuId, 
                                     })}
                                 </tbody>
                             </table>
+                            {menuDefaults !== null && (() => {
+                                const groupDefault = g.option_choices.find(c => c.is_default === true) || g.option_choices.find(c => c.is_available !== false);
+                                const mine = g.option_choices.find(c => c.id === menuDefaults[g.id]) || null;
+                                const pill = (active) => `min-h-9 px-3 border text-[13px] leading-5 cursor-pointer transition-colors ${FOCUS} ${active ? 'border-[var(--brand-plum)] bg-[var(--brand-plum)] text-[var(--color-paper)]' : `${RULE} ${MUTED} hover:border-[var(--color-ink)]`}`;
+                                return (
+                                    <div>
+                                        <div className={`text-[13px] leading-5 ${MUTED} mb-1.5`}>ระดับที่เลือกไว้ให้ตอนเปิดหน้าสั่ง (เฉพาะเมนูนี้ บันทึกทันที)</div>
+                                        <div className="flex flex-wrap gap-1.5" role="group" aria-label={`ระดับที่เลือกไว้ให้ ${g.name}`}>
+                                            <button type="button" aria-pressed={!mine} onClick={() => mine && saveMenuDefault(g, null)} className={pill(!mine)}>
+                                                ตามกลุ่ม{groupDefault ? ` (${groupDefault.name})` : ''}
+                                            </button>
+                                            {g.option_choices.map(c => (
+                                                <button key={c.id} type="button" aria-pressed={mine?.id === c.id} onClick={() => mine?.id !== c.id && saveMenuDefault(g, c)} className={pill(mine?.id === c.id)}>
+                                                    {c.name}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
                             <div className={`text-[13px] leading-5 ${NEUTRAL}`}>
                                 <p>แก้ตัวคูณได้ที่ Modifiers &amp; Options</p>
                                 <p>ปริมาณที่ตัวเลือกอื่นเพิ่ม (เช่น เย็น) ถูกคูณด้วย</p>
+                            </div>
+                        </div>
+
+                        {/* A level that is not "the recipe times a multiplier" (หวานน้อย swaps the base) */}
+                        <div className={`border-t ${RULE}`}>
+                            <div className="px-3 py-2.5">
+                                <div className={`text-sm font-semibold leading-6 ${INK}`}>สูตรเฉพาะของแต่ละระดับ (เมนูนี้)</div>
+                                <p className={`text-[13px] leading-5 ${NEUTRAL}`}>ใช้เมื่อระดับนั้นไม่ได้ทำจากสูตรหลักคูณตัวคูณ เช่น หวานน้อยเปลี่ยนเบส หรือใส่ไซรัปเฉพาะบางระดับ</p>
+                                <p className={`text-[13px] leading-5 ${NEUTRAL}`}>ปริมาณที่กรอกตัดตามนั้นตรงๆ ไม่คูณตัวคูณ ใช้กับเมนูนี้ทั้งตอนขายเดี่ยวและเมื่อเป็นเครื่องดื่มในชุด</p>
+                                <p className={`text-[13px] leading-5 ${NEUTRAL}`}>มีผลกับการตัดสต๊อกและต้นทุน ยังไม่แสดงในสูตรที่บาร์เห็น</p>
+                            </div>
+                            <div className={`border-t ${RULE} divide-y divide-[var(--color-rule)]`}>
+                                {g.option_choices.map(c => renderChoiceRules(c, { level: true }))}
                             </div>
                         </div>
                     </div>
@@ -375,233 +652,7 @@ const MenuOptionStockPanel = forwardRef(function MenuOptionStockPanel({ menuId, 
                             <div className={`text-sm font-semibold leading-6 ${INK}`}>{g.name}</div>
                         </div>
                         <div className="divide-y divide-[var(--color-rule)]">
-                            {g.option_choices.map(c => {
-                                const rows = drafts[c.id] || [];
-                                const generic = existing.filter(r => r.choice_id === c.id && r.menu_item_id === null);
-                                const q = (search[c.id] || '').trim().toLowerCase();
-                                const usedStock = new Set(rows.map(r => r.stock_item_id).filter(Boolean));
-                                const usedMenus = new Set(rows.map(r => r.linked_menu_item_id).filter(v => v !== null && v !== undefined && v !== '').map(Number));
-                                const stockAll = q ? stockItems.filter(i => !usedStock.has(i.id) && String(i.name || '').toLowerCase().includes(q)) : [];
-                                const menuAll = q ? allMenus.filter(m => !usedMenus.has(Number(m.id)) && String(m.name || '').toLowerCase().includes(q) && String(m.id) !== String(menuId)) : [];
-                                const stockMatches = stockAll.slice(0, STOCK_RESULTS);
-                                const menuMatches = menuAll.slice(0, MENU_RESULTS);
-                                const hiddenMatches = (stockAll.length - stockMatches.length) + (menuAll.length - menuMatches.length);
-                                const searchId = `option-add-${c.id}`;
-                                return (
-                                    <div key={c.id} className="@3xl/panel:grid @3xl/panel:grid-cols-[15rem_minmax(0,1fr)] @3xl/panel:divide-x @3xl/panel:divide-[var(--color-rule)]">
-                                        {/* The choice */}
-                                        <div className="px-3 pt-3 @3xl/panel:py-3 flex @3xl/panel:flex-col items-start justify-between @3xl/panel:justify-start gap-2">
-                                            <div className="min-w-0">
-                                                <div className={`text-sm font-medium leading-6 break-words ${INK}`}>{c.name}</div>
-                                                {dirty[c.id] && (
-                                                    <p className="text-[13px] leading-5 font-medium text-[var(--brand-plum)]" role="status">ยังไม่ได้บันทึก</p>
-                                                )}
-                                            </div>
-                                            {dirty[c.id] && (
-                                                <button type="button" disabled={saving === c.id} onClick={() => saveChoice(c)}
-                                                    className="admin-btn h-9 shrink-0">
-                                                    {saving === c.id ? 'กำลังบันทึก…' : 'บันทึก'}
-                                                </button>
-                                            )}
-                                        </div>
-
-                                        {/* What the choice does to stock */}
-                                        <div className="@container/rules px-3 pb-3 pt-1 @3xl/panel:pt-3">
-                                            <div className={`pl-3 border-l ${RULE} @3xl/panel:pl-0 @3xl/panel:border-l-0 space-y-2`}>
-                                                {rows.length === 0 && (
-                                                    generic.length ? (
-                                                        <div className={`text-[13px] leading-5 ${INK}`}>
-                                                            <div className="font-semibold">ตัดตามค่ากลาง (ใช้กับทุกเมนู)</div>
-                                                            {generic.map(r => {
-                                                                const sign = Number(r.quantity) > 0 ? '+' : '−';
-                                                                if (r.linked_menu_item_id != null) {
-                                                                    const m = menusById.get(Number(r.linked_menu_item_id));
-                                                                    const fixed = (r.linked_choice_ids || []).map(id => linkedChoiceNames.get(id)).filter(Boolean);
-                                                                    return (
-                                                                        <div key={r.id} className="tabular-nums">
-                                                                            {sign}{fmt(Math.abs(r.quantity))} ที่ สูตรเมนู: {m?.name || `#${r.linked_menu_item_id}`}
-                                                                            {fixed.length > 0 && <span className={MUTED}> (ใช้เสมอ: {fixed.join(', ')})</span>}
-                                                                        </div>
-                                                                    );
-                                                                }
-                                                                const it = itemsById.get(r.stock_item_id);
-                                                                return <div key={r.id} className="tabular-nums">{sign}{fmt(Math.abs(r.quantity))} {unitLabel(it?.usage_unit)} {it?.name || ''}</div>;
-                                                            })}
-                                                        </div>
-                                                    ) : Number(c.price_modifier) > 0 ? (
-                                                        <p className="text-[13px] leading-6 font-medium text-[var(--brand-plum)]">
-                                                            คิดเงินเพิ่ม <span className="tabular-nums">฿{fmt(c.price_modifier)}</span> แต่ยังไม่ตัดสต๊อก
-                                                        </p>
-                                                    ) : (
-                                                        <p className={`text-[13px] leading-6 ${NEUTRAL}`}>ไม่ตัดสต๊อกเพิ่ม</p>
-                                                    )
-                                                )}
-
-                                                {rows.length > 0 && (
-                                                    <div className="divide-y divide-[var(--color-rule)]">
-                                                        {rows.map(r => {
-                                                            const isLinkedMenu = r.linked_menu_item_id !== null && r.linked_menu_item_id !== undefined && r.linked_menu_item_id !== '';
-                                                            const linkedMenu = isLinkedMenu ? menusById.get(Number(r.linked_menu_item_id)) : null;
-                                                            const it = !isLinkedMenu ? itemsById.get(r.stock_item_id) : null;
-                                                            const unit = isLinkedMenu ? 'ที่' : unitLabel(it?.usage_unit || it?.unit);
-                                                            const rowName = isLinkedMenu ? `สูตรเมนู: ${linkedMenu?.name || `#${r.linked_menu_item_id}`}` : (it?.name || 'วัตถุดิบ');
-                                                            const err = rowErrors[r.key];
-                                                            // What this row adds to (or takes off) the cost of one serving
-                                                            const signed = signedQuantity(r.sign, r.amount);
-                                                            const rowCost = !isLinkedMenu && unitCostOf && Number.isFinite(signed) ? unitCostOf(r.stock_item_id) * signed : null;
-                                                            return (
-                                                                <div key={r.key} className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center gap-x-3 gap-y-2">
-                                                                    <div className={`order-1 flex-1 min-w-0 text-sm leading-6 break-words ${INK}`}>{rowName}</div>
-
-                                                                    <div className="order-3 basis-full @2xl/rules:order-2 @2xl/rules:basis-auto flex flex-wrap items-center gap-2">
-                                                                        <div
-                                                                            className={`inline-flex border ${RULE} divide-x divide-[var(--color-rule)] shrink-0`}
-                                                                            role="group"
-                                                                            aria-label={`ทิศทางสต๊อก ${rowName}`}
-                                                                        >
-                                                                            {[
-                                                                                ['plus', 'ใช้เพิ่ม', 'bg-[var(--color-ink)] text-[var(--color-paper)]'],
-                                                                                ['minus', 'ใช้น้อยลง', 'bg-[var(--brand-plum)] text-[var(--color-paper)]']
-                                                                            ].map(([value, label, activeCls]) => (
-                                                                                <button
-                                                                                    key={value}
-                                                                                    type="button"
-                                                                                    aria-pressed={r.sign === value}
-                                                                                    onClick={() => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, sign: value } : x), r.key)}
-                                                                                    className={`h-11 px-3 text-[13px] font-semibold whitespace-nowrap cursor-pointer touch-manipulation transition-colors ${FOCUS} ${
-                                                                                        r.sign === value
-                                                                                            ? activeCls
-                                                                                            : `bg-[var(--color-paper)] ${MUTED} hover:bg-[var(--color-paper-2)]`
-                                                                                    }`}
-                                                                                >
-                                                                                    {label}
-                                                                                </button>
-                                                                            ))}
-                                                                        </div>
-
-                                                                        <div className="flex flex-1 items-center gap-2 min-w-[11rem] @2xl/rules:flex-none">
-                                                                            <div className={`flex flex-1 @2xl/rules:flex-none @2xl/rules:w-44 border ${err ? 'border-[var(--error-red)]' : RULE} divide-x divide-[var(--color-rule)] bg-[var(--color-paper)] focus-within:border-[var(--brand-plum)]`}>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, amount: stepOptionAmount(x.amount, -1) } : x), r.key)}
-                                                                                    className={`w-11 h-11 shrink-0 flex items-center justify-center text-lg font-semibold leading-none ${INK} bg-[var(--color-paper)] hover:bg-[var(--color-paper-2)] active:bg-[var(--color-paper-3)] cursor-pointer touch-manipulation ${FOCUS}`}
-                                                                                    aria-label={`ลดจำนวน ${rowName} 1`}
-                                                                                >
-                                                                                    −
-                                                                                </button>
-                                                                                <input
-                                                                                    type="text"
-                                                                                    inputMode="decimal"
-                                                                                    autoComplete="off"
-                                                                                    value={r.amount}
-                                                                                    placeholder="0"
-                                                                                    onChange={e => {
-                                                                                        const parsed = parseOptionAmountInput(e.target.value, r.sign);
-                                                                                        updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, sign: parsed.sign, amount: parsed.amount } : x), r.key);
-                                                                                    }}
-                                                                                    className={`flex-1 min-w-[52px] w-full h-11 px-2 bg-transparent text-center text-base font-medium tabular-nums ${INK} outline-none`}
-                                                                                    aria-label={`จำนวน ${rowName} (${unit})`}
-                                                                                />
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, amount: stepOptionAmount(x.amount, 1) } : x), r.key)}
-                                                                                    className={`w-11 h-11 shrink-0 flex items-center justify-center text-lg font-semibold leading-none ${INK} bg-[var(--color-paper)] hover:bg-[var(--color-paper-2)] active:bg-[var(--color-paper-3)] cursor-pointer touch-manipulation ${FOCUS}`}
-                                                                                    aria-label={`เพิ่มจำนวน ${rowName} 1`}
-                                                                                >
-                                                                                    +
-                                                                                </button>
-                                                                            </div>
-                                                                            <span className={`w-12 shrink-0 text-[13px] leading-5 ${NEUTRAL}`}>{unit}</span>
-                                                                            {rowCost !== null && rowCost !== 0 && (
-                                                                                <span className={`w-16 shrink-0 text-right text-[13px] leading-5 font-semibold tabular-nums ${INK}`} title="ต้นทุนที่ตัวเลือกนี้เพิ่มหรือลดต่อ 1 ที่">
-                                                                                    {rowCost < 0 ? '−' : '+'}฿{baht(rowCost)}
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => updateDraft(c.id, cur => cur.filter(x => x.key !== r.key), r.key)}
-                                                                        className={`order-2 @2xl/rules:order-3 shrink-0 min-h-11 px-2 -mr-2 text-[13px] ${NEUTRAL} hover:text-[var(--error-red)] cursor-pointer touch-manipulation ${FOCUS}`}
-                                                                        aria-label={`ลบ ${rowName}`}
-                                                                    >
-                                                                        ลบ
-                                                                    </button>
-
-                                                                    {isLinkedMenu && (
-                                                                        <div className="order-4 basis-full empty:hidden">
-                                                                            <FixedChoiceEditor
-                                                                                menuName={linkedMenu?.name || ''}
-                                                                                groups={linked.groupsByMenu[String(r.linked_menu_item_id)] || []}
-                                                                                value={r.linked_choice_ids || []}
-                                                                                loading={linked.loading}
-                                                                                onChange={(next) => updateDraft(c.id, cur => cur.map(x => x.key === r.key ? { ...x, linked_choice_ids: next } : x), r.key)}
-                                                                            />
-                                                                        </div>
-                                                                    )}
-
-                                                                    {err && (
-                                                                        <p className="order-5 basis-full text-[13px] text-[var(--error-red)] leading-5" role="alert">{err}</p>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                )}
-
-                                                <div className="relative max-w-md">
-                                                    <label htmlFor={searchId} className="sr-only">เพิ่มวัตถุดิบหรือเมนูขายให้ตัวเลือก {c.name}</label>
-                                                    <input
-                                                        id={searchId}
-                                                        type="text"
-                                                        value={search[c.id] || ''}
-                                                        onChange={e => setSearch(prev => ({ ...prev, [c.id]: e.target.value }))}
-                                                        placeholder={rows.length === 0 && generic.length ? '+ ตั้งค่าเฉพาะเมนูนี้ (แทนค่ากลาง)' : '+ เพิ่มวัตถุดิบ หรือ พิมพ์ชื่อเมนูขาย'}
-                                                        className={`h-11 w-full px-3 border ${FIELD} bg-[var(--color-paper)] text-base @3xl/panel:text-sm ${INK} placeholder:text-[var(--color-neutral)] outline-none focus:border-[var(--brand-plum)]`}
-                                                    />
-                                                    {(stockMatches.length > 0 || menuMatches.length > 0) && (
-                                                        <ul className="absolute z-20 left-0 right-0 mt-1 border border-[var(--color-ink)] bg-[var(--color-paper)] divide-y divide-[var(--color-rule)]">
-                                                            {stockMatches.map(i => (
-                                                                <li key={i.id}>
-                                                                    <button type="button"
-                                                                        onClick={() => {
-                                                                            updateDraft(c.id, cur => [...cur, { key: key(), id: null, stock_item_id: i.id, linked_menu_item_id: null, menu_item_id: menuId, sign: 'plus', amount: '' }]);
-                                                                            setSearch(prev => ({ ...prev, [c.id]: '' }));
-                                                                        }}
-                                                                        className={`w-full min-h-11 text-left px-3 py-2.5 flex items-baseline justify-between gap-2 text-sm ${INK} hover:bg-[var(--color-paper-2)] cursor-pointer ${FOCUS}`}>
-                                                                        <span className="break-words">{i.name}</span>
-                                                                        <span className={`text-[13px] shrink-0 ${NEUTRAL}`}>{unitLabel(i.usage_unit || i.unit)}</span>
-                                                                    </button>
-                                                                </li>
-                                                            ))}
-                                                            {menuMatches.map(m => (
-                                                                <li key={`menu_${m.id}`}>
-                                                                    <button type="button"
-                                                                        onClick={() => {
-                                                                            updateDraft(c.id, cur => [...cur, { key: key(), id: null, stock_item_id: '', linked_menu_item_id: Number(m.id), linked_choice_ids: [], menu_item_id: menuId, sign: 'plus', amount: '1' }]);
-                                                                            setSearch(prev => ({ ...prev, [c.id]: '' }));
-                                                                        }}
-                                                                        className={`w-full min-h-11 text-left px-3 py-2.5 flex items-baseline justify-between gap-2 text-sm ${INK} hover:bg-[var(--color-paper-2)] cursor-pointer ${FOCUS}`}>
-                                                                        <span className="break-words font-semibold">สูตรเมนู: {m.name}</span>
-                                                                        <span className="text-[13px] shrink-0 text-[var(--brand-plum)] font-semibold">เมนูขาย (ที่)</span>
-                                                                    </button>
-                                                                </li>
-                                                            ))}
-                                                            {hiddenMatches > 0 && (
-                                                                <li className={`px-3 py-2 text-[13px] leading-5 ${NEUTRAL}`}>อีก {hiddenMatches} รายการ พิมพ์ชื่อเพิ่มเพื่อค้นให้แคบลง</li>
-                                                            )}
-                                                        </ul>
-                                                    )}
-                                                    {q && stockMatches.length === 0 && menuMatches.length === 0 && (
-                                                        <p className={`mt-1 text-[13px] leading-5 ${NEUTRAL}`}>ไม่พบ “{search[c.id].trim()}” ในคลังวัตถุดิบหรือเมนูขาย</p>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
+                            {g.option_choices.map(c => renderChoiceRules(c))}
                         </div>
                     </div>
                 ))}
