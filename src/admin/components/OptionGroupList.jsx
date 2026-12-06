@@ -77,6 +77,9 @@ export default function OptionGroupList() {
 
     // Choices for the current group being edited
     const [choices, setChoices] = useState([])
+    // option_choices.is_default exists only once its migration is applied: never send the
+    // column to a database that does not have it (the save would fail)
+    const [supportsDefault, setSupportsDefault] = useState(false)
 
     // Confirmation dialog state
     const [confirmModal, setConfirmModal] = useState({
@@ -134,6 +137,7 @@ export default function OptionGroupList() {
             ])
 
             if (groupRes.error) throw groupRes.error
+            setSupportsDefault((groupRes.data || []).some(g => (g.option_choices || []).some(c => 'is_default' in c)))
 
             const counts = {}
             if (linkRes.data) {
@@ -314,7 +318,8 @@ export default function OptionGroupList() {
                         price_modifier: parseFloat(c.price_modifier || 0),
                         sweetener_factor: toSweetenerFactor(c.sweetener_factor),
                         is_available: c.is_available !== false,
-                        display_order: existingChoices.length + idx
+                        display_order: existingChoices.length + idx,
+                        ...(supportsDefault ? { is_default: canHaveDefault && c.is_default === true } : {})
                     }))
                     const { error: insertError } = await supabase.from('option_choices').insert(insertPayload)
                     if (insertError) throw insertError
@@ -330,7 +335,8 @@ export default function OptionGroupList() {
                                 price_modifier: parseFloat(c.price_modifier || 0),
                                 sweetener_factor: toSweetenerFactor(c.sweetener_factor),
                                 is_available: c.is_available !== false,
-                                display_order: idx
+                                display_order: idx,
+                                ...(supportsDefault ? { is_default: canHaveDefault && c.is_default === true } : {})
                             })
                             .eq('id', c.id)
                     }
@@ -359,6 +365,13 @@ export default function OptionGroupList() {
 
     const updateChoice = (index, field, value) => {
         setChoices(prev => prev.map((c, i) => i === index ? { ...c, [field]: value } : c))
+    }
+
+    // The choice the order sheet preselects. Only a required single-choice group preselects
+    // anything; one default per group, and pressing it again clears it (first on sale is used).
+    const canHaveDefault = formData.selection_type === 'single' && formData.is_required === true
+    const toggleDefaultChoice = (index) => {
+        setChoices(prev => prev.map((c, i) => ({ ...c, is_default: i === index ? c.is_default !== true : false })))
     }
 
     const removeChoice = (index) => {
@@ -670,7 +683,7 @@ export default function OptionGroupList() {
                                     {choices.map((choice, idx) => (
                                         <div 
                                             key={choice.id || idx} 
-                                            className="bg-[var(--color-paper)] border border-[var(--color-rule)] rounded-xs p-2 flex items-center gap-2 "
+                                            className="bg-[var(--color-paper)] border border-[var(--color-rule)] rounded-xs p-2 flex flex-wrap items-center gap-2"
                                         >
                                             {/* Reorder Buttons */}
                                             <div className="flex flex-col gap-0.5">
@@ -700,7 +713,7 @@ export default function OptionGroupList() {
                                                 value={choice.name}
                                                 onChange={e => updateChoice(idx, 'name', e.target.value)}
                                                 placeholder="ชื่อตัวเลือก (เช่น หวาน 50%, นมข้าวโอ๊ต)"
-                                                className="flex-1 min-w-0 text-sm text-[var(--color-ink)] outline-none bg-transparent placeholder-[var(--color-neutral)] border-b border-transparent focus:border-[var(--brand-plum)] py-1"
+                                                className="flex-1 min-w-40 text-sm text-[var(--color-ink)] outline-none bg-transparent placeholder-[var(--color-neutral)] border-b border-transparent focus:border-[var(--brand-plum)] py-1"
                                                 onKeyDown={e => {
                                                     if (e.key === 'Enter') {
                                                         e.preventDefault()
@@ -709,6 +722,8 @@ export default function OptionGroupList() {
                                                 }}
                                             />
 
+                                            {/* Controls: stay beside the name while they fit, else drop to their own line so the name is never squeezed */}
+                                            <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
                                             {/* Price Modifier */}
                                             <div className="flex items-center gap-1 shrink-0 bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-xs px-2 py-1">
                                                 <span className="text-xs tabular-nums text-[var(--color-neutral)] whitespace-nowrap">+฿</span>
@@ -742,6 +757,23 @@ export default function OptionGroupList() {
                                                 </label>
                                             )}
 
+                                            {/* Preselected choice on the order sheet */}
+                                            {supportsDefault && canHaveDefault && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleDefaultChoice(idx)}
+                                                    aria-pressed={choice.is_default === true}
+                                                    className={`px-2 py-1 rounded-xs border text-xs font-bold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                                                        choice.is_default === true
+                                                            ? 'bg-[var(--brand-plum)] text-[var(--cream)] border-[var(--brand-plum)]'
+                                                            : 'bg-[var(--color-paper)] text-[var(--color-neutral)] border-[var(--color-rule)] hover:border-[var(--brand-plum)] hover:text-[var(--brand-plum)]'
+                                                    }`}
+                                                    title="ตัวเลือกที่ถูกเลือกไว้ให้ตอนลูกค้าเปิดหน้าสั่ง (กลุ่มละ 1 ตัว) · ไม่ตั้ง = ใช้ตัวแรกที่มีของ"
+                                                >
+                                                    ค่าเริ่มต้น
+                                                </button>
+                                            )}
+
                                             {/* In Stock Toggle */}
                                             <button
                                                 type="button"
@@ -765,6 +797,7 @@ export default function OptionGroupList() {
                                             >
                                                 <X size={14} />
                                             </button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
