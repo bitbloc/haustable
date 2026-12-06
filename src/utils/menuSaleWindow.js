@@ -33,3 +33,63 @@ export function saleWindowError(from, until) {
     if (toHHMM(from) === toHHMM(until)) return 'เวลาเปิดขายและเวลาปิดขายต้องไม่ตรงกัน'
     return ''
 }
+
+// ---------------------------------------------------------------------------
+// When a screen that lists open items should read the menu again
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000 // Thailand keeps UTC+7 all year
+
+// The database job runs every 5 minutes on the clock (14:00, 14:05...), so an item flips within
+// seconds of its edge. Read once a minute after the edge, and again after the next run in case
+// that one ran late.
+export const SALE_WINDOW_REFRESH_AFTER_MS = [60 * 1000, 6 * 60 * 1000]
+
+// '14:00:00' -> milliseconds after midnight, or null
+function timeOfDayMs(time) {
+    const hhmm = toHHMM(time)
+    if (!hhmm) return null
+    const [h, m] = hhmm.split(':').map(Number)
+    if (h > 23 || m > 59) return null
+    return (h * 60 + m) * 60 * 1000
+}
+
+/**
+ * Milliseconds until the next moment a screen should read the menu again because a sale window
+ * opened or closed: shortly after each window's start and end, Bangkok time.
+ * null when no item has a window.
+ */
+export function msUntilNextSaleWindowRefresh(items, now = Date.now(), afterMs = SALE_WINDOW_REFRESH_AFTER_MS) {
+    const nowOfDay = (((now + BANGKOK_OFFSET_MS) % DAY_MS) + DAY_MS) % DAY_MS
+    let next = null
+    for (const item of items || []) {
+        if (!hasSaleWindow(item)) continue
+        for (const edge of [timeOfDayMs(item.sale_from), timeOfDayMs(item.sale_until)]) {
+            if (edge === null) continue
+            for (const after of afterMs) {
+                let wait = (((edge + after - nowOfDay) % DAY_MS) + DAY_MS) % DAY_MS
+                if (wait === 0) wait = DAY_MS
+                if (next === null || wait < next) next = wait
+            }
+        }
+    }
+    return next
+}
+
+/**
+ * Status handler for a Realtime channel's subscribe(): calls onRejoin each time the channel is
+ * joined again after the first time. Changes sent while the connection was down are not replayed,
+ * so a screen that keeps a list in memory has to read it again then.
+ */
+export function onRealtimeRejoin(onRejoin, onProblem = null) {
+    let joinedOnce = false
+    return (status, err) => {
+        if (status === 'SUBSCRIBED') {
+            if (joinedOnce) onRejoin()
+            joinedOnce = true
+            return
+        }
+        if (onProblem && (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || err)) onProblem(status, err)
+    }
+}

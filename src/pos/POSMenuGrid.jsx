@@ -6,6 +6,7 @@ import OptionSelectionModal from '../components/shared/OptionSelectionModal';
 import POSEmergencyItemModal from './POSEmergencyItemModal';
 import { getAllCachedImages, syncAllMenuImages } from '../utils/imageStore';
 import { posCache } from '../utils/offlineHelper';
+import { msUntilNextSaleWindowRefresh, onRealtimeRejoin } from '../utils/menuSaleWindow';
 
 const POSMenuGrid = memo(function POSMenuGrid({ onAddItem, isActive = true, refreshKey = 0 }) {
     const [categories, setCategories] = useState([]);
@@ -63,11 +64,38 @@ const POSMenuGrid = memo(function POSMenuGrid({ onAddItem, isActive = true, refr
             .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, triggerDebouncedFetch)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_item_options' }, triggerDebouncedFetch)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_categories' }, triggerDebouncedFetch)
-            .subscribe((status, err) => {
-                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || err) {
-                    console.warn(`[Realtime POS Menu] Channel status: ${status}`, err || '');
-                }
-            });
+            // Changes made while the connection was down are not replayed when it comes back:
+            // read the menu again on every rejoin, or a menu closed by the clock meanwhile
+            // (Happy Hour at 17:00) stays on screen.
+            .subscribe(onRealtimeRejoin(triggerDebouncedFetch, (status, err) => {
+                console.warn(`[Realtime POS Menu] Channel status: ${status}`, err || '');
+            }));
+
+        // Menus opened and closed by the clock: read again just after each edge, so the screen
+        // follows even when no Realtime message arrives.
+        let alive = true;
+        let saleWindowTimer = null;
+        const scheduleSaleWindowRefresh = async () => {
+            let edgeWait = null;
+            try {
+                // Every item with a window, the closed ones too (Happy Hour is not on screen before 14:00)
+                const { data, error } = await supabase
+                    .from('menu_items')
+                    .select('sale_from, sale_until')
+                    .not('sale_from', 'is', null);
+                if (!error) edgeWait = msUntilNextSaleWindowRefresh(data);
+            } catch { /* offline: look again later */ }
+            if (!alive) return;
+            // No edge known (offline, or no window set yet): look again in an hour
+            const wait = edgeWait ?? 60 * 60 * 1000;
+            clearTimeout(saleWindowTimer);
+            saleWindowTimer = setTimeout(() => {
+                if (!alive) return;
+                if (edgeWait !== null) fetchData(false);
+                scheduleSaleWindowRefresh();
+            }, wait);
+        };
+        scheduleSaleWindowRefresh();
 
         const handleOnline = () => {
             console.log('⚡ [POS Menu] Network restored online. Re-fetching menu catalog...');
@@ -85,6 +113,8 @@ const POSMenuGrid = memo(function POSMenuGrid({ onAddItem, isActive = true, refr
 
         return () => {
             if (debounceTimer) clearTimeout(debounceTimer);
+            alive = false;
+            clearTimeout(saleWindowTimer);
             supabase.removeChannel(menuChangesSub);
             window.removeEventListener('online', handleOnline);
             document.removeEventListener('visibilitychange', handleVisibility);
