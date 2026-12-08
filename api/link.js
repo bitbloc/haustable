@@ -472,6 +472,16 @@ function resolveItemId(menuItems, ref) {
 
 // Full menu for the client-rendered "ดูเมนูทั้งหมด" list: only the fields that list reads, with spice levels.
 // Served from /link?part=menu so the first HTML stays small.
+// Categories sold only through staff (menu_categories.staff_only) and their items never reach this page.
+function withoutStaffOnly(menuItems, categories) {
+    const hiddenIds = new Set(categories.filter(c => c.staff_only === true).map(c => c.id))
+    if (hiddenIds.size === 0) return { menuItems, categories }
+    return {
+        menuItems: menuItems.filter(item => !hiddenIds.has(item.category_id)),
+        categories: categories.filter(c => c.staff_only !== true)
+    }
+}
+
 function fullMenuPayload(data) {
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) }
     const spiceMap = parseSpiceMap(settings.link_spice_map || DEFAULT_SETTINGS.link_spice_map)
@@ -2725,7 +2735,7 @@ export default async function handler(req, res) {
                 const fetchPromise = Promise.all([
                     supabase.from('app_settings').select('key, value').or('key.like.link_%,key.eq.contact_map_url'),
                     supabase.from('menu_items').select('id, name, name_en, name_zh, name_lo, price, description, description_en, description_zh, description_lo, image_url, is_available, is_recommended, is_hausmade, category_id, sort_order').eq('is_available', true).order('sort_order'),
-                    supabase.from('menu_categories').select('id, name, name_en, name_zh, name_lo, display_order').order('display_order'),
+                    supabase.from('menu_categories').select('id, name, name_en, name_zh, name_lo, display_order, staff_only').order('display_order'),
                     supabase.from('haus_checkins').select('id, image_url, text, is_visible').eq('is_visible', true).order('created_at', { ascending: false }).limit(24)
                 ])
 
@@ -2735,8 +2745,7 @@ export default async function handler(req, res) {
                 const settings = (settingsRes.data || []).reduce((acc, it) => ({ ...acc, [it.key]: it.value }), {})
                 data = {
                     settings: { ...DEFAULT_SETTINGS, ...settings },
-                    menuItems: itemsRes.data || [],
-                    categories: catsRes.data || [],
+                    ...withoutStaffOnly(itemsRes.data || [], catsRes.data || []),
                     checkins: checkinsRes.data || []
                 }
                 cachedPageData = data

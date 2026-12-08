@@ -51,7 +51,8 @@ export default function MenuCategoryList() {
         name: '', 
         display_order: 0,
         is_drink_stamp_eligible: false,
-        hide_on_kitchen_close: false 
+        hide_on_kitchen_close: false,
+        staff_only: false
     })
 
     // Custom confirm dialog state
@@ -125,7 +126,8 @@ export default function MenuCategoryList() {
             name: '', 
             display_order: maxOrder + 1,
             is_drink_stamp_eligible: false,
-            hide_on_kitchen_close: true 
+            hide_on_kitchen_close: true,
+            staff_only: false
         })
         setIsModalOpen(true)
     }
@@ -136,7 +138,8 @@ export default function MenuCategoryList() {
             name: cat.name, 
             display_order: cat.display_order || 0,
             is_drink_stamp_eligible: cat.is_drink_stamp_eligible === true,
-            hide_on_kitchen_close: cat.hide_on_kitchen_close === true
+            hide_on_kitchen_close: cat.hide_on_kitchen_close === true,
+            staff_only: cat.staff_only === true
         })
         setIsModalOpen(true)
     }
@@ -184,7 +187,8 @@ export default function MenuCategoryList() {
                 name: trimmedName,
                 display_order: parseInt(formData.display_order, 10) || 0,
                 is_drink_stamp_eligible: formData.is_drink_stamp_eligible === true,
-                hide_on_kitchen_close: formData.hide_on_kitchen_close === true
+                hide_on_kitchen_close: formData.hide_on_kitchen_close === true,
+                staff_only: formData.staff_only === true
             }
 
             if (editingCategory) {
@@ -393,6 +397,29 @@ export default function MenuCategoryList() {
                                 />
                             </label>
 
+                            {/* Staff-only toggle: the category stays off every customer page */}
+                            <label className="p-3 bg-[var(--color-paper)] border border-[var(--color-rule)] rounded-xs flex items-start justify-between gap-3 cursor-pointer hover:bg-[var(--color-paper-2)] transition-colors duration-150">
+                                <div className="space-y-0.5">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="tabular-nums text-[11px] font-bold text-[var(--brand-plum)] border border-[var(--brand-plum)] px-1.5 py-0.2 rounded-xs">
+                                            STAFF ONLY
+                                        </span>
+                                        <span className="tabular-nums text-xs font-bold text-[var(--color-ink)]">
+                                            ขายเฉพาะพนักงาน
+                                        </span>
+                                    </div>
+                                    <p className="text-[13px] text-[var(--color-neutral)] tabular-nums leading-relaxed">
+                                        กดได้ที่ POS และมือถือพนักงานเท่านั้น ไม่แสดงบนหน้าที่ลูกค้าสั่งเอง (QR ที่โต๊ะ สั่งกลับบ้าน สั่งล่วงหน้า และหน้า /link)
+                                    </p>
+                                </div>
+                                <input 
+                                    type="checkbox"
+                                    checked={formData.staff_only}
+                                    onChange={e => setFormData({ ...formData, staff_only: e.target.checked })}
+                                    className="w-4 h-4 accent-[var(--brand-plum)] cursor-pointer mt-1"
+                                />
+                            </label>
+
                             {/* Modal Actions */}
                             <div className="flex gap-2 pt-2">
                                 <button
@@ -474,6 +501,11 @@ function CategoryItem({ category, index, itemCount, onEdit, onDelete, onDragEnd 
                         {category.hide_on_kitchen_close && (
                             <span className="tabular-nums text-[11px] font-bold bg-[oklch(95%_0.03_25)] text-[oklch(42%_0.14_25)] border border-[oklch(88%_0.05_25)] px-1.5 py-0.2 rounded-xs">
                                 ซ่อนเมื่อครัวปิด
+                            </span>
+                        )}
+                        {category.staff_only && (
+                            <span className="tabular-nums text-[11px] font-bold text-[var(--brand-plum)] border border-[var(--brand-plum)] px-1.5 py-0.2 rounded-xs">
+                                เฉพาะพนักงาน
                             </span>
                         )}
                     </div>

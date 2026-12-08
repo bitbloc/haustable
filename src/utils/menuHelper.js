@@ -29,6 +29,27 @@ export const optimizeImageUrl = (url, width = 400) => {
     }
 }
 
+/**
+ * Drop the categories the shop sells only through staff (menu_categories.staff_only), and
+ * their items, before a customer page lists the menu. The POS and the staff phone do not call
+ * this: they keep the whole menu.
+ */
+export const hideStaffOnly = (menuItems = [], categories = []) => {
+    const items = Array.isArray(menuItems) ? menuItems : [];
+    const cats = Array.isArray(categories) ? categories : [];
+    const hidden = cats.filter(c => c?.staff_only === true);
+    if (hidden.length === 0) return { menuItems: items, categories: cats };
+    const hiddenIds = new Set(hidden.map(c => c.id));
+    const hiddenNames = new Set(hidden.map(c => c.name).filter(Boolean));
+    return {
+        menuItems: items.filter(item => {
+            if (item?.category_id) return !hiddenIds.has(item.category_id);
+            return !hiddenNames.has(item?.category);
+        }),
+        categories: cats.filter(c => c?.staff_only !== true),
+    };
+};
+
 export const invalidateMenuCache = () => {
     cachedMenu = null;
     cachedCategories = null;

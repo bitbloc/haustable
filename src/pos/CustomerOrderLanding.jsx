@@ -24,6 +24,7 @@ import { resolveTableIdentifier } from '../utils/tableResolver';
 import CustomerGoogleReviewCard from '../components/pos/CustomerGoogleReviewCard';
 import { detectDeviceLanguage } from '../utils/languageHelper';
 import { useTableStrings, translateTable, TABLE_LANGUAGES } from './customerOrderStrings';
+import { hideStaffOnly } from '../utils/menuHelper';
 import './customerOrderMotion.css';
 
 // Number pop-in (transitions.dev 02): only the digits that changed swap; the leading ones both numbers share stay still.
@@ -472,12 +473,14 @@ export default function CustomerOrderLanding() {
             ]);
 
             const [catRes, itemRes] = await Promise.race([queryPromise, timeoutPromise]);
-            
+            // Guests ordering from the table QR never see the staff-only categories
+            const visible = hideStaffOnly(itemRes?.data, catRes?.data);
+
             if (catRes?.data && Array.isArray(catRes.data) && catRes.data.length > 0) {
-                setCategories(catRes.data);
+                setCategories(visible.categories);
             }
             if (itemRes?.data && Array.isArray(itemRes.data) && itemRes.data.length > 0) {
-                const sortedItems = (itemRes.data || []).sort((a, b) => {
+                const sortedItems = visible.menuItems.sort((a, b) => {
                     const recA = a.is_recommended === true;
                     const recB = b.is_recommended === true;
                     if (recA !== recB) return recA ? -1 : 1;
