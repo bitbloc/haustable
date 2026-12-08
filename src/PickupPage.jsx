@@ -99,7 +99,7 @@ export default function PickupPage() {
     const [easySlipEnabled, setEasySlipEnabled] = useState(true)
 
     // --- Hooks ---
-    const { menuItems: allMenuItems, categories, loading: menuLoading, error: menuError, refreshMenu } = useMenuData({ live: step === 1 })
+    const { menuItems: allMenuItems, categories, loading: menuLoading, error: menuError, refreshMenu } = useMenuData({ live: step === 1, customerFacing: true })
     const { submitOrder, isSubmitting } = useOrderSubmission()
 
     // QR libraries load only on the checkout step (LazyPromptPayQR)
