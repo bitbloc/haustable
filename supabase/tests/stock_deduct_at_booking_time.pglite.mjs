@@ -1,5 +1,5 @@
-// SQL-level tests for supabase/migrations/20261211200000_stock_deduct_at_booking_time.sql on
-// PGlite (Postgres compiled to WebAssembly, in process). Not a vitest file on purpose: it needs
+// SQL-level tests for supabase/migrations/20261211200000_stock_deduct_at_booking_time.sql and
+// 20261211230000_stock_waiting_usage.sql (case 7) on PGlite (Postgres compiled to WebAssembly, in process). Not a vitest file on purpose: it needs
 // PGlite, which is not a project dependency.
 //
 // Run (PGlite installed anywhere outside the repo, never added to package.json):
@@ -8,7 +8,8 @@
 //
 // Fixture: stock_live_deduction_base.sql + the live deduction migrations, as in
 // stock_live_deduction.pglite.mjs. The fixture's bookings table has no booking_time; it is
-// added here the way production has it (timestamptz). All data here is made up.
+// added here the way production has it (timestamptz), with the contact columns
+// stock_waiting_usage() reads. All data here is made up.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +27,7 @@ const SUMMARY = read('supabase/migrations/20261128230000_stock_live_summary.sql'
 const START_FROM_NOW = read('supabase/migrations/20261129090000_stock_live_start_from_now.sql');
 const STATUS_ALL = read('supabase/migrations/20261129230000_stock_live_status_all_items.sql');
 const MIGRATION = read('supabase/migrations/20261211200000_stock_deduct_at_booking_time.sql');
+const WAITING = read('supabase/migrations/20261211230000_stock_waiting_usage.sql');
 
 async function loadPGlite() {
     for (const dir of [process.env.PGLITE_DIR, root, process.cwd()].filter(Boolean)) {
@@ -57,16 +59,18 @@ async function freshDb({ withFix = true } = {}) {
     await pg.exec(SUMMARY);
     await pg.exec(START_FROM_NOW);
     await pg.exec(STATUS_ALL);
-    await pg.exec(`ALTER TABLE public.bookings ADD COLUMN booking_time timestamptz;
+    await pg.exec(`ALTER TABLE public.bookings ADD COLUMN booking_time timestamptz, ADD COLUMN pickup_contact_name text,
+            ADD COLUMN customer_name text, ADD COLUMN pax integer;
         -- STUB: recipe tables stock_live_deduction_status() reads to say how sales reach an item.
         CREATE TABLE IF NOT EXISTS public.recipe_ingredients (parent_menu_item_id bigint, parent_stock_item_id uuid, ingredient_id uuid);
         CREATE TABLE IF NOT EXISTS public.option_choice_ingredients (stock_item_id uuid);`);
-    if (withFix) await pg.exec(MIGRATION);
+    if (withFix) { await pg.exec(MIGRATION); await pg.exec(WAITING); }
     const db = {
         pg,
         async q(sql, params = []) { return (await pg.query(sql, params)).rows; },
         async val(sql, params = []) { const r = (await pg.query(sql, params)).rows[0]; return r ? Object.values(r)[0] : undefined; },
         async asStaff() { await pg.exec(`SET test.role = 'authenticated'; SET test.staff = '1'; SET test.admin = '1';`); },
+        async asCustomer() { await pg.exec(`SET test.role = 'authenticated'; SET test.staff = ''; SET test.admin = '';`); },
         async asCron() { await pg.exec(`SET test.role = ''; SET test.staff = ''; SET test.admin = '';`); },
         async applyFix() { await pg.exec(MIGRATION); },
     };
@@ -279,6 +283,56 @@ await test('6. a waiting order that is edited or cancelled', async () => {
     // Rescheduling a cancelled booking writes nothing.
     await reschedule(db, h, `now() - interval '5 milliseconds'`);
     eq('cancelled and rescheduled: still nothing', [(await poster(db)).ledger_rows, (await openRows(db, h)).length], [0, 0]);
+    eq('no errors', await errors(db), []);
+});
+
+await test('7. stock_waiting_usage: what is waiting, per bill and per item', async () => {
+    const db = await freshDb();
+    const waiting = () => db.val(`SELECT public.stock_waiting_usage()`);
+    let w = await waiting();
+    eq('nothing waiting: empty lists', [w.bookings, w.items], [[], []]);
+
+    const late = await booking(db, `now() + interval '5 days'`);
+    const soon = await booking(db, `now() + interval '2 days'`, { type: 'dine_in' });
+    await db.q(`UPDATE bookings SET pickup_contact_name = '  Khun A ', source = 'facebook', pax = 2 WHERE id = $1`, [late]);
+    await db.q(`UPDATE bookings SET customer_name = 'Khun B' WHERE id = $1`, [soon]);
+    await line(db, late, 4);
+    await line(db, soon, 2);
+    await line(db, soon, 1);
+    const n = await booking(db, `now()`, { status: 'seated', type: 'walk_in' });
+    await line(db, n, 3);   // due now: not in the list, before or after it is posted
+
+    w = await waiting();
+    eq('bills soonest first, with who and what',
+        w.bookings.map((b) => [b.booking_id, b.booking_type, b.source, b.customer, b.pax, b.lines.map((l) => [l.name, Number(l.qty)])]),
+        [[soon, 'dine_in', null, 'Khun B', null, [['Menu 1', 2], ['Menu 1', 1]]],
+         [late, 'pickup', 'facebook', 'Khun A', 2, [['Menu 1', 4]]]]);
+    eq('items: summed over the waiting bills, with balance and live flag',
+        w.items.map((i) => [i.name, Number(i.qty), i.bookings, Number(i.current_quantity), i.live, i.unit]),
+        [['Item A', 7, 2, 100, true, 'kg'], ['Item B', 3.5, 2, 100, true, 'pack']]);
+    eq('first due = the sooner bill', w.items.every((i) => new Date(i.first_due_at).getTime() === new Date(w.bookings[0].due_at).getTime()), true);
+
+    await poster(db);
+    w = await waiting();
+    eq('after the poster: same waiting usage, balance without the walk-in',
+        w.items.map((i) => [Number(i.qty), Number(i.current_quantity)]), [[7, 97], [3.5, 98.5]]);
+
+    // An item switched back to shadow mode still shows what the recipe will take.
+    await db.val(`SELECT public.set_stock_live_deduction(p_item_ids => $1::uuid[], p_live => false)`, [[B]]);
+    w = await waiting();
+    eq('shadow item is flagged not live', w.items.map((i) => i.live), [true, false]);
+
+    // Due, cancelled and voided usage leave the list.
+    await reschedule(db, soon, `now() - interval '5 milliseconds'`);
+    await db.q(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [late]);
+    w = await waiting();
+    eq('due and cancelled bills are gone', [w.bookings, w.items], [[], []]);
+
+    await db.asCustomer();
+    let refused = false;
+    try { await waiting(); } catch { refused = true; }
+    await db.asStaff();
+    eq('customers are refused', refused, true);
     eq('no errors', await errors(db), []);
 });
 

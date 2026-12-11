@@ -3,7 +3,8 @@ import {
     accuracyOf, liveReadiness, relativeCountTime, formatRatio, withReadiness, filterLiveRows,
     summarizeLiveRows, splitSelection, summarizeGoLive, describeSwitchResult, classifyLiveRpcError,
     isLiveDeducted, daysSince, START_OPTIONS, DEFAULT_START, afterGoLiveLine, postingConfirmLine,
-    START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS, LIVE_FILTERS, salesReach, salesCannotDeduct, NO_SALE_DAYS
+    START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS, LIVE_FILTERS, salesReach, salesCannotDeduct, NO_SALE_DAYS,
+    dueDayTime, waitingBookingLabel, summarizeWaitingUsage
 } from '../stockLiveDeduction';
 
 // Made-up rows. now = 2026-11-28 15:00 Bangkok.
@@ -273,5 +274,62 @@ describe('every stocked item: selected, not selected, and items sales cannot mov
     it('every filter button has a filter', () => {
         expect(FILTER_OPTIONS.map(f => f.key)).toEqual(['all', 'live', 'not_live', 'ready', 'no_sales_path']);
         for (const f of FILTER_OPTIONS) expect(typeof LIVE_FILTERS[f.key]).toBe('function');
+    });
+});
+
+describe('usage waiting for its booking time', () => {
+    // NOW = Saturday 2026-11-28 15:00 Bangkok.
+    it('dueDayTime names the day in Bangkok and keeps the time apart', () => {
+        expect(dueDayTime('2026-11-28T12:30:00Z', NOW)).toMatchObject({ day: 'วันนี้', time: '19:30', inDays: 0, away: '' });
+        expect(dueDayTime('2026-11-28T17:30:00Z', NOW)).toMatchObject({ day: 'พรุ่งนี้', time: '00:30', inDays: 1, away: '' });
+        const far = dueDayTime('2026-12-01T03:30:00Z', NOW);
+        expect(far).toMatchObject({ time: '10:30', inDays: 3, away: 'อีก 3 วัน' });
+        expect(far.day).toContain('1');
+        expect(far.day).toContain('ธ.ค.');
+        expect(dueDayTime(null, NOW)).toBeNull();
+        expect(dueDayTime('nope', NOW)).toBeNull();
+    });
+
+    it('waitingBookingLabel says how the order comes and where it was taken', () => {
+        expect(waitingBookingLabel({ booking_type: 'pickup', source: 'facebook' })).toBe('รับเอง · Facebook');
+        expect(waitingBookingLabel({ booking_type: 'dine_in', source: 'online:web' })).toBe('จองโต๊ะ · ออนไลน์');
+        expect(waitingBookingLabel({ booking_type: 'pickup', source: null })).toBe('รับเอง');
+        expect(waitingBookingLabel({ booking_type: 'other', source: 'x' })).toBe('ออเดอร์ล่วงหน้า');
+    });
+
+    it('summarizeWaitingUsage: balance after what is due now, short items first', () => {
+        const payload = {
+            bookings: [
+                { booking_id: 'late', due_at: '2026-12-03T03:30:00Z', lines: [{ name: 'M', qty: 1 }] },
+                { booking_id: 'soon', due_at: '2026-11-30T03:30:00Z' }
+            ],
+            items: [
+                { stock_item_id: 'ok', name: 'ข้าว', unit: 'bag', qty: 2, current_quantity: 9, live: true },
+                { stock_item_id: 'short', name: 'เนื้อ', unit: 'kg', qty: 10, current_quantity: 8, live: true },
+                { stock_item_id: 'shadow', name: 'ถุง', unit: 'pack', qty: 3, current_quantity: 2, live: false },
+                { stock_item_id: 'zero', name: 'หักล้าง', unit: 'kg', qty: 0, current_quantity: 1, live: true }
+            ]
+        };
+        const status = [
+            row({ stock_item_id: 'ok', name: 'ข้าวสาร', unit: 'กระสอบ', current_quantity: 9, projected_qty: 7, deduct_live_since: hoursAgo(5) }),
+            // In shadow mode projected_qty means 'if back-posted': the balance as it is counts.
+            row({ stock_item_id: 'shadow', name: 'ถุง', unit: 'pack', current_quantity: 2, projected_qty: -4, deduct_live_since: null })
+        ];
+        const s = summarizeWaitingUsage(payload, status);
+        expect(s.counts).toEqual({ bookings: 2, items: 3, short: 2 });
+        expect(s.bookings.map(b => b.booking_id)).toEqual(['soon', 'late']);
+        expect(s.bookings[0].lines).toEqual([]);
+        expect(s.items.map(i => [i.stock_item_id, i.balance, i.waiting, i.after, i.short])).toEqual([
+            ['shadow', 2, 3, -1, true],
+            ['short', 8, 10, -2, true],
+            ['ok', 7, 2, 5, false]
+        ]);
+        // Name and unit follow the row already on screen when there is one.
+        expect(s.items[2]).toMatchObject({ name: 'ข้าวสาร', unit: 'กระสอบ' });
+    });
+
+    it('summarizeWaitingUsage: nothing usable', () => {
+        expect(summarizeWaitingUsage(null)).toBeNull();
+        expect(summarizeWaitingUsage({})).toEqual({ bookings: [], items: [], counts: { bookings: 0, items: 0, short: 0 } });
     });
 });
