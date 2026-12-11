@@ -9,7 +9,9 @@
 --     as_of     now()
 --     bookings  open bills with usage that is not due yet, soonest first
 --               [ { booking_id, due_at, booking_type, source, status, customer, pax,
---                   lines: [ { order_item_id, menu_item_id, name, qty } ] } ]
+--                   lines: [ { order_item_id, menu_item_id, name, qty, waiting } ] } ]
+--               lines are all lines of the bill, so the order reads whole. waiting = false:
+--               the line has no recipe usage (no recipe yet), nothing is deducted for it.
 --     items     that usage per stock item, in its counting unit
 --               [ { stock_item_id, name, unit, category, qty, bookings, first_due_at,
 --                   current_quantity, live } ]
@@ -48,17 +50,18 @@ BEGIN
           AND s.booking_id IS NOT NULL
     ),
     per AS (
-        SELECT w.booking_id,
+        SELECT oi.booking_id,
                jsonb_agg(jsonb_build_object(
                              'order_item_id', oi.id,
                              'menu_item_id', oi.menu_item_id,
-                             'name', m.name,
-                             'qty', COALESCE(oi.quantity, 1))
+                             'name', COALESCE(m.name, NULLIF(btrim(oi.custom_name), '')),
+                             'qty', COALESCE(oi.quantity, 1),
+                             'waiting', EXISTS (SELECT 1 FROM w WHERE w.order_item_id = oi.id))
                          ORDER BY oi.id) AS lines
-        FROM w
-        JOIN public.order_items oi ON oi.id = w.order_item_id
+        FROM public.order_items oi
         LEFT JOIN public.menu_items m ON m.id = oi.menu_item_id
-        GROUP BY w.booking_id
+        WHERE oi.booking_id IN (SELECT w.booking_id FROM w)
+        GROUP BY oi.booking_id
     )
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
                         'booking_id', b.id,

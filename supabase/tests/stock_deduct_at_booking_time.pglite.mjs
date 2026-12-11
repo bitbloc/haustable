@@ -61,6 +61,7 @@ async function freshDb({ withFix = true } = {}) {
     await pg.exec(STATUS_ALL);
     await pg.exec(`ALTER TABLE public.bookings ADD COLUMN booking_time timestamptz, ADD COLUMN pickup_contact_name text,
             ADD COLUMN customer_name text, ADD COLUMN pax integer;
+        ALTER TABLE public.order_items ADD COLUMN custom_name text;
         -- STUB: recipe tables stock_live_deduction_status() reads to say how sales reach an item.
         CREATE TABLE IF NOT EXISTS public.recipe_ingredients (parent_menu_item_id bigint, parent_stock_item_id uuid, ingredient_id uuid);
         CREATE TABLE IF NOT EXISTS public.option_choice_ingredients (stock_item_id uuid);`);
@@ -299,14 +300,18 @@ await test('7. stock_waiting_usage: what is waiting, per bill and per item', asy
     await line(db, late, 4);
     await line(db, soon, 2);
     await line(db, soon, 1);
+    // A menu with no recipe and a custom line: on the bill, nothing to deduct.
+    await db.q(`INSERT INTO menu_items (id, name) VALUES (2, 'Menu 2')`);
+    await line(db, late, 5, 2);
+    await db.q(`INSERT INTO order_items (menu_item_id, quantity, booking_id, custom_name) VALUES (NULL, 1, $1, ' Special ')`, [late]);
     const n = await booking(db, `now()`, { status: 'seated', type: 'walk_in' });
     await line(db, n, 3);   // due now: not in the list, before or after it is posted
 
     w = await waiting();
     eq('bills soonest first, with who and what',
-        w.bookings.map((b) => [b.booking_id, b.booking_type, b.source, b.customer, b.pax, b.lines.map((l) => [l.name, Number(l.qty)])]),
-        [[soon, 'dine_in', null, 'Khun B', null, [['Menu 1', 2], ['Menu 1', 1]]],
-         [late, 'pickup', 'facebook', 'Khun A', 2, [['Menu 1', 4]]]]);
+        w.bookings.map((b) => [b.booking_id, b.booking_type, b.source, b.customer, b.pax, b.lines.map((l) => [l.name, Number(l.qty), l.waiting])]),
+        [[soon, 'dine_in', null, 'Khun B', null, [['Menu 1', 2, true], ['Menu 1', 1, true]]],
+         [late, 'pickup', 'facebook', 'Khun A', 2, [['Menu 1', 4, true], ['Menu 2', 5, false], ['Special', 1, false]]]]);
     eq('items: summed over the waiting bills, with balance and live flag',
         w.items.map((i) => [i.name, Number(i.qty), i.bookings, Number(i.current_quantity), i.live, i.unit]),
         [['Item A', 7, 2, 100, true, 'kg'], ['Item B', 3.5, 2, 100, true, 'pack']]);

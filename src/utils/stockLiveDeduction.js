@@ -363,6 +363,8 @@ export const isLiveDeducted = (item, livePosting) => !!(livePosting && item?.ded
 export const WAITING_TITLE = 'รอตัดตามวันนัด';
 export const WAITING_SHORT_LABEL = 'ไม่พอ';
 export const WAITING_SHADOW_LABEL = 'โหมดเงา ไม่ตัดจริง';
+/** A line of a waiting bill with no recipe usage: the order shows it, stock does not move. */
+export const WAITING_NO_RECIPE_LABEL = 'ไม่มีสูตร ไม่ตัดสต๊อก';
 
 const BOOKING_TYPE_LABELS = Object.freeze({ pickup: 'รับเอง', dine_in: 'จองโต๊ะ', walk_in: 'หน้าร้าน', delivery: 'จัดส่ง' });
 const SOURCE_LABELS = Object.freeze({ facebook: 'Facebook', lineman: 'LINE MAN', online: 'ออนไลน์', qr: 'QR', pos: 'POS', staff: 'พนักงาน', line: 'LINE' });

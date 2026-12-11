@@ -11,7 +11,7 @@ import {
     START_OPTIONS, DEFAULT_START, SINCE_COUNT_LABEL, IF_BACKPOST_LABEL, NEGATIVE_IF_BACKPOST_LABEL,
     afterGoLiveLine, postingConfirmLine, START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS,
     summarizeWaitingUsage, dueDayTime, waitingBookingLabel,
-    WAITING_TITLE, WAITING_SHORT_LABEL, WAITING_SHADOW_LABEL
+    WAITING_TITLE, WAITING_SHORT_LABEL, WAITING_SHADOW_LABEL, WAITING_NO_RECIPE_LABEL
 } from '../../utils/stockLiveDeduction';
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] focus-visible:-outline-offset-2 active:translate-y-px motion-reduce:active:translate-y-0';
@@ -480,7 +480,10 @@ function WaitingUsage({ waiting, fmtQty, now }) {
                                 {b.lines.map(l => (
                                     <li key={l.order_item_id} className="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-2 text-[16px] leading-7">
                                         <span className="font-mono tabular-nums whitespace-nowrap text-[var(--color-muted)]">{Number(l.qty).toLocaleString('th-TH')}×</span>
-                                        <span className="min-w-0">{l.name || 'เมนูที่ถูกลบ'}</span>
+                                        <span className="min-w-0">
+                                            {l.name || 'เมนูที่ถูกลบ'}
+                                            {l.waiting === false && <span className={`ml-2 align-middle ${tagClass()}`}>{WAITING_NO_RECIPE_LABEL}</span>}
+                                        </span>
                                     </li>
                                 ))}
                             </ul>
