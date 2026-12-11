@@ -356,3 +356,69 @@ export const START_OPTION_NEEDS_UPDATE = 'ฐานข้อมูลต้อ�
  * global switch: with the switch off nothing is posted, whatever the items say.
  */
 export const isLiveDeducted = (item, livePosting) => !!(livePosting && item?.deduct_live_since);
+
+// ── Usage waiting for its booking time (stock_waiting_usage) ─────────────────────────────
+
+
+export const WAITING_TITLE = 'รอตัดตามวันนัด';
+export const WAITING_SHORT_LABEL = 'ไม่พอ';
+export const WAITING_SHADOW_LABEL = 'โหมดเงา ไม่ตัดจริง';
+/** A line of a waiting bill with no recipe usage: the order shows it, stock does not move. */
+export const WAITING_NO_RECIPE_LABEL = 'ไม่มีสูตร ไม่ตัดสต๊อก';
+
+const BOOKING_TYPE_LABELS = Object.freeze({ pickup: 'รับเอง', dine_in: 'จองโต๊ะ', walk_in: 'หน้าร้าน', delivery: 'จัดส่ง' });
+const SOURCE_LABELS = Object.freeze({ facebook: 'Facebook', lineman: 'LINE MAN', online: 'ออนไลน์', qr: 'QR', pos: 'POS', staff: 'พนักงาน', line: 'LINE' });
+
+/** "รับเอง · Facebook": how the order comes and where it was taken. Unknown codes are left out. */
+export const waitingBookingLabel = (booking) => {
+    const type = BOOKING_TYPE_LABELS[String(booking?.booking_type || '').toLowerCase()];
+    const source = SOURCE_LABELS[String(booking?.source || '').toLowerCase().split(':')[0]];
+    return [type, source].filter(Boolean).join(' · ') || 'ออเดอร์ล่วงหน้า';
+};
+
+/**
+ * Day and time of a coming booking in Bangkok, styled apart like relativeCountTime:
+ * { day: 'วันนี้' | 'พรุ่งนี้' | 'จ. 14 ธ.ค.', time: '10:30', inDays, away: 'อีก 3 วัน' | '' }.
+ */
+export const dueDayTime = (iso, now = new Date()) => {
+    if (!iso) return null;
+    const at = new Date(iso);
+    if (!Number.isFinite(at.getTime())) return null;
+    const a = new Date(`${bkkParts(at)}T12:00:00Z`).getTime();
+    const b = new Date(`${bkkParts(now)}T12:00:00Z`).getTime();
+    const inDays = Math.round((a - b) / DAY_MS);
+    const date = at.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', weekday: 'short', day: 'numeric', month: 'short' });
+    const day = inDays <= 0 ? 'วันนี้' : inDays === 1 ? 'พรุ่งนี้' : date;
+    const time = at.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
+    return { day, time, inDays, away: inDays > 1 ? `อีก ${inDays} วัน` : '' };
+};
+
+/**
+ * Shape stock_waiting_usage() for the panel. statusRows are the stock_live_deduction_status
+ * rows already on screen: a live item starts from its balance after what is due now
+ * (projected_qty); an item in shadow mode from its balance as it is.
+ *   items: { ...item, balance, waiting, after, short }  short first, then by name
+ *   counts: { bookings, items, short }
+ * Returns null when the function is missing or sent nothing usable.
+ */
+export const summarizeWaitingUsage = (payload, statusRows = []) => {
+    if (!payload || typeof payload !== 'object') return null;
+    const byId = new Map(statusRows.map(r => [r.stock_item_id, r]));
+    const items = (Array.isArray(payload.items) ? payload.items : []).map(i => {
+        const st = byId.get(i.stock_item_id);
+        const live = !!i.live;
+        const balance = (live ? num(st?.projected_qty) : null) ?? num(st?.current_quantity) ?? num(i.current_quantity) ?? 0;
+        const waiting = num(i.qty) ?? 0;
+        const after = Math.round((balance - waiting) * 10000) / 10000;
+        return { ...i, name: st?.name ?? i.name, unit: st?.unit ?? i.unit, live, balance, waiting, after, short: after < -EPS };
+    }).filter(i => Math.abs(i.waiting) >= EPS)
+        .sort((x, y) => (Number(y.short) - Number(x.short)) || String(x.name || '').localeCompare(String(y.name || ''), 'th'));
+    const bookings = (Array.isArray(payload.bookings) ? payload.bookings : [])
+        .map(b => ({ ...b, lines: Array.isArray(b.lines) ? b.lines : [] }))
+        .sort((x, y) => new Date(x.due_at).getTime() - new Date(y.due_at).getTime());
+    return {
+        bookings,
+        items,
+        counts: { bookings: bookings.length, items: items.length, short: items.filter(i => i.short).length }
+    };
+};

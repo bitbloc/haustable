@@ -9,7 +9,9 @@ import {
     withReadiness, filterLiveRows, summarizeLiveRows, splitSelection, summarizeGoLive,
     describeSwitchResult, classifyLiveRpcError, relativeCountTime, formatRatio,
     START_OPTIONS, DEFAULT_START, SINCE_COUNT_LABEL, IF_BACKPOST_LABEL, NEGATIVE_IF_BACKPOST_LABEL,
-    afterGoLiveLine, postingConfirmLine, START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS
+    afterGoLiveLine, postingConfirmLine, START_OPTION_NEEDS_UPDATE, FILTER_OPTIONS,
+    summarizeWaitingUsage, dueDayTime, waitingBookingLabel,
+    WAITING_TITLE, WAITING_SHORT_LABEL, WAITING_SHADOW_LABEL, WAITING_NO_RECIPE_LABEL
 } from '../../utils/stockLiveDeduction';
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--brand-plum)] focus-visible:-outline-offset-2 active:translate-y-px motion-reduce:active:translate-y-0';
@@ -30,12 +32,14 @@ const NEG_TAG = `${TAG} border-[var(--brand-plum)] bg-[var(--brand-plum)] text-[
 
 /**
  * "ตัดจริง" view of Stock Recon: which ingredients the live poster deducts for real, why an
- * item is or is not ready, and the global switch. Reads stock_live_deduction_status();
+ * item is or is not ready, the global switch, and the usage of orders taken ahead that waits
+ * for its booking time (stock_waiting_usage()). Reads stock_live_deduction_status();
  * switches through set_stock_live_deduction / set_stock_live_posting (owner / admin only).
  * fmtQty(value, row, digits) and catLabel(id) come from the page so units match its tables.
  */
 export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories = [] }) {
     const [state, setState] = useState({ loading: true, rows: [], livePosting: false, problem: null, error: null });
+    const [waitingRaw, setWaitingRaw] = useState(null); // stock_waiting_usage(); null = not available
     const [canSwitch, setCanSwitch] = useState(null); // null = unknown, the RPC decides
     const [filter, setFilter] = useState('all');
     const [category, setCategory] = useState('all');
@@ -48,8 +52,14 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
 
     const load = useCallback(async () => {
         setState(s => ({ ...s, loading: true, error: null }));
-        const { data, error } = await supabase.rpc('stock_live_deduction_status');
+        const [{ data, error }, waitingRes] = await Promise.all([
+            supabase.rpc('stock_live_deduction_status'),
+            supabase.rpc('stock_waiting_usage')
+        ]);
         setNow(new Date());
+        // The waiting list is an extra: on a database without its function the section is left out.
+        if (waitingRes.error && classifyLiveRpcError(waitingRes.error) !== 'missing') console.error(waitingRes.error);
+        setWaitingRaw(waitingRes.error ? null : waitingRes.data);
         if (error) {
             const problem = classifyLiveRpcError(error);
             if (problem !== 'missing') console.error(error);
@@ -82,6 +92,7 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
     const filterCounts = useMemo(() => Object.fromEntries(FILTER_OPTIONS.map(({ key }) =>
         [key, filterLiveRows(rows, { filter: key, category }).length])), [rows, category]);
     const namesById = useMemo(() => Object.fromEntries(rows.map(r => [r.stock_item_id, r.name])), [rows]);
+    const waiting = useMemo(() => summarizeWaitingUsage(waitingRaw, state.rows), [waitingRaw, state.rows]);
 
     const presentCategories = useMemo(() => {
         const present = new Set(rows.map(r => r.category || ''));
@@ -258,6 +269,9 @@ export default function StockLiveDeductionPanel({ fmtQty, catLabel, categories =
                 ))}
             </div>
 
+            {/* ── Orders taken ahead: usage waiting for its booking time ── */}
+            {waiting && !state.loading && <WaitingUsage waiting={waiting} fmtQty={fmtQty} now={now} />}
+
             {/* ── Per-item results of the last switch ── */}
             {result && (
                 <section className="border border-[var(--color-rule)] bg-[var(--color-paper)]" aria-live="polite" aria-label="ผลการเปลี่ยน">
@@ -406,6 +420,119 @@ function Q({ children }) {
             ? <span key={i} className="font-mono tabular-nums">{part}</span>
             : <React.Fragment key={i}>{part}</React.Fragment>
     ));
+}
+
+/**
+ * Orders taken ahead. Their usage is in no balance until the booking time, so this says what
+ * is spoken for: which orders, when, what they take, and whether the shelf covers it.
+ * Read only. Items that would run short are always listed; the rest open on request.
+ */
+function WaitingUsage({ waiting, fmtQty, now }) {
+    const [open, setOpen] = useState(false);
+    const { bookings, items, counts } = waiting;
+
+    if (!counts.bookings) {
+        return (
+            <section className="border border-[var(--color-rule)] bg-[var(--color-paper)] px-4 py-3 flex flex-wrap items-baseline gap-x-3" aria-label={WAITING_TITLE}>
+                <h3 className="font-bold text-[16px] leading-7">{WAITING_TITLE}</h3>
+                <p className="text-[16px] leading-7 text-[var(--color-muted)]">ไม่มีออเดอร์ล่วงหน้า</p>
+            </section>
+        );
+    }
+
+    const shown = open ? items : items.filter(i => i.short);
+    const tiles = [['ออเดอร์', counts.bookings, false], ['วัตถุดิบ', counts.items, false], [WAITING_SHORT_LABEL, counts.short, true]];
+    return (
+        <section className="border border-[var(--color-rule)] bg-[var(--color-paper)]" aria-label={WAITING_TITLE}>
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] bg-[var(--color-paper-2)] border-b border-[var(--color-rule)]">
+                <div className="px-4 py-3 min-w-0">
+                    <h3 className="font-bold text-[18px] leading-7">{WAITING_TITLE}</h3>
+                    <p className="text-[16px] leading-7 text-[var(--color-muted)]">
+                        ออเดอร์ล่วงหน้ายังไม่ถูกตัดจากสต๊อก ระบบตัดเองเมื่อถึงเวลานัด
+                    </p>
+                </div>
+                <dl className="grid grid-cols-3 divide-x divide-[var(--color-rule)] border-t md:border-t-0 md:border-l border-[var(--color-rule)] bg-[var(--color-paper)]">
+                    {tiles.map(([label, n, warn]) => (
+                        <div key={label} className="px-4 py-3 min-w-0 md:min-w-[7rem]">
+                            <dt className="block text-[14px] leading-6 text-[var(--color-neutral)]">{label}</dt>
+                            <dd className={`block font-mono tabular-nums text-[24px] leading-8 font-medium ${warn && n > 0 ? 'text-[var(--brand-plum)]' : ''}`}>
+                                {n.toLocaleString('th-TH')}
+                            </dd>
+                        </div>
+                    ))}
+                </dl>
+            </div>
+
+            <ul className="divide-y divide-[var(--color-rule)]">
+                {bookings.map(b => {
+                    const due = dueDayTime(b.due_at, now);
+                    return (
+                        <li key={b.booking_id} className="grid grid-cols-1 md:grid-cols-[15rem_minmax(0,1fr)]">
+                            <div className="px-4 py-3 min-w-0 md:border-r border-[var(--color-rule)]">
+                                <p className="text-[16px] leading-7 font-bold">
+                                    {due ? <>{due.day} <span className="font-mono tabular-nums font-medium">{due.time}</span></> : 'ไม่ระบุเวลา'}
+                                    {due?.away && <span className="ml-2 font-normal text-[14px] leading-6 text-[var(--color-muted)]">{due.away}</span>}
+                                </p>
+                                <p className="text-[14px] leading-6 text-[var(--color-muted)]">{waitingBookingLabel(b)}</p>
+                                {b.customer && <p className="text-[14px] leading-6 text-[var(--color-neutral)] break-words">{b.customer}</p>}
+                            </div>
+                            <ul className="px-4 pb-3 md:py-3 min-w-0">
+                                {b.lines.map(l => (
+                                    <li key={l.order_item_id} className="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-2 text-[16px] leading-7">
+                                        <span className="font-mono tabular-nums whitespace-nowrap text-[var(--color-muted)]">{Number(l.qty).toLocaleString('th-TH')}×</span>
+                                        <span className="min-w-0">
+                                            {l.name || 'เมนูที่ถูกลบ'}
+                                            {l.waiting === false && <span className={`ml-2 align-middle ${tagClass()}`}>{WAITING_NO_RECIPE_LABEL}</span>}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </li>
+                    );
+                })}
+            </ul>
+
+            <div className="px-4 py-3 border-t border-[var(--color-rule)] flex flex-col sm:flex-row sm:items-center gap-2">
+                <p className="text-[16px] leading-7 min-w-0 sm:flex-1">
+                    <span className="font-bold">วัตถุดิบที่จะถูกตัด</span>
+                    <span className={`block sm:inline sm:ml-2 ${counts.short > 0 ? 'font-bold text-[var(--brand-plum)]' : 'text-[var(--color-muted)]'}`}>
+                        {counts.short > 0
+                            ? <>ของในสต๊อกไม่พอ <span className="font-mono tabular-nums font-medium">{counts.short.toLocaleString('th-TH')}</span> รายการ</>
+                            : 'ของในสต๊อกพอทุกรายการ'}
+                    </span>
+                </p>
+                {counts.items > counts.short && (
+                    <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className={BTN_OUTLINE}>
+                        {open ? (counts.short > 0 ? 'ดูเฉพาะที่ไม่พอ' : 'ซ่อนรายการ') :`ดูทั้งหมด (${counts.items.toLocaleString('th-TH')})`}
+                    </button>
+                )}
+            </div>
+
+            {shown.length > 0 && (
+                <div className="overflow-hidden border-t border-[var(--color-rule)]">
+                    <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 -mr-px -mb-px">
+                        {shown.map(i => (
+                            <li key={i.stock_item_id} className="px-4 py-2 border-r border-b border-[var(--color-paper-3)]">
+                                <div className="flex items-baseline justify-between gap-x-3 text-[16px] leading-7">
+                                    <span className="min-w-0 font-bold">{i.name}</span>
+                                    <span className="whitespace-nowrap"><Q>{`${i.waiting > 0 ? '-' : '+'}${fmtQty(Math.abs(i.waiting), i)}`}</Q></span>
+                                </div>
+                                {/* Tags left, balance right; on a narrow card the balance drops to its own line. */}
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">
+                                    {i.short && <span className={NEG_TAG}>{WAITING_SHORT_LABEL}</span>}
+                                    {!i.live && <span className={tagClass()}>{WAITING_SHADOW_LABEL}</span>}
+                                    <span className="ml-auto text-[14px] leading-6 text-[var(--color-muted)] whitespace-nowrap">
+                                        <Q>{fmtQty(i.balance, i)}</Q> <span className="text-[var(--color-neutral)]">→</span>{' '}
+                                        <span className={i.short ? 'font-bold text-[var(--brand-plum)]' : ''}><Q>{fmtQty(i.after, i)}</Q></span>
+                                    </span>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </section>
+    );
 }
 
 function CountCell({ row, now }) {
