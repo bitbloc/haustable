@@ -88,6 +88,8 @@ const DEFAULT_SETTINGS = {
     link_starter_xl_item: "143",
     // Solo set is pre-selected during this window (Asia/Bangkok)
     link_lunch_window: "11:30-15:00",
+    // Weekly closed days: comma list of mon..sun, "none" = open every day. Closed every Monday (owner, 2026-12-12).
+    link_closed_days: "mon",
     // "part of menu name=level" (0 = not spicy … 3 = very spicy); "#<menu id>=level" overrides a whole item
     // (used for sets whose dishes are cooked mild). Unmatched items get no meter.
     link_spice_map: "#141=0, #143=0, แกงไตปลา=3, คั่วกลิ้ง=3, (เผ็ด)=2, สะตอ=2, หมูตกเตา=2, (ไม่เผ็ด)=0, ใบเหลียง=0, ต้มจิ๋ว=0, คอหมูย่าง=0, หมูย่างในบ้าน=0, ซอสญี่ปุ่น=0",
@@ -140,6 +142,7 @@ const ZH = {
     "Order for pickup": "点餐到店自取",
     "Book a table": "订位",
     "Opening hours · daily": "营业时间 · 每天",
+    "Opening hours": "营业时间",
     "Opens": "开门",
     "Closes": "关门",
     "Location": "地址",
@@ -204,6 +207,7 @@ const LO = {
     "Order for pickup": "ສັ່ງແລ້ວມາຮັບທີ່ຮ້ານ",
     "Book a table": "ຈອງໂຕະ",
     "Opening hours · daily": "ເວລາເປີດ-ປິດ · ທຸກມື້",
+    "Opening hours": "ເວລາເປີດ-ປິດ",
     "Opens": "ເປີດ",
     "Closes": "ປິດ",
     "Location": "ທີ່ຕັ້ງ",
@@ -451,6 +455,21 @@ function isSetCategory(category, keys) {
     return names.some(n => keys.some(k => n === k || (n.startsWith(k) && !/[a-z0-9]/.test(n.charAt(k.length)))))
 }
 
+// Weekday names by Date#getDay index (0 = Sunday); the page script reads the same table
+const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+const WEEKDAY_NAMES = {
+    th: ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'],
+    en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    zh: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
+    lo: ['ວັນອາທິດ', 'ວັນຈັນ', 'ວັນອັງຄານ', 'ວັນພຸດ', 'ວັນພະຫັດ', 'ວັນສຸກ', 'ວັນເສົາ']
+}
+// "mon" / "Mon, Tue" → [1] / [1, 2], Monday first. Unknown words are dropped; all seven days is not a schedule.
+export function parseClosedDays(str) {
+    const days = [...new Set(String(str || '').toLowerCase().split(',').map(d => WEEKDAY_KEYS.indexOf(d.trim().slice(0, 3))).filter(d => d >= 0))]
+        .sort((a, b) => (a + 6) % 7 - (b + 6) % 7)
+    return days.length < 7 ? days : []
+}
+
 // "11:30-15:00" → is the current Asia/Bangkok time inside it?
 function inTimeWindow(range, date = new Date()) {
     const w = String(range || '').match(/(\d{1,2})[:.](\d{2})\s*-\s*(\d{1,2})[:.](\d{2})/)
@@ -667,6 +686,12 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const locationShortLoHtml = phrasesHtml(settings.link_location_short_lo || DEFAULT_SETTINGS.link_location_short_lo, '·', ' · ')
     const locationTextZh = escapeHtml(settings.link_location_text_zh || DEFAULT_SETTINGS.link_location_text_zh)
     const locationTextLo = escapeHtml(settings.link_location_text_lo || DEFAULT_SETTINGS.link_location_text_lo)
+    // Weekly closed days: one line in the hours card, and the live status reads the same list
+    const closedDays = parseClosedDays(settings.link_closed_days || DEFAULT_SETTINGS.link_closed_days)
+    const closedTh = closedDays.length ? 'หยุดทุกวัน' + closedDays.map(d => WEEKDAY_NAMES.th[d]).join('และ') : ''
+    const closedEn = closedDays.length ? 'Closed on ' + closedDays.map(d => WEEKDAY_NAMES.en[d] + 's').join(' & ') : ''
+    const closedZh = closedDays.length ? '每' + closedDays.map(d => WEEKDAY_NAMES.zh[d]).join('、') + '休息' : ''
+    const closedLo = closedDays.length ? 'ປິດທຸກ' + closedDays.map(d => WEEKDAY_NAMES.lo[d]).join(', ') : ''
     // "11:00 - 21:30 น." → open and close times for the two-column hours grid
     const hoursSplit = hoursMain.match(/(\d{1,2}[:.]\d{2})\s*[-–]\s*(\d{1,2}[:.]\d{2})/)
 
@@ -695,7 +720,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     if (hoursSplit) {
         restaurantLd.openingHoursSpecification = [{
             '@type': 'OpeningHoursSpecification',
-            dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+            dayOfWeek: [1, 2, 3, 4, 5, 6, 0].filter(d => !closedDays.includes(d)).map(d => WEEKDAY_NAMES.en[d]),
             opens: hoursSplit[1].replace('.', ':'),
             closes: hoursSplit[2].replace('.', ':')
         }]
@@ -708,7 +733,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
-    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ห่างลานพญานาค 2 นาที อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม เปิดทุกวัน ${hoursMain} มีที่จอดรถ ไม่จองก็มาได้">
+    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ห่างลานพญานาค 2 นาที อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">
     <link rel="canonical" href="https://haustable.vercel.app/link">
     <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -1113,9 +1138,12 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         /* Opening hours: large figures + live state, readable at a glance */
         .hours-fact { gap: var(--space-1); padding-top: var(--space-4); padding-bottom: var(--space-4); }
-        .hours-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+        .hours-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--space-3); row-gap: var(--space-1); }
         .hours-main { font-size: 28px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
         .hours-note { font-size: var(--text-md); font-weight: 600; color: var(--color-ink); line-height: 1.4; }
+        /* Last order under the opening time, weekly closed day under the closing time; they stack when the card is narrow */
+        .hours-notes { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--space-4); row-gap: 2px; }
+        .hours-closed { line-height: 1.5; color: var(--brand-plum); }
         .hours-state { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: 600; white-space: nowrap; }
         .hours-state::before { content: ""; width: 8px; height: 8px; background: var(--color-accent-2); }
         .hours-state.closed { color: var(--color-muted); }
@@ -1296,7 +1324,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             </div>
             <!-- Live status: can I go now? -->
             <div class="status-cell" aria-live="polite">
-                <span class="fact-val" id="open-status" data-hours="${hours}"><span class="dot"></span> ${tt('เปิดทุกวัน', 'Open daily')}</span>
+                <span class="fact-val" id="open-status" data-hours="${hours}" data-closed="${closedDays.join(',')}">${closedDays.length ? tt(closedTh, closedEn, closedZh, closedLo) : `<span class="dot"></span> ${tt('เปิดทุกวัน', 'Open daily')}`}</span>
                 <span class="fact-note nb" id="status-hours">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>
                 <span class="kitchen-note" id="kitchen-note" hidden></span>
             </div>
@@ -1373,7 +1401,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         <div class="facts">
             <div class="fact wide hours-fact">
                 <div class="hours-head">
-                    <span class="fact-label">${tt('เวลาเปิด-ปิด · ทุกวัน', 'Opening hours · daily')}</span>
+                    <span class="fact-label">${closedDays.length ? tt('เวลาเปิด-ปิด', 'Opening hours') : tt('เวลาเปิด-ปิด · ทุกวัน', 'Opening hours · daily')}</span>
                     <span class="hours-state" id="hours-state" hidden></span>
                 </div>
                 ${hoursSplit ? `<div class="hours-grid">
@@ -1383,7 +1411,10 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     <span class="hours-line" id="hours-line" aria-hidden="true"><span class="hl-fill"></span><span class="hl-last"></span><span class="hl-now"><span></span></span></span>
                     <span class="hg-time hg-end">${hoursSplit[2]}</span>
                 </div>` : `<span class="hours-main nb">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>`}
-                ${hoursNote ? `<span class="hours-note nb">${tt(hoursNote, hoursNoteEn, hoursNoteZh, hoursNoteLo)}</span>` : ''}
+                ${hoursNote || closedDays.length ? `<div class="hours-notes">
+                    ${hoursNote ? `<span class="hours-note nb">${tt(hoursNote, hoursNoteEn, hoursNoteZh, hoursNoteLo)}</span>` : ''}
+                    ${closedDays.length ? `<span class="hours-note hours-closed nb">${tt(closedTh, closedEn, closedZh, closedLo)}</span>` : ''}
+                </div>` : ''}
                 <span class="hours-count" id="hours-count" hidden>
                     <span class="hc-label"></span>
                     <span class="hc-time" aria-hidden="true"></span>
@@ -1973,6 +2004,20 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             }
         })();
 
+        // ─── WEEKLY CLOSED DAYS (0 = Sunday, from data-closed). The Bangkok weekday decides, not the phone's ───
+        const HAUS_DAY_NAMES = ${JSON.stringify(WEEKDAY_NAMES)};
+        function hausClosedDays() {
+            const el = document.getElementById('open-status');
+            return String((el && el.dataset.closed) || '').split(',').filter(Boolean).map(Number);
+        }
+        let hausWeekdayFmt = null;
+        function bangkokWeekday() {
+            try {
+                hausWeekdayFmt = hausWeekdayFmt || new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Bangkok', weekday: 'short' });
+                return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(hausWeekdayFmt.format(new Date()));
+            } catch (e) { return -1; }
+        }
+
         // ─── OPEN / CLOSED STATUS (Asia/Bangkok, from the hours text) ───
         // Named so the live countdown can refresh it the moment the shop opens or closes.
         function updateOpenStatus() {
@@ -1988,22 +2033,40 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const open = Number(m[1]) * 60 + Number(m[2]);
                 let close = Number(m[3]) * 60 + Number(m[4]);
                 if (close <= open) close += 24 * 60;
-                const isOpen = (now >= open && now < close) || (now + 24 * 60 >= open && now + 24 * 60 < close);
+                // A sitting belongs to the day it opened on: after midnight inside an overnight window it is still yesterday's
+                const closedDays = hausClosedDays();
+                const wd = bangkokWeekday();
+                const isOpen = (now >= open && now < close && closedDays.indexOf(wd) < 0)
+                    || (now + 24 * 60 >= open && now + 24 * 60 < close && closedDays.indexOf((wd + 6) % 7) < 0);
+                const closedToday = !isOpen && closedDays.indexOf(wd) >= 0;
+                // Next opening: today if it has not opened yet, otherwise the next day that is not a closed day
+                let gap = now < open ? 0 : 1;
+                while (gap < 8 && closedDays.indexOf((wd + gap) % 7) >= 0) gap++;
+                const nextDay = (wd + gap) % 7;
+                const at = m[1] + ':' + m[2];
+                const shut = closedToday ? ['วันนี้ร้านหยุด', 'Closed today', '今日休息', 'ມື້ນີ້ຮ້ານປິດ'] : ['ปิดอยู่', 'Closed', '已打烊', 'ປິດຢູ່'];
+                const opens = gap >= 2
+                    ? ['เปิดวัน' + HAUS_DAY_NAMES.th[nextDay] + ' ' + at + ' น.', 'opens ' + HAUS_DAY_NAMES.en[nextDay].slice(0, 3) + ' ' + at, HAUS_DAY_NAMES.zh[nextDay] + ' ' + at + ' 开门', 'ເປີດ' + HAUS_DAY_NAMES.lo[nextDay] + ' ' + at]
+                    : closedToday
+                        ? ['เปิดพรุ่งนี้ ' + at + ' น.', 'opens tomorrow ' + at, '明天 ' + at + ' 开门', 'ເປີດມື້ອື່ນ ' + at]
+                        : ['เปิด ' + at + ' น.', 'opens ' + at, at + ' 开门', 'ເປີດ ' + at];
                 el.innerHTML = isOpen
                     ? '<span class="dot"></span> ' + TT('เปิดอยู่', 'Open now')
-                    : '<span class="dot closed"></span> ' + TT('ปิดอยู่', 'Closed');
+                    : '<span class="dot closed"></span> ' + TT(shut[0], shut[1], shut[2], shut[3]);
                 const hoursState = document.getElementById('hours-state');
                 if (hoursState) {
-                    hoursState.innerHTML = isOpen ? TT('เปิดอยู่ตอนนี้', 'Open now', '营业中', 'ເປີດຢູ່ຕອນນີ້') : TT('ปิดอยู่ · เปิด ' + m[1] + ':' + m[2] + ' น.', 'Closed · opens ' + m[1] + ':' + m[2], '已打烊 · ' + m[1] + ':' + m[2] + ' 开门', 'ປິດຢູ່ · ເປີດ ' + m[1] + ':' + m[2]);
+                    hoursState.innerHTML = isOpen ? TT('เปิดอยู่ตอนนี้', 'Open now', '营业中', 'ເປີດຢູ່ຕອນນີ້') : TT(shut[0] + ' · ' + opens[0], shut[1] + ' · ' + opens[1], shut[2] + ' · ' + opens[2], shut[3] + ' · ' + opens[3]);
                     hoursState.className = 'hours-state' + (isOpen ? '' : ' closed');
                     hoursState.hidden = false;
                 }
                 const hoursLine = document.getElementById('status-hours');
-                if (!isOpen && hoursLine) hoursLine.innerHTML = TT('เปิด ' + m[1] + ':' + m[2] + ' น.', 'Opens ' + m[1] + ':' + m[2], m[1] + ':' + m[2] + ' 开门', 'ເປີດ ' + m[1] + ':' + m[2]);
+                if (!isOpen && hoursLine) hoursLine.innerHTML = TT(opens[0], opens[1].charAt(0).toUpperCase() + opens[1].slice(1), opens[2], opens[3]);
 
                 // Last-order note: last hour before "ปิดรับออเดอร์ HH:MM" (older "ครัวปิด" text still parsed), then "kitchen closed"
                 const k = (el.dataset.hours || '').match(/(?:ปิดรับออเดอร์|ครัวปิด)\\s*(\\d{1,2})[:.](\\d{2})/);
                 const note = document.getElementById('kitchen-note');
+                // A page left open past closing drops the last-order note and shows the next opening again
+                if (!isOpen && note && !note.hidden) { note.hidden = true; if (hoursLine) hoursLine.hidden = false; }
                 if (isOpen && k && note) {
                     let kitchen = Number(k[1]) * 60 + Number(k[2]);
                     if (kitchen < open) kitchen += 24 * 60;
@@ -2069,23 +2132,28 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const g = function(t) { return Number(p.find(function(x) { return x.type === t; }).value); };
                 return g('hour') * 3600 + g('minute') * 60 + g('second');
             }
+            const closedDays = hausClosedDays();
             function state() {
-                let n = nowSec();
-                if (n < open && n + DAY < close) n += DAY; // after midnight inside an overnight window
-                if (n >= open && n < close) {
+                const raw = nowSec();
+                const wd = bangkokWeekday();
+                const tail = raw < open && raw + DAY < close; // after midnight inside an overnight window: yesterday's sitting
+                const n = tail ? raw + DAY : raw;
+                if (n >= open && n < close && closedDays.indexOf(tail ? (wd + 6) % 7 : wd) < 0) {
                     const p = (n - open) / (close - open);
-                    if (last !== null && n < last) return { kind: 'last', left: last - n, p: p };
-                    return { kind: 'close', left: close - n, p: p };
+                    if (last !== null && n < last) return { kind: 'last', left: last - n, p: p, wd: wd };
+                    return { kind: 'close', left: close - n, p: p, wd: wd };
                 }
-                let to = open - n;
-                if (to <= 0) to += DAY;
-                return { kind: 'open', left: to };
+                // The next opening skips the weekly closed days, so a closed day never counts down to its own opening time
+                let gap = raw < open ? 0 : 1;
+                while (gap < 8 && closedDays.indexOf((wd + gap) % 7) >= 0) gap++;
+                return { kind: 'open', left: open - raw + gap * DAY, wd: wd };
             }
             function pad(n) { return n < 10 ? '0' + n : String(n); }
 
             let cells = [];
             let shape = '';
             let kind = '';
+            let weekday = -2;
             function build(str) {
                 timeEl.textContent = '';
                 cells = [];
@@ -2138,9 +2206,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             let timer = null;
             function tick() {
                 const s = state();
-                if (s.kind !== kind) {
+                // Midnight changes the wording too ("เปิดพรุ่งนี้" becomes "เปิด"), not only opening and closing
+                if (s.kind !== kind || s.wd !== weekday) {
                     const changed = kind !== '';
                     kind = s.kind;
+                    weekday = s.wd;
                     labelEl.innerHTML = TT(LABELS[kind][0], LABELS[kind][1]);
                     if (changed) updateOpenStatus();
                 }
