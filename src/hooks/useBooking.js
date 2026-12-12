@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { getClosedDaysLabel, isClosedDate } from '../utils/storeHours'
 import { useBookingContext } from '../context/BookingContext'
 import { supabase } from '../lib/supabaseClient'
 import { toThaiISO } from '../utils/timeUtils'
@@ -120,6 +121,11 @@ export function useBooking() {
             if (!state.selectedTable?.id) throw new Error('กรุณาเลือกโต๊ะที่ต้องการจอง')
             if (isTableTooSmall(state.selectedTable, state.pax)) {
                 throw new Error(`โต๊ะนี้นั่งได้ ${state.selectedTable.capacity} ท่าน น้อยกว่าจำนวนลูกค้า ${state.pax} ท่าน กรุณาเลือกโต๊ะใหม่`)
+            }
+
+            // Weekly closed day: the calendar never offers it, this stops a date that slipped through
+            if (isClosedDate(state.date)) {
+                throw new Error(`ขออภัย ร้าน${getClosedDaysLabel('th')} กรุณาเลือกวันอื่น (${getClosedDaysLabel('en')})`)
             }
 
             // Security Check: Blocked Date

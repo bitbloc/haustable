@@ -4,13 +4,14 @@ import { useLanguage } from '../../context/LanguageContext'
 import { useBooking } from '../../hooks/useBooking'
 import BookingHeader from './BookingHeader'
 import CustomCalendar from './CustomCalendar'
-import { getBookingSlotsForDate } from '../../utils/storeHours'
+import { getBookingSlotsForDate, getClosedDaysLabel, isClosedDate, isClosedWeekday } from '../../utils/storeHours'
 import { bangkokNow, toMinutes, getLastOrderTime } from '../../utils/bangkokTime'
 
 // Renders before the booking data arrives (defaults from the reducer), so the first paint
 // is the real form, not a loader. "Next" waits for the data.
 export default function StepDateSelection() {
-    const { t } = useLanguage()
+    const { t, lang } = useLanguage()
+    const closedDaysLabel = getClosedDaysLabel(lang === 'th' ? 'th' : 'en')
     const {
         date, setDate,
         time, setTime,
@@ -25,9 +26,10 @@ export default function StepDateSelection() {
     const [dateNotice, setDateNotice] = useState('')
     const timeSlots = getBookingSlotsForDate(settings.bookingTimeSlots, date)
 
-    // Blocked dates can arrive after a date was picked: clear it and say why, in place
+    // Blocked dates can arrive after a date was picked: clear it and say why, in place.
+    // A weekly closed day gets the same treatment (a date carried in from an older visit).
     useEffect(() => {
-        if (date && (blockedDates || []).some(b => b.blocked_date === date)) {
+        if (date && (isClosedDate(date) || (blockedDates || []).some(b => b.blocked_date === date))) {
             setDate('')
             setDateNotice(t('dateUnavailable'))
         }
@@ -69,8 +71,11 @@ export default function StepDateSelection() {
             <div className="space-y-6 flex-1 py-1">
                 {/* Calendar */}
                 <div>
-                    <label className="block text-sm font-bold text-[var(--color-muted)] mb-3">{t('date')}</label>
-                    <CustomCalendar value={date} onChange={handleDateChange} blockedDates={blockedDates} />
+                    <div className="flex justify-between items-center gap-2 mb-3">
+                        <label className="text-sm font-bold text-[var(--color-muted)]">{t('date')}</label>
+                        {closedDaysLabel && <span className="text-sm text-[var(--color-muted)] leading-normal">{closedDaysLabel}</span>}
+                    </div>
+                    <CustomCalendar value={date} onChange={handleDateChange} blockedDates={blockedDates} isDateBlocked={(day) => isClosedWeekday(day.getDay())} />
                     <p role="status" aria-live="polite" className={`text-sm font-bold text-error mt-2 leading-normal ${dateNotice ? '' : 'sr-only'}`}>
                         {dateNotice}
                     </p>

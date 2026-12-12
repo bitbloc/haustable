@@ -89,6 +89,7 @@ const DEFAULT_SETTINGS = {
     // Solo set is pre-selected during this window (Asia/Bangkok)
     link_lunch_window: "11:30-15:00",
     // Weekly closed days: comma list of mon..sun, "none" = open every day. Closed every Monday (owner, 2026-12-12).
+    // Booking and pickup read CLOSED_WEEKDAYS in src/utils/storeHours.js: change both together.
     link_closed_days: "mon",
     // "part of menu name=level" (0 = not spicy … 3 = very spicy); "#<menu id>=level" overrides a whole item
     // (used for sets whose dishes are cooked mild). Unmatched items get no meter.

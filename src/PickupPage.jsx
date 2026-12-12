@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { Fragment, useState, useEffect, useMemo, useCallback } from 'react'
 import { supabase } from './lib/supabaseClient'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -16,6 +16,7 @@ import { useServiceStatus } from './hooks/useServiceGuard'
 import RetryState from './components/shared/RetryState'
 import { PICKUP_SETTING_KEYS, fetchSettingsMap } from './utils/publicSettings'
 import { getPickupSlots, getPickupDateStr, getLastOrderTime } from './utils/bangkokTime'
+import { getClosedDaysLabel, isClosedDate } from './utils/storeHours'
 import { ensureLiff, liffNeededEarly, getLiffIdToken } from './utils/liffLoader'
 import { getEntryBackPath, rememberEntry, trackFunnel, trackFunnelPageView } from './utils/funnelTracking'
 import { safeTimestampUrl } from './utils/urlHelper'
@@ -89,7 +90,8 @@ export default function PickupPage() {
     const [qrCodeUrl, setQrCodeUrl] = useState(null)
     const [policyNote, setPolicyNote] = useState('')
     const [minAdvanceHours, setMinAdvanceHours] = useState(1) 
-    const [pickupDate, setPickupDate] = useState('today') // 'today' | 'tomorrow'
+    // 'today' | 'tomorrow'; on the weekly closed day the page opens on tomorrow
+    const [pickupDate, setPickupDate] = useState(() => isClosedDate(getPickupDateStr('today')) && !isClosedDate(getPickupDateStr('tomorrow')) ? 'tomorrow' : 'today')
     const [openingTime, setOpeningTime] = useState('11:00')
     const [closingTime, setClosingTime] = useState('21:30')
     const [kitchenCloseTime, setKitchenCloseTime] = useState(null) // qr_kitchen_close_time (last order)
@@ -187,8 +189,13 @@ export default function PickupPage() {
         trackFunnel(step === 1 ? 'pickup_step_menu' : 'pickup_step_checkout')
     }, [step])
 
+    // Weekly closed day: no pickup that day, whatever shop_mode_pickup says (it is kept on manual_open,
+    // so the page itself stays reachable and an order for the next open day can still be placed)
+    const isPickupDayClosed = (day) => isClosedDate(getPickupDateStr(day))
+    const closedDayNote = `ร้าน${getClosedDaysLabel('th')}`
+
     // --- Time Slots (Bangkok clock, last slot = last order) ---
-    const availableTimeSlots = () => getPickupSlots({
+    const availableTimeSlots = () => isPickupDayClosed(pickupDate) ? [] : getPickupSlots({
         day: pickupDate,
         openingTime,
         closingTime,
@@ -397,6 +404,8 @@ export default function PickupPage() {
         if (!isAgreed) return toast.error(t('agreeTerms'))
         if (!isPayAtStore && finalTotal > 0 && !slipFile) return toast.error(t('uploadSlipDesc'))
         if (!pickupTime) return toast.error(t('selectPickupTime'))
+        // The page can sit open past midnight into a closed day
+        if (isPickupDayClosed(pickupDate)) { setPickupTime(''); return toast.error(`ขออภัย ${closedDayNote} กรุณาเลือกวันอื่น`) }
 
         if (!isPayAtStore && easySlipEnabled && finalTotal > 0 && !slipVerifyResult?.verified && !allowManualFallback) {
             return toast.error('กรุณารอผลตรวจสลิปให้ผ่าน หรือกดเลือก "ส่งให้เจ้าหน้าที่ตรวจสอบด้วยตนเอง"')
@@ -675,10 +684,21 @@ export default function PickupPage() {
                                     <label className="text-sm font-bold text-[var(--color-muted)] block mb-3">{t('pickupTime')}</label>
                                     
                                     <div className="flex border border-[var(--color-rule)] mb-4 rounded-rams overflow-hidden">
-                                        <button type="button" aria-pressed={pickupDate === 'today'} onClick={() => { setPickupDate('today'); setPickupTime(''); }} className={`flex-1 min-h-12 text-base font-bold transition-colors ${pickupDate === 'today' ? 'bg-ink text-paper' : 'bg-transparent text-subInk hover:bg-canvas'}`}>{t('today')}</button>
-                                        <div className="w-px bg-[var(--color-rule)]"></div>
-                                        <button type="button" aria-pressed={pickupDate === 'tomorrow'} onClick={() => { setPickupDate('tomorrow'); setPickupTime(''); }} className={`flex-1 min-h-12 text-base font-bold transition-colors ${pickupDate === 'tomorrow' ? 'bg-ink text-paper' : 'bg-transparent text-subInk hover:bg-canvas'}`}>{t('tomorrow')}</button>
+                                        {['today', 'tomorrow'].map((day, i) => {
+                                            const dayClosed = isPickupDayClosed(day)
+                                            return (
+                                                <Fragment key={day}>
+                                                    {i > 0 && <div className="w-px bg-[var(--color-rule)]"></div>}
+                                                    <button type="button" disabled={dayClosed} aria-pressed={pickupDate === day} onClick={() => { setPickupDate(day); setPickupTime(''); }} className={`flex-1 min-h-12 px-2 text-base font-bold leading-normal transition-colors ${dayClosed ? 'bg-canvas text-subInk cursor-not-allowed' : pickupDate === day ? 'bg-ink text-paper' : 'bg-transparent text-subInk hover:bg-canvas'}`}>
+                                                        {t(day)}{dayClosed && <span className="font-normal"> · ร้านหยุด</span>}
+                                                    </button>
+                                                </Fragment>
+                                            )
+                                        })}
                                     </div>
+                                    {(isPickupDayClosed('today') || isPickupDayClosed('tomorrow')) && (
+                                        <p className="-mt-1 mb-4 text-sm text-[var(--color-muted)] leading-normal">{closedDayNote}</p>
+                                    )}
 
                                     <div className="relative">
                                         <Clock className="absolute left-3 top-3 text-subInk w-5 h-5 pointer-events-none" />
@@ -700,8 +720,12 @@ export default function PickupPage() {
                                     </div>
                                     {pickupDate === 'today' && availableTimeSlots().length === 0 && (
                                         <p className="mt-3 text-base text-ink leading-relaxed">
-                                            วันนี้ปิดรับออเดอร์แล้ว (รับออเดอร์ถึง {getLastOrderTime({ kitchenCloseTime, closingTime })} น.){' '}
-                                            <button type="button" onClick={() => { setPickupDate('tomorrow'); setPickupTime('') }} className="font-bold underline min-h-12">สั่งรับพรุ่งนี้</button>
+                                            {isPickupDayClosed('today')
+                                                ? 'วันนี้ร้านหยุด'
+                                                : `วันนี้ปิดรับออเดอร์แล้ว (รับออเดอร์ถึง ${getLastOrderTime({ kitchenCloseTime, closingTime })} น.)`}{' '}
+                                            {isPickupDayClosed('tomorrow')
+                                                ? 'พรุ่งนี้ร้านหยุด'
+                                                : <button type="button" onClick={() => { setPickupDate('tomorrow'); setPickupTime('') }} className="font-bold underline min-h-12">สั่งรับพรุ่งนี้</button>}
                                         </p>
                                     )}
                                  </div>
