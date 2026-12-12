@@ -11,6 +11,31 @@ export const BOOKING_SLOTS_FROM_EFFECTIVE_DATE = [
     '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'
 ]
 
+// Weekly closed days (0 = Sunday, as in Date#getDay). Closed every Monday (owner, 2026-12-12).
+// api/link.js keeps its own copy (link_closed_days) for the same reason as the date above.
+export const CLOSED_WEEKDAYS = [1]
+
+const WEEKDAY_NAMES = {
+    th: ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'],
+    en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+}
+
+export const isClosedWeekday = (weekday) => CLOSED_WEEKDAYS.includes(weekday)
+
+/** 'YYYY-MM-DD' (a calendar date, no time zone involved): is the shop closed on that weekday? */
+export const isClosedDate = (dateStr) => {
+    const d = new Date(`${dateStr}T00:00:00Z`)
+    return !Number.isNaN(d.getTime()) && isClosedWeekday(d.getUTCDay())
+}
+
+/** "หยุดทุกวันจันทร์" / "Closed on Mondays"; empty when the shop opens every day. */
+export const getClosedDaysLabel = (lang = 'th') => {
+    if (CLOSED_WEEKDAYS.length === 0) return ''
+    return lang === 'th'
+        ? 'หยุดทุกวัน' + CLOSED_WEEKDAYS.map(d => WEEKDAY_NAMES.th[d]).join('และ')
+        : 'Closed on ' + CLOSED_WEEKDAYS.map(d => WEEKDAY_NAMES.en[d] + 's').join(' & ')
+}
+
 const bangkokDate = (now) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now)
 
 export const getStoreHours = (now = new Date()) => {
