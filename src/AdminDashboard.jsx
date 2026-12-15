@@ -44,6 +44,7 @@ export default function AdminDashboard() {
     const [tables, setTables] = useState([])
     const [confirmModal, setConfirmModal] = useState({ isOpen: false, title: '', message: '', action: null })
     const [bookings, setBookings] = useState([]) // Stores Pending (All) + Selected Date Bookings
+    const [bookingsDate, setBookingsDate] = useState(null) // Date the loaded bookings belong to
     const [shifts, setShifts] = useState([]) // Stores shifts for Selected Date / Active shift
     const [loading, setLoading] = useState(true)
     const [activeTab, setActiveTab] = useState('bills') // bills, shifts, inbox, schedule, floor
@@ -269,6 +270,7 @@ export default function AdminDashboard() {
             ;(seatedRes.data || []).forEach(b => map.set(b.id, b))
 
             setBookings(Array.from(map.values()))
+            setBookingsDate(queryDate)
             setShifts(shiftsRes?.data || [])
 
             if (yesterdayRes?.data) {
@@ -797,6 +799,7 @@ export default function AdminDashboard() {
                         <SimplifiedLiveOverview 
                             tables={tables}
                             bookings={dailyBookings}
+                            bookingsDate={bookingsDate}
                             omniOnlineBookings={omniOnlineBookings}
                             revenueToday={revenueToday}
                             yesterdayRevenue={yesterdayRevenue}
