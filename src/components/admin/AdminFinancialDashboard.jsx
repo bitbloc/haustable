@@ -361,13 +361,14 @@ export default function AdminFinancialDashboard() {
                 try {
                     const { data: prevData } = await supabase
                         .from('bookings')
-                        .select('id, table_id, total_amount, status, pax, discount_amount, xhaus_discount, staff_remark, customer_note, booking_type, order_type, source')
+                        .select('id, table_id, total_amount, status, pax, discount_amount, xhaus_discount, staff_remark, customer_note, booking_type, order_type, payment_method, source')
                         .gte('booking_time', prevStartIso)
                         .lte('booking_time', prevEndIso)
 
                     if (currentSeq === fetchSeqRef.current && prevData) {
                         const prevValid = prevData.filter(b => 
                             ['completed', 'paid', 'success'].includes(b.status) &&
+                            !isLinemanBooking(b) &&
                             !isInternalBlockBooking(b) &&
                             !isGhostPickupBooking(b) &&
                             !parseTableTransferInfo(b).isMergedSource
