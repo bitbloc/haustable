@@ -16,6 +16,7 @@ import { isLinemanBooking } from './linemanHelper';
 import { EXPENSE_CATEGORIES, getCleanCategoryLabel } from './expenseConstants';
 import { rankVariance, summarizeRanking, summarizeWithdrawals } from './stockReports';
 import { THRESHOLD_KEYS, thresholdsFromSettings } from './stockCount';
+import { buildComparison, comparisonWindow, isOldPosSummary } from './monthlyComparison';
 
 const PAID = new Set(['completed', 'paid', 'success']);
 const BKK_OFFSET_MS = 7 * 3600 * 1000;
@@ -120,6 +121,9 @@ function summarizeSales(bills, ym) {
     }
 
     const openDays = daily.filter((d) => d.bills > 0).length;
+    const allItems = [...items.values()]
+        .map((e) => ({ ...e, revenue: round2(e.revenue), marginPct: e.revenue ? Math.round((1 - e.cost / e.revenue) * 100) : null }))
+        .sort((a, b) => b.revenue - a.revenue);
     return {
         net: round2(net),
         gross: round2(net + discount),
@@ -136,22 +140,24 @@ function summarizeSales(bills, ym) {
         recordedFoodCost: round2(recordedCost),
         daily: daily.map((d) => ({ ...d, sales: round2(d.sales) })),
         weekday: weekday.map((w) => ({ label: w.label, avg: w.days.size ? Math.round(w.sales / w.days.size) : 0, days: w.days.size })),
-        topItems: [...items.values()]
-            .map((e) => ({ ...e, revenue: round2(e.revenue), marginPct: e.revenue ? Math.round((1 - e.cost / e.revenue) * 100) : null }))
-            .sort((a, b) => b.revenue - a.revenue)
-            .slice(0, 10),
+        topItems: allItems.slice(0, 10),
+        allItems, // for the month comparison; left out of the report itself
     };
 }
 
-async function fetchExpenses(ym) {
+async function fetchExpenseRows(ym) {
     const { firstDay, lastDay } = monthBounds(ym);
     const { data, error } = await supabase.from('store_expenses')
         .select('amount, category, doc_type, expense_date')
         .gte('expense_date', firstDay).lte('expense_date', lastDay);
     if (error) throw error;
+    return data || [];
+}
+
+function summarizeExpenses(rows) {
     const byCat = new Map();
     let total = 0;
-    for (const e of data || []) {
+    for (const e of rows) {
         const amt = Number.parseFloat(e.amount) || 0;
         total += amt;
         const key = e.category || 'other';
@@ -160,7 +166,7 @@ async function fetchExpenses(ym) {
     const order = EXPENSE_CATEGORIES.map((c) => c.id);
     return {
         total: round2(total),
-        count: (data || []).length,
+        count: rows.length,
         byCategory: [...byCat.entries()]
             .map(([id, amount]) => ({ id, label: getCleanCategoryLabel(id), amount: round2(amount) }))
             .sort((a, b) => b.amount - a.amount || order.indexOf(a.id) - order.indexOf(b.id)),
@@ -288,27 +294,34 @@ export function laborVsSales(dailySales, hrLabor, uptoDate) {
 /** Everything the page and the AI prompt need for one month. */
 export async function buildMonthlyOwnerReport(ym) {
     const prevYm = stepMonth(ym, -1);
-    const [bills, prevBills, expenses] = await Promise.all([
-        fetchPaidBills(ym), fetchPaidBills(prevYm), fetchExpenses(ym),
+    const [bills, prevBills, expenseRows, prevExpenseRows] = await Promise.all([
+        fetchPaidBills(ym), fetchPaidBills(prevYm), fetchExpenseRows(ym), fetchExpenseRows(prevYm),
     ]);
-    const sales = summarizeSales(bills, ym);
-    const prev = summarizeSales(prevBills, prevYm);
+    const { allItems: _allItems, ...sales } = summarizeSales(bills, ym);
+    const expenses = summarizeExpenses(expenseRows);
     const rawMaterial = expenses.byCategory.find((c) => c.id === 'raw_material')?.amount || 0;
     const wages = expenses.byCategory.find((c) => c.id === 'staff_wages')?.amount || 0;
     const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
     const today = new Date(Date.now() + BKK_OFFSET_MS).toISOString().slice(0, 10);
     const partialDays = today.startsWith(ym) ? Number(today.slice(8, 10)) : null;
+
+    const window = comparisonWindow(ym, today);
+    const sideOf = (monthBills, month, days, rows) => {
+        const within = monthBills.filter((b) => bkkDate(b.booking_time).getUTCDate() <= days);
+        const { allItems, ...summary } = summarizeSales(within, month);
+        return { sales: summary, items: allItems, expenseRows: rows, oldPos: within.some(isOldPosSummary) };
+    };
+    const comparison = window && buildComparison(
+        window,
+        sideOf(bills, ym, window.days, expenseRows),
+        sideOf(prevBills, prevYm, window.prevDays, prevExpenseRows),
+    );
     return {
         month: ym,
         prevMonth: prevYm,
-        // Current month: compare with care, the previous month is complete.
         partial: partialDays ? { daysSoFar: partialDays, daysInMonth: daysInMonth(ym) } : null,
         sales,
-        prev: { net: prev.net, bills: prev.bills, pax: prev.pax, perHead: prev.perHead },
-        change: {
-            netPct: prev.net ? Math.round(((sales.net - prev.net) / prev.net) * 1000) / 10 : null,
-            billsPct: prev.bills ? Math.round(((sales.bills - prev.bills) / prev.bills) * 1000) / 10 : null,
-        },
+        comparison, // same dates of the month before; labour is added by withLabor
         expenses,
         ratios: {
             rawMaterialPct: pct(rawMaterial, sales.net),
@@ -319,7 +332,7 @@ export async function buildMonthlyOwnerReport(ym) {
         result: round2(sales.net - expenses.total),
         stock: null, // filled by fetchMonthlyStock
         notes: [
-            ...(partialDays ? [`เดือนนี้ยังไม่จบ (ข้อมูล ${partialDays} จาก ${daysInMonth(ym)} วัน) การเทียบกับเดือนก่อนซึ่งครบเดือนจึงดูต่ำกว่าความจริง`] : []),
+            ...(partialDays ? [`เดือนนี้ยังไม่จบ (ข้อมูล ${partialDays} จาก ${daysInMonth(ym)} วัน) ยอดรวมในหน้านี้นับถึงวันนี้ ส่วนการเทียบกับเดือนที่แล้วนับถึงเมื่อวาน`] : []),
             'ค่าแรงมาจากระบบ HR (ค่าแรงรายวันเป็นค่าประมาณ ดูค่าเฉลี่ยเป็นหลัก) ถ้าอ่านระบบ HR ไม่ได้ จะเหลือเฉพาะค่าใช้จ่ายหมวดเงินเดือนที่บันทึกในหลังบ้าน',
             'ร้านไม่ได้จดทะเบียน VAT: ยอดทั้งหมดเป็นยอดรวม ไม่แยกภาษี',
         ],
@@ -335,11 +348,14 @@ export function buildReportPrompt(report) {
 ${JSON.stringify(report)}
 
 รูปแบบคำตอบ (ภาษาไทย อ่านง่าย ไม่ใช้ markdown ตัวหนา ไม่ใช้อีโมจิ):
-1. สรุปเดือนนี้ใน 3 บรรทัด: ยอดขายสุทธิ เทียบเดือนก่อน และผลต่างยอดขายกับค่าใช้จ่ายที่บันทึก
+1. สรุปเดือนนี้ใน 3 บรรทัด: ยอดขายสุทธิ เทียบเดือนก่อน (จาก comparison) และผลต่างยอดขายกับค่าใช้จ่ายที่บันทึก
+   ต่อด้วย "อะไรทำให้เปลี่ยน" 2 ถึง 4 บรรทัด: แยกว่ายอดขายเปลี่ยนเพราะจำนวนวันที่เปิด จำนวนบิล หรือยอดต่อบิล เมนูใดใน comparison.movers มีผลมาก และต้นทุนส่วนใดขยับ
 2. ยอดขาย: วันไหนในสัปดาห์ขายดี/เงียบ ค่าเฉลี่ยต่อหัวและต่อบิล สัดส่วนทานที่ร้านกับซื้อกลับ เมนูที่ทำเงินและเมนูที่กำไรต่ำ
 3. ต้นทุน: สัดส่วนวัตถุดิบต่อยอดขาย ค่าแรงจาก hrLabor (ใช้ค่าเฉลี่ยทั้งเดือนและ 7 วันเป็นหลัก รายวันแกว่งตามยอดขายเป็นปกติ อย่าทำให้ตกใจ) และยอด salesMinusExpensesAndHrLabor หมวดค่าใช้จ่ายที่สูงผิดปกติ (ถ้ามี)
 4. สต็อก: ของที่หายเกินจากที่ควรใช้ (มูลค่าบาท) และของเสียที่ทิ้ง ถ้าไม่มีการนับ ให้บอกตรงๆ รายการใน stock.suspect คือตัวเลขที่น่าจะเกิดจากหน่วยหรือต้นทุนต่อหน่วยตั้งผิด ไม่ใช่ของหายจริง ให้แนะนำให้ตรวจการตั้งค่า อย่านับเป็นความเสียหาย
 5. สิ่งที่ควรทำเดือนหน้า 3 ข้อ เรียงจากคุ้มที่สุด แต่ละข้อบอกตัวเลขที่ใช้ตัดสินใจ
+
+วิธีอ่าน comparison: cur คือเดือนนี้ prev คือเดือนก่อน นับเฉพาะวันที่ 1 ถึง window.days และ window.prevDays จึงเทียบกันได้ตรงๆ ห้ามเอายอดรวมใน sales ไปเทียบกับ comparison.prev เอง ถ้า window.partial เป็นจริง ให้บอกช่วงวันที่ที่เทียบ รายการที่ missingCur หรือ missingPrev เป็นจริงคือยังไม่ได้บันทึก ไม่ใช่ค่าใช้จ่ายลดหรือเพิ่ม ถ้า billDetail เป็นเท็จ ห้ามเทียบจำนวนบิล ลูกค้า ยอดต่อบิล หรือเมนู ถ้า laborSource เป็น null ค่า left คือยอดก่อนหักค่าแรง ถ้า comparison เป็น null หรือ hasPrev เป็นเท็จ ให้บอกว่ายังไม่มีข้อมูลให้เทียบ
 
 ข้อจำกัด: ถ้าข้อมูลส่วนใดเป็นศูนย์หรือไม่มี ให้ระบุว่ายังไม่มีข้อมูล อย่าตีความเกินข้อมูล ความยาวรวมไม่เกิน 450 คำ`;
 }
