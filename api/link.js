@@ -95,7 +95,9 @@ const DEFAULT_SETTINGS = {
     // (used for sets whose dishes are cooked mild). Unmatched items get no meter.
     link_spice_map: "#141=0, #143=0, แกงไตปลา=3, คั่วกลิ้ง=3, (เผ็ด)=2, สะตอ=2, หมูตกเตา=2, (ไม่เผ็ด)=0, ใบเหลียง=0, ต้มจิ๋ว=0, คอหมูย่าง=0, หมูย่างในบ้าน=0, ซอสญี่ปุ่น=0",
     // Categories left out of SPECIALTIES (non-food); is_hausmade items are always left out
-    link_hide_categories: "Hausmade."
+    link_hide_categories: "Hausmade.",
+    // /cafe (Google Ads cafe ad groups): drinks listed first, matched by the start of the Thai menu name, in this order
+    link_cafe_picks: "อเมริกาโน่ยูสุ, อเมริกาโน่ส้ม, โกโก้ - มินต์, มัทฉะยูสุเฮาส์, อเมริกาโน่มะพร้าว, ลาเต้ (เย็น)"
 }
 
 // Share card (LINE / Facebook / X): a real 1200x630 file. public/og-link.jpg is a stand-in cropped from the
@@ -700,13 +702,24 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     // The CDN caches per full URL, so each utm_content gets its own copy.
     const locationFirst = isLocationAd(opts.utmContent)
 
+    // /cafe: same page for people searching for a café (Google Ads cafe ad groups), with café title, intro and drinks first
+    const isCafe = opts.variant === 'cafe'
+    const pageUrl = isCafe ? 'https://haustable.vercel.app/cafe' : 'https://haustable.vercel.app/link'
+    const cafeCategoryIds = new Set(categories.filter(c => /กาแฟ|มัทฉะ|coffee|matcha/i.test(`${c.name} ${c.name_en || ''}`)).map(c => c.id))
+    const cafeDrinks = menuItems.filter(i => cafeCategoryIds.has(i.category_id) && i.image_url)
+    const cafePicks = String(settings.link_cafe_picks || DEFAULT_SETTINGS.link_cafe_picks).split(',').map(t => t.trim()).filter(Boolean)
+    const cafeItems = isCafe ? [
+        ...cafePicks.map(n => cafeDrinks.find(i => String(i.name).trim().startsWith(n))).filter(Boolean),
+        ...cafeDrinks
+    ].filter((i, idx, arr) => arr.indexOf(i) === idx).slice(0, 8) : []
+
     // Tags
     const tags = (settings.link_tags || DEFAULT_SETTINGS.link_tags).split(',').map(t => t.trim()).filter(Boolean)
 
     // Restaurant structured data (JSON-LD) for Google Search; hours follow the store-hours setting
     const restaurantLd = {
         '@context': 'https://schema.org',
-        '@type': 'Restaurant',
+        '@type': isCafe ? ['Restaurant', 'CafeOrCoffeeShop'] : 'Restaurant',
         name: 'In the haus (ร้านในบ้าน)',
         alternateName: ['ร้านในบ้าน', 'ในบ้าน นครพนม', 'In the haus'],
         url: 'https://haustable.vercel.app/link',
@@ -733,9 +746,10 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-    <title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
-    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ห่างลานพญานาค 2 นาที อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">
-    <link rel="canonical" href="https://haustable.vercel.app/link">
+    ${isCafe ? `<title>คาเฟ่ริมโขง นครพนม | ในบ้าน (In the haus) ร้านกาแฟใกล้ลานพญานาค</title>
+    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ห่างลานพญานาค 2 นาที อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารใต้ให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
+    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ห่างลานพญานาค 2 นาที อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
+    <link rel="canonical" href="${pageUrl}">
     <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
     <link rel="apple-touch-icon" href="/apple-touch-icon-inbaan.png">
@@ -743,8 +757,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
-    <meta property="og:url" content="https://haustable.vercel.app/link">
-    <meta property="og:title" content="${shopName} | อาหารใต้รสชัด ริมโขง">
+    <meta property="og:url" content="${pageUrl}">
+    <meta property="og:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'อาหารใต้รสชัด ริมโขง'}">
     <meta property="og:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม จองโต๊ะ & สอบถาม : 098-528-4217">
     <meta property="og:image" content="${OG_IMAGE_URL}">
     <meta property="og:image:width" content="1200">
@@ -753,7 +767,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${shopName} | อาหารใต้รสชัด ริมโขง">
+    <meta name="twitter:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'อาหารใต้รสชัด ริมโขง'}">
     <meta name="twitter:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม">
     <meta name="twitter:image" content="${OG_IMAGE_URL}">
 
@@ -1339,6 +1353,28 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             <div class="loc-hero-sub">${tt('ริมโขง · ไม่ต้องจองก็มาได้ · มีที่จอดรถ', 'By the Mekong · Walk-ins welcome · Parking')}</div>
             <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="loc-hero-btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาร้าน', 'Get directions')} <span class="arrow">→</span></a>
         </section>` : ''}
+
+        ${isCafe ? `<!-- /cafe: café intro and drinks before the set chooser -->
+        <section class="loc-hero" id="cafe-hero" aria-labelledby="cafe-title">
+            <h2 class="loc-hero-title" id="cafe-title">${tt('คาเฟ่ริมโขง นครพนม', 'Mekong riverside café, Nakhon Phanom', '那空拍侬湄公河畔咖啡馆', 'ຄາເຟ່ແຄມຂອງ ນະຄອນພະນົມ')}</h2>
+            <p class="loc-hero-sub">${tt('<span class="nb">ร้านกาแฟนั่งสบาย</span> <span class="nb">วิวแม่น้ำโขง</span> <span class="nb">นั่งชิลหรือนั่งทำงานได้</span> · <span class="nb">ห่างลานพญานาค 2 นาที</span> · <span class="nb">มีที่จอดรถ</span>', '<span class="nb">Coffee and matcha by the river,</span> <span class="nb">fine for working</span> · <span class="nb">2 min from Naga Square</span> · <span class="nb">Parking</span>')}</p>
+            <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="loc-hero-btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาร้าน', 'Get directions')} <span class="arrow">→</span></a>
+        </section>
+        ${cafeItems.length > 0 ? `<div class="section-header">
+            <h2 class="section-title">${tt('เครื่องดื่มแนะนำ', 'Drinks to try', '推荐饮品', 'ເຄື່ອງດື່ມແນະນຳ')}</h2>
+            <span class="section-meta">${tt(`${cafeItems.length} รายการ`, `${cafeItems.length} items`, `${cafeItems.length} 项`, `${cafeItems.length} ລາຍການ`)}</span>
+        </div>
+        <div>
+            ${cafeItems.map(item => `
+            <div class="item-row zoomable" onclick="openLightbox('${optImg(item.image_url, 800)}')">
+                <div class="item-info">
+                    <div class="item-name">${itemNameHtml(item)}</div>
+                    ${itemDescHtml(item)}
+                    <div class="item-price num">฿${escapeHtml(item.price)}</div>
+                </div>
+                <img src="${optImg(item.image_url, 128)}" alt="${escapeHtml(item.name)}" class="item-thumb" loading="lazy" width="64" height="64">
+            </div>`).join('')}
+        </div>` : ''}` : ''}
 
         ${setGroups.length > 0 ? `
         <!-- First-time set chooser: every set, grouped by party size; walk-in first, booking optional -->
@@ -2835,7 +2871,7 @@ export default async function handler(req, res) {
         }
 
         // 4b. Generate Autonomous High-Performance Standalone HTML
-        const html = generateStandaloneLandingHtml(data, { utmContent: parsedUrl.searchParams.get('utm_content') || '' })
+        const html = generateStandaloneLandingHtml(data, { utmContent: parsedUrl.searchParams.get('utm_content') || '', variant: pathname.replace(/\/$/, '') === '/cafe' ? 'cafe' : '' })
 
         // 5. Edge CDN Caching Strategy:
         // - Sub-30ms instant TTFB via Vercel Edge Cache with SWR (stale-while-revalidate=86400)
