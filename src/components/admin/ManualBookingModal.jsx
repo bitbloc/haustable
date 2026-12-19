@@ -8,6 +8,18 @@ import { getShortBookingId } from '../../utils/printerHelper'
 import { checkOverlap, isBookingOverlap } from '../../utils/availabilityUtils'
 import { calculateBookingFinancials, formatDiscountRemarkTag } from '../../utils/bookingHelper'
 import { toast } from 'sonner'
+import { compressImageFile } from '../../utils/imageOptimizer'
+
+// Payment slips: stored at most 1600px (WebP, JPEG where the browser cannot write it), enough for
+// staff and the QR reader. Phone photos and screenshots were stored as is, ~820 KB on average (2026-12-19).
+async function shrinkSlip(file) {
+    try {
+        const out = await compressImageFile(file, 1600, 1600, 0.85)
+        return out && out.size && out.size < file.size ? out : file
+    } catch {
+        return file
+    }
+}
 
 export default function ManualBookingModal({
     isOpen,
@@ -252,13 +264,15 @@ export default function ManualBookingModal({
             // 2. Upload Slip if provided
             let uploadedSlipUrl = null
             if (slipFile) {
-                const ext = slipFile.name.split('.').pop() || 'jpg'
+                const storedSlip = await shrinkSlip(slipFile)
+                const ext = storedSlip.name.split('.').pop() || 'jpg'
                 const fileName = `manual_slip_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${ext}`
 
                 // Attempt Strategy 1: 'slips' bucket
                 try {
-                    const { error: slipsErr } = await supabase.storage.from('slips').upload(fileName, slipFile, {
-                        cacheControl: '15552000'
+                    const { error: slipsErr } = await supabase.storage.from('slips').upload(fileName, storedSlip, {
+                        cacheControl: '15552000',
+                        contentType: storedSlip.type || undefined
                     })
                     if (!slipsErr) {
                         uploadedSlipUrl = fileName
@@ -270,8 +284,9 @@ export default function ManualBookingModal({
                 // Fallback Strategy 2: 'receipts' bucket
                 if (!uploadedSlipUrl) {
                     try {
-                        const { error: receiptsErr } = await supabase.storage.from('receipts').upload(fileName, slipFile, {
-                            cacheControl: '15552000'
+                        const { error: receiptsErr } = await supabase.storage.from('receipts').upload(fileName, storedSlip, {
+                            cacheControl: '15552000',
+                            contentType: storedSlip.type || undefined
                         })
                         if (!receiptsErr) {
                             uploadedSlipUrl = `receipts/${fileName}`

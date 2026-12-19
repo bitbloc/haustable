@@ -4,6 +4,18 @@ import { getAppOrigin } from '../utils/urlHelper'
 import { sendPOSBroadcast } from '../utils/realtimeNotifier'
 import { sendOrderNotificationEmail } from '../utils/orderNotificationHelper'
 import { getStoredUtmParams } from '../utils/analyticsHelper'
+import { compressImageFile } from '../utils/imageOptimizer'
+
+// Payment slips: stored at most 1600px (WebP, JPEG where the browser cannot write it), enough for
+// staff and the QR reader. Phone photos and screenshots were stored as is, ~820 KB on average (2026-12-19).
+async function shrinkSlip(file) {
+    try {
+        const out = await compressImageFile(file, 1600, 1600, 0.85)
+        return out && out.size && out.size < file.size ? out : file
+    } catch {
+        return file
+    }
+}
 
 export function useOrderSubmission() {
     const [isSubmitting, setIsSubmitting] = useState(false)
@@ -138,15 +150,17 @@ export function useOrderSubmission() {
             let finalSlipUrl = bookingPayload.payment_slip_url
             
             if (slipFile) {
-                const fileExt = slipFile.name.split('.').pop()
+                const storedSlip = await shrinkSlip(slipFile)
+                const fileExt = storedSlip.name.split('.').pop()
                 const fileName = `slip_${Date.now()}_${Math.random().toString(36).substr(2, 9)}.${fileExt}`
                 
                 let uploadSuccess = false
 
                 // Strategy 1: Attempt standard upload to 'slips' bucket
                 try {
-                    const { error: uploadError } = await supabase.storage.from('slips').upload(fileName, slipFile, {
-                        cacheControl: '15552000'
+                    const { error: uploadError } = await supabase.storage.from('slips').upload(fileName, storedSlip, {
+                        cacheControl: '15552000',
+                        contentType: storedSlip.type || undefined
                     })
                     if (!uploadError) {
                         finalSlipUrl = fileName
@@ -161,8 +175,9 @@ export function useOrderSubmission() {
                 // Strategy 2: Resilient fallback to 'receipts' bucket (confirmed public insert permissions)
                 if (!uploadSuccess) {
                     try {
-                        const { error: receiptsError } = await supabase.storage.from('receipts').upload(fileName, slipFile, {
-                            cacheControl: '15552000'
+                        const { error: receiptsError } = await supabase.storage.from('receipts').upload(fileName, storedSlip, {
+                            cacheControl: '15552000',
+                            contentType: storedSlip.type || undefined
                         })
                         if (!receiptsError) {
                             finalSlipUrl = `receipts/${fileName}`
