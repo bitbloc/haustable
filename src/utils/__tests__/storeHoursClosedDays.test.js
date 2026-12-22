@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CLOSED_WEEKDAYS, getClosedDaysLabel, isClosedDate, isClosedWeekday } from '../storeHours'
+import { CLOSED_WEEKDAYS, getClosedDaysLabel, getStoreHours, isClosedDate, isClosedWeekday } from '../storeHours'
 import { parseClosedDays } from '../../../api/link.js'
 
 // The shop is closed every Monday: booking and pickup refuse that day
@@ -21,6 +21,11 @@ describe('weekly closed day', () => {
     it('names the day for customers', () => {
         expect(getClosedDaysLabel('th')).toBe('หยุดทุกวันจันทร์')
         expect(getClosedDaysLabel('en')).toBe('Closed on Mondays')
+    })
+
+    it('never says "open every day" while there is a closed day', () => {
+        const { label } = getStoreHours(new Date('2026-12-22T05:00:00Z'))
+        expect(label).toBe('เปิด 11:00 - 21:30 น. หยุดทุกวันจันทร์ (ปิดรับออเดอร์ 20:45 น.)')
     })
 
     it('matches the default the /link page uses', () => {
