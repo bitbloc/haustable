@@ -16,7 +16,7 @@ import HomeNavigation from './components/home/HomeNavigation'
 import AuthModal from './components/AuthModal'
 import HistoryModal from './components/history/HistoryModal'
 import { trackDirectionsClick, trackPhoneClick, trackLineClick } from './utils/analyticsHelper'
-import { getStoreHours } from './utils/storeHours'
+import { getClosedDaysLabel, getStoreHours } from './utils/storeHours'
 
 export default function Home({ session }) {
     // 1. Logic & App State
@@ -94,7 +94,7 @@ export default function Home({ session }) {
         {
             q: "เปิดให้บริการช่วงเวลาไหน และปิดรับออเดอร์กี่โมง?",
             qEn: "What are the opening and kitchen hours?",
-            a: `เปิดให้บริการทุกวัน ${getStoreHours().open} - ${getStoreHours().close} น. โดยปิดรับออเดอร์ ${getStoreHours().lastOrder} น. หลังจากนั้นสั่งได้เฉพาะเครื่องดื่มบางเมนูจนถึง ${getStoreHours().close} น.`
+            a: `${getClosedDaysLabel() ? 'เปิดให้บริการ' : 'เปิดให้บริการทุกวัน'} ${getStoreHours().open} - ${getStoreHours().close} น. ${getClosedDaysLabel() ? `(${getClosedDaysLabel()}) ` : ''}โดยปิดรับออเดอร์ ${getStoreHours().lastOrder} น. หลังจากนั้นสั่งได้เฉพาะเครื่องดื่มบางเมนูจนถึง ${getStoreHours().close} น.`
         },
         {
             q: "มีบริการสั่งอาหารกลับบ้าน (Pickup) แบบจ่ายที่หน้าร้านไหม?",

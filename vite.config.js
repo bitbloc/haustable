@@ -17,7 +17,7 @@ function getLocalIp() {
 
 const localIp = getLocalIp()
 
-// Dev only: /link is rendered by api/link.js in production (see the rewrite in vercel.json),
+// Dev only: /link and /cafe are rendered by api/link.js in production (see the rewrite in vercel.json),
 // so serve the same function here. Without this, local /link shows the old React page.
 function liveLandingPage() {
   return {
@@ -26,7 +26,7 @@ function liveLandingPage() {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = (req.url || '').split('?')[0]
-        if (pathname !== '/link' && pathname !== '/link/') return next()
+        if (!['/link', '/link/', '/cafe'].includes(pathname)) return next()
         try {
           const mod = await server.ssrLoadModule('/api/link.js')
           const shim = {

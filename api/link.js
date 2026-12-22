@@ -136,7 +136,7 @@ const ZH = {
     "Open daily": "每日营业",
     "By the Mekong · Walk-ins welcome · Parking": "湄公河畔 · 无需预订 · 有停车位",
     "Get directions": "导航到店",
-    "<span class=\"nb\">First time here?</span> <span class=\"nb\">Pick a set for your group</span>": "<span class=\"nb\">第一次来？</span> <span class=\"nb\">按人数选套餐</span>",
+    "<span class=\"nb\">First time here?</span><br>Pick by group size": "<span class=\"nb\">第一次来？</span> <span class=\"nb\">按人数选套餐</span>",
     "No booking needed · walk in anytime · parking": "无需预订 · 随时到店 · 有停车位",
     "Start here": "推荐从这份开始",
     "Call us": "电话咨询",
@@ -186,6 +186,7 @@ const ZH = {
     "Prev": "上一页",
     "Next": "下一页",
     "Not spicy": "不辣",
+    "Contains minced pork.": "含猪肉末。",
     "Mild": "微辣",
     "Medium": "中辣",
     "Very spicy": "很辣",
@@ -201,7 +202,7 @@ const LO = {
     "Open daily": "ເປີດທຸກມື້",
     "By the Mekong · Walk-ins welcome · Parking": "ແຄມຂອງ · ບໍ່ຈອງກໍມາໄດ້ · ມີບ່ອນຈອດລົດ",
     "Get directions": "ນຳທາງມາຮ້ານ",
-    "<span class=\"nb\">First time here?</span> <span class=\"nb\">Pick a set for your group</span>": "<span class=\"nb\">ມາຄັ້ງທຳອິດບໍ?</span> <span class=\"nb\">ເລືອກຊຸດຕາມຈຳນວນຄົນ</span>",
+    "<span class=\"nb\">First time here?</span><br>Pick by group size": "<span class=\"nb\">ມາຄັ້ງທຳອິດບໍ?</span> <span class=\"nb\">ເລືອກຊຸດຕາມຈຳນວນຄົນ</span>",
     "No booking needed · walk in anytime · parking": "ບໍ່ຈອງກໍມາໄດ້ · ເຂົ້າມາໄດ້ເລີຍ · ມີບ່ອນຈອດລົດ",
     "Start here": "ເລີ່ມທີ່ຊຸດນີ້",
     "Call us": "ໂທສອບຖາມ",
@@ -251,6 +252,7 @@ const LO = {
     "Prev": "ກ່ອນໜ້າ",
     "Next": "ຖັດໄປ",
     "Not spicy": "ບໍ່ເຜັດ",
+    "Contains minced pork.": "ມີໝູສັບເປັນສ່ວນປະກອບ.",
     "Mild": "ເຜັດໜ້ອຍ",
     "Medium": "ເຜັດກາງ",
     "Very spicy": "ເຜັດຫຼາຍ",
@@ -314,6 +316,29 @@ function escapeHtml(str) {
         .replace(/'/g, '&#039;')
 }
 
+// Menu descriptions are typed by hand: "***" marks, and an English copy under the Thai text. Tidy them once
+// here (both the server-rendered lists and the client-rendered full menu read the result):
+// - Thai view: no "***", and no English lines when the item has its own English description and Thai text is left
+// - "( Contains minced pork. )" in the Thai text is carried over to the languages that do not mention it
+export function tidyDescriptions(item) {
+    const raw = String(item.description || '')
+    if (!raw.trim()) return item
+    const isThai = l => /[\u0E01-\u0E5B]/.test(l)
+    const lines = raw.replace(/\*{2,}/g, '').replace(/^\s*มีเมนูนี้มี/, 'เมนูนี้มี').split('\n').map(l => l.trim()).filter(Boolean)
+    const isEnglishCopy = l => !isThai(l) && ((l.match(/[A-Za-z]{2,}/g) || []).length >= 3 || !/[A-Za-z0-9]/.test(l))
+    const kept = item.description_en && lines.some(isThai) ? lines.filter(l => !isEnglishCopy(l)) : lines
+    const out = { ...item, description: kept.join('\n') }
+
+    const contains = raw.match(/\(\s*(contains [^).]+)\.?\s*\)/i)
+    if (contains && item.description_en && !item.description_en.toLowerCase().includes(contains[1].trim().toLowerCase())) {
+        const note = contains[1].trim() + '.'
+        out.description_en = `${item.description_en.trim()}\n${note}`
+        if (item.description_zh) out.description_zh = `${item.description_zh.trim()}\n${ZH[note] || note}`
+        if (item.description_lo) out.description_lo = `${item.description_lo.trim()}\n${LO[note] || note}`
+    }
+    return out
+}
+
 function formatDescriptionHtml(desc) {
     if (!desc) return ''
     const lines = String(desc).trim().split('\n')
@@ -364,23 +389,29 @@ function phrasesHtml(text, splitter, joiner) {
         .map(t => `<span class="nb">${escapeHtml(t)}</span>`).join(joiner)
 }
 
-// Set name with each phrase kept whole: lines break only at " + " or " · "
+// Set name with each phrase kept whole: lines break only at " + " or " · " or before
+// the size. Thai and Lao only: Latin has spaces and Chinese breaks between characters, so they wrap by themselves.
 function setTitleHtml(title) {
-    return String(title || '').split(/(\s[+·]\s)/)
-        .map((part, i) => i % 2 ? escapeHtml(part) : `<span class="nb">${escapeHtml(part)}</span>`).join('')
+    return String(title || '').split(/(\s[+·]\s|\s(?=\([A-Z]+\)$))/)
+        .map((part, i) => i % 2 || !/[\u0E00-\u0EFF]/.test(part) ? escapeHtml(part) : `<span class="nb">${escapeHtml(part)}</span>`).join('')
 }
 
 // One row of the "First time here?" set chooser
-function buildSetRow(item, spiceMap) {
+export function buildSetRow(item, spiceMap) {
     const name = String(item.name || '')
     const price = Number(item.price) || 0
     const pax = name.match(/(\d+)\s*-\s*(\d+)\s*ท่าน/)
-    // "Set Size XL สำหรับ 4-6 ท่าน เซตสำรับในบ้าน : …" → "Set XL · เซตสำรับในบ้าน"
+    const range = spiceRange(name, spiceMap, item.id)
+    // Lead with what makes the set different, size last: two "Set L" rows side by side told guests nothing.
+    // "Set Size XL สำหรับ 4-6 ท่าน เซตสำรับในบ้าน : …" → "ชุดสำรับในบ้าน (XL)"
+    // No name of its own and nothing spicy in it → "ชุดไม่เผ็ด (L)"
     // "SET : ข้าวหมูย่างในบ้าน + เครื่องดื่ม" → "ข้าวหมูย่างในบ้าน + เครื่องดื่ม"
     const size = name.match(/set\s*size\s*(\w+)/i)
     const setName = name.match(/เซต[^\s:•]+/)
+    const mild = !!range && range.max === 0
+    const sizeLast = t => `${t} (${size[1].toUpperCase()})`
     const title = size
-        ? `Set ${size[1].toUpperCase()}${setName ? ' · ' + setName[0] : ''}`
+        ? sizeLast(setName ? setName[0].replace(/^เซต/, 'ชุด') : mild ? 'ชุดไม่เผ็ด' : 'ชุดกับข้าว')
         : (name.replace(/^set\s*:\s*/i, '').trim() || name)
     // Dish list only (first description line): drop a leading "set name :" label and "> " price arrows
     const firstLine = String(item.description || '').trim().split('\n')[0].trim()
@@ -394,29 +425,32 @@ function buildSetRow(item, spiceMap) {
     if (pax && price) {
         const low = Math.round(price / Number(pax[2]))
         const high = Math.round(price / Number(pax[1]))
-        const range = low === high ? `฿${low}` : `฿${low}–${high}`
-        perPerson = `คนละ ${range}`
-        perPersonEn = `${range} per person`
-        perPersonZh = `每人 ${range}`
-        perPersonLo = `${range} ຕໍ່ຄົນ`
+        const each = low === high ? `฿${low}` : `฿${low}–${high}`
+        perPerson = `คนละ ${each}`
+        perPersonEn = `${each} per person`
+        perPersonZh = `每人 ${each}`
+        perPersonLo = `${each} ຕໍ່ຄົນ`
     }
-    // "Set L for 2-4: House Set" → "Set L · House Set"
+    // "Set L for 2-4: House Set" → "House Set (L)"
     const nameEn = String(item.name_en || '').trim()
     const titleEn = nameEn
-        ? nameEn.replace(/^(set\s+\w+)\s+for\s+[\d\s-]+:\s*/i, '$1 · ').replace(/^set\s*:\s*/i, '').trim()
+        ? nameEn.replace(/^set\s+(\w+)\s+for\s+[\d\s-]+:\s*(.+)$/i, '$2 ($1)').replace(/^set\s*:\s*/i, '').trim()
         : title
     const dishesEn = String(item.description_en || '').trim().split('\n')[0].trim() || dishes
-    // "L 套餐（2-4 人）泰南风味套餐：臭豆炒虾 • …" → "L 套餐 · 泰南风味套餐"; "套餐：招牌烤猪颈肉饭 + 饮品" → "招牌烤猪颈肉饭 + 饮品"
-    const shortSetTitle = (full, lone, pax) => {
+    // "L 套餐（2-4 人）泰南风味套餐：臭豆炒虾 • …" → "泰南风味套餐 (L)"; "套餐：招牌烤猪颈肉饭 + 饮品" → "招牌烤猪颈肉饭 + 饮品"
+    const shortSetTitle = (full, lone, pax, mildTitle) => {
         const text = String(full || '').trim()
         if (!text) return ''
         const cut = text.search(/[:：]/)
         const head = (cut < 0 ? text : text.slice(0, cut)).trim()
         if (lone.test(head)) return cut < 0 ? '' : text.slice(cut + 1).trim()
-        return head.replace(pax, ' · ').replace(/(\s·\s)+$/, '').trim()
+        const [sizePart, own] = head.replace(pax, ' · ').split(' · ').map(t => t.trim())
+        if (!size) return own ? `${sizePart} · ${own}` : sizePart
+        const lead = own || (mild ? mildTitle : '')
+        return lead ? sizeLast(lead) : sizePart
     }
-    const titleZh = shortSetTitle(item.name_zh, /^套餐$/, /\s*（[^）]*）\s*/)
-    const titleLo = shortSetTitle(item.name_lo, /^ຊຸດ$/, /\s*ສຳລັບ\s*[\d\s-]+ຄົນ\s*/)
+    const titleZh = shortSetTitle(item.name_zh, /^套餐$/, /\s*（[^）]*）\s*/, '不辣套餐')
+    const titleLo = shortSetTitle(item.name_lo, /^ຊຸດ$/, /\s*ສຳລັບ\s*[\d\s-]+ຄົນ\s*/, 'ຊຸດບໍ່ເຜັດ')
     const dishesZh = String(item.description_zh || '').trim().split('\n')[0].trim()
     const dishesLo = String(item.description_lo || '').trim().split('\n')[0].trim()
     return {
@@ -436,7 +470,7 @@ function buildSetRow(item, spiceMap) {
         perPersonEn,
         perPersonZh,
         perPersonLo,
-        heat: heatHtml(spiceRange(name, spiceMap, item.id)),
+        heat: heatHtml(range),
         thumb: item.image_url ? optImg(item.image_url, 160, 70) : '',
         feature: item.image_url ? optImg(item.image_url, 720, 70) : '',
         featureSm: item.image_url ? optImg(item.image_url, 480, 70) : '',
@@ -504,13 +538,13 @@ function withoutStaffOnly(menuItems, categories) {
     }
 }
 
-function fullMenuPayload(data) {
+export function fullMenuPayload(data) {
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) }
     const spiceMap = parseSpiceMap(settings.link_spice_map || DEFAULT_SETTINGS.link_spice_map)
     const pick = (o, keys) => keys.reduce((acc, k) => { if (o[k] !== null && o[k] !== undefined && o[k] !== '') acc[k] = o[k]; return acc }, {})
     return {
         categories: (data.categories || []).map(c => pick(c, ['id', 'name', 'name_en', 'name_zh', 'name_lo'])),
-        menuItems: (data.menuItems || []).map(i => ({
+        menuItems: (data.menuItems || []).map(tidyDescriptions).map(i => ({
             ...pick(i, ['id', 'name', 'name_en', 'name_zh', 'name_lo', 'price', 'description', 'description_en', 'description_zh', 'description_lo', 'image_url', 'category_id']),
             spice: spiceRange(i.name, spiceMap, i.id)
         }))
@@ -530,7 +564,7 @@ export function isLocationAd(utmContent) {
 
 function generateStandaloneLandingHtml(data, opts = {}) {
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) }
-    const menuItems = data.menuItems || []
+    const menuItems = (data.menuItems || []).map(tidyDescriptions)
     const categories = data.categories || []
     const checkins = data.checkins || []
 
@@ -953,7 +987,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .loc-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
         .loc-map-btn { flex-shrink: 0; min-height: 48px; padding: var(--space-2) var(--space-4); background: var(--brand-plum); color: var(--color-paper); font-size: var(--text-sm); font-weight: 600; border-radius: var(--radius); display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; transition: background-color var(--dur) var(--ease-out); }
         .loc-map-btn:hover { background: var(--brand-plum-2); }
-        .loc-more summary { font-size: var(--text-xs); color: var(--color-muted); cursor: pointer; margin-top: var(--space-1); width: fit-content; }
+        .loc-more summary { padding: var(--space-3) var(--space-4) var(--space-3) 0; font-size: var(--text-md); line-height: 24px; color: var(--color-muted); cursor: pointer; width: fit-content; }
         .loc-more p { font-size: var(--text-sm); color: var(--color-muted); margin-top: var(--space-1); line-height: 1.6; }
 
         /* Location-first banner (utm_content = location / map / naga) */
@@ -980,9 +1014,9 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             .sets-mark-en { display: inline-block; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; line-height: 1; letter-spacing: 0.2em; color: var(--on-plum-2); padding: var(--space-1) calc(var(--space-3) - 0.2em) var(--space-1) var(--space-3); border: 1.5px solid currentColor; border-radius: 999px; }
             .sets-mark-th { color: var(--color-paper); }
         }
-        .sets-title { font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
+        .sets-title { text-wrap: balance; font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
         .sets-walkin { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); font-size: var(--text-md); font-weight: 500; color: var(--color-on-ink-2); }
-        .sets-menu-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; margin-top: var(--space-1); font-size: var(--text-md); font-weight: 600; color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 4px; transition: text-decoration-color var(--dur) var(--ease-out); }
+        .sets-menu-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 48px; margin-top: var(--space-1); font-size: var(--text-md); font-weight: 600; color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 4px; transition: text-decoration-color var(--dur) var(--ease-out); }
         .sets-menu-link:hover { text-decoration-color: var(--color-paper); }
         .sets-walkin::before { content: ""; width: 8px; height: 8px; background: var(--color-accent-2-light); flex-shrink: 0; }
         /* Set chooser (owner 2026-11-24, after the MotionBlurLinkIndex reference): the party sizes as an index list, then a
@@ -1006,16 +1040,17 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         /* Sliding selected row: added by JS on the first animated switch; until then the selected row itself is cream */
         .set-tab-ind { position: absolute; top: 0; left: 0; z-index: 0; background: var(--color-paper); border-radius: var(--radius); pointer-events: none; }
         .set-tabs.has-ind .set-tab[aria-selected="true"] { background: transparent; }
-        .set-details { display: grid; }
-        .set-panel { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4) 0; visibility: hidden; opacity: 0; }
-        .set-panel[data-on] { visibility: visible; opacity: 1; }
+        /* Only the shown group takes up height, so the buttons sit right under its last set */
+        .set-details { position: relative; overflow: clip; overflow-clip-margin: 4px; }
+        .set-panel { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4) 0; visibility: hidden; opacity: 0; }
+        .set-panel[data-on] { position: relative; visibility: visible; opacity: 1; }
         .set-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; padding: var(--space-3); background: var(--color-field-2); border-radius: var(--radius); }
         .set-row > .set-thumb, .set-row > .set-thumb-empty { grid-row: span 2; }
         .set-row-body { grid-column: 2 / -1; margin-top: calc(var(--space-1) * -1); }
         .set-thumb { width: 64px; height: 64px; object-fit: cover; background: var(--color-field-3); }
         .set-thumb-empty { width: 64px; height: 64px; background: var(--color-field-3); }
-        .set-name { font-size: var(--text-lg); font-weight: 700; line-height: 1.4; }
-        .set-row .set-tag { background: var(--color-paper); color: var(--brand-plum); }
+        .set-name { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); font-size: var(--text-lg); font-weight: 700; line-height: 1.4; }
+        .set-row .set-tag { margin-left: 0; background: var(--color-paper); color: var(--brand-plum); }
         .set-tag { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; line-height: 22px; vertical-align: 2px; color: var(--color-paper); background: var(--color-accent); border-radius: var(--radius); white-space: nowrap; }
         .set-dishes { font-size: var(--text-sm); color: var(--color-on-ink-2); line-height: 1.6; margin-top: var(--space-1); }
         .set-price { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
@@ -1027,8 +1062,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .set-btn:active { transform: scale(0.98); }
         .set-btn.primary { background: var(--color-signal); color: var(--on-action); }
         .set-btn.primary:hover { background: var(--color-signal-2); }
-        .set-more { padding: var(--space-4) var(--space-4) var(--space-3); font-size: var(--text-sm); color: var(--color-on-ink-2); display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-1) var(--space-3); }
-        .set-more a { color: var(--color-paper); font-weight: 600; text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 3px; white-space: nowrap; transition: text-decoration-color var(--dur) var(--ease-out); }
+        .set-more { padding: var(--space-3) var(--space-4) var(--space-2); font-size: var(--text-md); color: var(--color-on-ink-2); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 var(--space-4); }
+        .set-more a { display: inline-flex; align-items: center; min-height: 48px; color: var(--color-paper); font-weight: 600; text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 3px; white-space: nowrap; transition: text-decoration-color var(--dur) var(--ease-out); }
         .set-more a:hover { text-decoration-color: var(--color-paper); }
         @media (min-width: 480px) { .sets-title { font-size: 36px; } }
         /* Heat meter: three cells + label (light variants on the dark tiles) */
@@ -1092,11 +1127,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         /* Category index for the full menu: sticks under the section strip, scrolls sideways */
         .cat-index { position: sticky; top: 49px; z-index: calc(var(--z-sticky) - 1); display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; padding: var(--space-2) var(--space-4); background: var(--color-paper); border-bottom: 1px solid var(--color-rule); }
         .cat-index::-webkit-scrollbar { display: none; }
-        .cat-chip { flex-shrink: 0; min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--color-rule); border-radius: var(--radius); font-size: var(--text-sm); font-weight: 600; white-space: nowrap; transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+        .cat-chip { flex-shrink: 0; min-height: 48px; padding: 0 var(--space-4); border: 1px solid var(--color-rule); border-radius: var(--radius); font-size: var(--text-md); font-weight: 600; white-space: nowrap; transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
         .cat-chip:hover { border-color: var(--color-ink); }
         .cat-chip[aria-current="true"] { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
         .cat-chip:active { transform: scale(0.96); }
-        #full-menu-content .section-header.sub { scroll-margin-top: 104px; }
+        #full-menu-content .section-header.sub { scroll-margin-top: 116px; }
         .section-header.sub .section-title { font-size: var(--text-xl); }
         .section-meta { font-size: var(--text-xs); color: var(--color-label); white-space: nowrap; }
 
@@ -1380,7 +1415,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         <!-- First-time set chooser: every set, grouped by party size; walk-in first, booking optional -->
         <section class="sets" id="starter-card" data-lunch="${lunchWindow}" data-default="${escapeHtml(defaultGroup)}" aria-labelledby="sets-title">
             <div class="sets-head">
-                <h2 class="sets-title" id="sets-title">${tt('<span class="nb">เพิ่งมาครั้งแรก?</span> <span class="nb">เลือกชุดตามจำนวนคน</span>', '<span class="nb">First time here?</span> <span class="nb">Pick a set for your group</span>')}</h2>
+                <h2 class="sets-title" id="sets-title">${tt('<span class="nb">เพิ่งมาครั้งแรก?</span> <span class="nb">เลือกชุดตามจำนวนคน</span>', '<span class="nb">First time here?</span><br>Pick by group size')}</h2>
                 <p class="sets-walkin">${tt('ไม่ต้องจองก็มาได้ · walk-in ได้เลย มีที่จอดรถ', 'No booking needed · walk in anytime · parking')}</p>
                 <a href="#btn-full-menu" class="sets-menu-link" onclick="jumpToFullMenu(event)">${tt(`หรือดูเมนูทั้งหมด ${menuItems.length} รายการ`, `Or see the full menu · ${menuItems.length} items`, `或查看完整菜单 · ${menuItems.length} 项`, `ຫຼື ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)} <span class="arrow">↓</span></a>
                 <div class="sets-mark" aria-hidden="true"><span class="sets-mark-row"><span class="sets-mark-en">THAI</span></span><span class="sets-mark-row"><span class="sets-mark-th">รสใต้</span></span></div>
@@ -1538,7 +1573,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             </div>
             <div class="gallery-grid">
                 ${atmImages.map((img, i) => `
-                <div class="gallery-item" onclick="openLightbox('${optImg(img, 900)}')">
+                <div class="gallery-item" onclick="openLightbox('${optImg(img, 900)}', 'view_atmosphere')">
                     <img src="${optImg(img, 300, 75)}" alt="บรรยากาศร้านในบ้าน นครพนม ${i+1}" loading="lazy" decoding="async" width="200" height="200">
                 </div>`).join('')}
             </div>` : ''}
@@ -1550,7 +1585,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             </div>
             <div class="gallery-grid">
                 ${diningCheckins.map((chk, i) => `
-                <div class="gallery-item" onclick="openLightbox('${optImg(chk.image_url, 900)}')">
+                <div class="gallery-item" onclick="openLightbox('${optImg(chk.image_url, 900)}', 'view_atmosphere')">
                     <img src="${optImg(chk.image_url, 300, 75)}" alt="${escapeHtml(chk.text || 'รูปจากลูกค้า')}" loading="lazy" decoding="async" width="200" height="200">
                     ${captionText(chk.text) ? `<div class="gallery-caption"><span class="caption-text">${escapeHtml(captionText(chk.text))}</span></div>` : ''}
                 </div>`).join('')}
@@ -1662,6 +1697,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
     <!-- Micro Client Interactivity & 100% Google Ads Conversion Engine -->
     <script>
+        // /link and /cafe share this script: clicks carry the page they happened on
+        const PAGE_PATH = window.location.pathname || '/link';
         // ─── BOOKLET DATA ───
         const bookletPages = ${JSON.stringify(bookletImages.map(img => optImg(img, 900)))};
         let currentBookletIdx = 0;
@@ -2513,7 +2550,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 document.getElementById('full-menu-label').innerHTML = TT('ปิดเมนูทั้งหมด', 'Close the full menu');
                 document.getElementById('full-menu-arrow').textContent = '↑';
                 document.getElementById('btn-full-menu').classList.add('open');
-                if (window.gtag) gtag('event', 'view_full_menu', { event_category: 'engagement', page_path: '/link' });
+                if (window.gtag) gtag('event', 'view_full_menu', { event_category: 'engagement', page_path: PAGE_PATH });
                 logAdEvent('view_full_menu');
             } else {
                 if (animate === true && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -2533,14 +2570,15 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         }
 
         // ─── LIGHTBOX ───
-        function openLightbox(url) {
+        // Dish photos and place photos are counted apart: only the gallery passes 'view_atmosphere'
+        function openLightbox(url, eventName) {
             if (!url) return;
             const m = document.getElementById('lightbox-modal');
             const img = document.getElementById('lightbox-img');
             img.src = url;
             showModal(m);
             pushModalState();
-            logAdEvent('view_atmosphere');
+            logAdEvent(eventName || 'view_food_photo');
         }
         function closeLightbox() {
             // The close button's click also bubbles to the backdrop; only the first call may go back
@@ -2557,7 +2595,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             updateBooklet();
             showModal(document.getElementById('booklet-modal'));
             pushModalState();
-            if (window.gtag) gtag('event', 'click_booklet', { event_category: 'engagement', page_path: '/link' });
+            if (window.gtag) gtag('event', 'click_booklet', { event_category: 'engagement', page_path: PAGE_PATH });
             logAdEvent('view_booklet_menu');
         }
         function closeBooklet(e) {
@@ -2629,7 +2667,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const payload = {
                     event_name: eventName,
                     session_id: sessionId,
-                    page_path: window.location.pathname || '/link',
+                    page_path: PAGE_PATH,
                     device_type: isMobile ? 'mobile' : 'desktop',
                     utm_source: utms.utm_source || null,
                     utm_medium: utms.utm_medium || null,
@@ -2676,7 +2714,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             window.dataLayer.push({
                 event: eventName,
                 target_destination: destination,
-                page_path: '/link'
+                page_path: PAGE_PATH
             });
         }
 
@@ -2686,7 +2724,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             window.dataLayer.push({
                 event: 'click_call',
                 phone_number: '098-528-4217',
-                page_path: '/link'
+                page_path: PAGE_PATH
             });
             logAdEvent('contact');
         }
@@ -2697,7 +2735,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             window.dataLayer.push({
                 event: 'click_directions',
                 target_destination: 'Google Maps',
-                page_path: '/link'
+                page_path: PAGE_PATH
             });
             logAdEvent('find_location');
         }
@@ -2708,7 +2746,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             window.dataLayer.push({
                 event: 'click_line',
                 target_destination: 'LINE OA',
-                page_path: '/link'
+                page_path: PAGE_PATH
             });
             logAdEvent('generate_lead');
         }
@@ -2719,7 +2757,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             window.dataLayer.push({
                 event: 'click_booking',
                 target_destination: '/booking',
-                page_path: '/link'
+                page_path: PAGE_PATH
             });
             logAdEvent('click_booking_link');
         }
@@ -2730,7 +2768,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             window.dataLayer.push({
                 event: 'click_pickup',
                 target_destination: '/pickup',
-                page_path: '/link'
+                page_path: PAGE_PATH
             });
             logAdEvent('click_pickup_link');
         }
