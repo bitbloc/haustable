@@ -214,6 +214,10 @@ export default function AdLandingAnalyticsTab() {
         const fullMenuViews = isLive
             ? events.filter(e => ['view_full_menu', 'full_menu', 'explore_menu'].includes(e.event_name)).length
             : 312
+        // "ดูเมนู" buttons on /link. Shown for information only: the press also opens the full menu, which is counted above
+        const menuButtonClicks = isLive
+            ? events.filter(e => e.event_name === 'click_menu').length
+            : 126
         const starterSetViews = isLive
             ? events.filter(e => ['click_starter_set', 'select_starter_set'].includes(e.event_name)).length
             : 145
@@ -334,6 +338,7 @@ export default function AdLandingAnalyticsTab() {
             bookingCompletes,
             pickupCompletes,
             fullMenuViews,
+            menuButtonClicks,
             starterSetViews,
             bookletViews,
             atmosphereViews,
@@ -758,7 +763,7 @@ export default function AdLandingAnalyticsTab() {
                                     <Layers size={13} className="text-[oklch(35%_0.06_250)]" />
                                     <span className="font-bold text-[var(--color-ink)] font-sans">เปิดดูเมนูเต็ม & เซ็ตแนะนำ</span>
                                 </div>
-                                <span className="text-xs text-[var(--color-muted)] block">กดขยายรายการอาหารทั้งหมด ({metrics.fullMenuViews} เมนู · {metrics.starterSetViews} เซ็ต)</span>
+                                <span className="text-xs text-[var(--color-muted)] block">กดขยายรายการอาหารทั้งหมด ({metrics.fullMenuViews} เมนู · {metrics.starterSetViews} เซ็ต) · มาจากปุ่ม “ดูเมนู” {metrics.menuButtonClicks}</span>
                             </div>
                             <div className="text-right">
                                 <span className="font-bold text-sm text-[oklch(35%_0.06_250)] tabular-nums">{metrics.fullMenuViews + metrics.starterSetViews}</span>

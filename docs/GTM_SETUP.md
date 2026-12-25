@@ -32,6 +32,8 @@ Create one per row, *Event name* exactly as written, *This trigger fires on* **A
 | CE - click_faq         | `click_faq`           |
 | CE - click_checkin_board | `click_checkin_board` |
 | CE - click_lineman     | `click_lineman`       |
+| CE - click_menu        | `click_menu`          |
+| CE - open_contact      | `open_contact`        |
 
 ### 2. GA4 event tags: Tags → New → **Google Analytics: GA4 Event**
 
@@ -48,6 +50,8 @@ Data Layer Variable named `target_destination` if it doesn't exist yet).
 | GA4 - click_faq        | `click_faq`          | CE - click_faq          |
 | GA4 - click_checkin_board | `click_checkin_board` | CE - click_checkin_board |
 | GA4 - click_lineman    | `click_lineman`      | CE - click_lineman      |
+| GA4 - click_menu       | `click_menu`         | CE - click_menu         |
+| GA4 - open_contact     | `open_contact`       | CE - open_contact       |
 
 ### 3. Google Ads conversions: only booking and pickup clicks
 
@@ -62,8 +66,19 @@ Data Layer Variable named `target_destination` if it doesn't exist yet).
    the label from step 1, firing trigger `CE - click_booking` (and a second tag for
    `CE - click_pickup`). Same options as the existing `click_line` conversion tag.
 
-Instagram, Facebook, FAQ, check-in board and LINE MAN stay GA4-only: they are engagement,
-not purchase intent.
+Instagram, Facebook, FAQ, check-in board, LINE MAN, `click_menu` and `open_contact` stay GA4-only:
+they are engagement, not purchase intent.
+
+The four main buttons on `/link` (hero, header, bottom bar) are counted separately:
+
+| Button    | dataLayer event                   | `ad_events` (own dashboard) |
+|-----------|-----------------------------------|-----------------------------|
+| นำทาง     | `click_directions`                | `find_location`             |
+| ดูเมนู     | `click_menu`                      | `click_menu`                |
+| จองโต๊ะ   | `click_booking`                   | `click_booking_link`        |
+| ติดต่อ     | `open_contact` (the menu opens), then `click_line` or `click_call` | `open_contact`, then `generate_lead` or `contact` |
+
+A press on ดูเมนู also opens the full menu, which logs `view_full_menu` as before. Do not add the two together.
 
 ### 4. Check and publish
 

@@ -1,6 +1,6 @@
 # UI/UX Design System: Thai Twist Modern (brand v2)
 
-Single source of truth for colour, type, size and motion. Code mirrors it in `src/index.css` (React, Tailwind v4 `@theme`) and the `:root` block of `api/link.js` (/link). Change the values here first, then in those two places.
+Single source of truth for colour, type, size and motion. Code mirrors it in `src/index.css` (React, Tailwind v4 `@theme`) and the `:root` block of `api/_link-styles.js` (/link, with its own values: §11). Change the values here first, then in those two places.
 
 ### 1. Style
 - **Thai twist modern**: clean, functional, bold. Thai-first labels (English second, smaller). No decorative ornament.
@@ -85,10 +85,9 @@ Converted exactly from the brand hex values. Neutrals are tinted toward plum (hu
 - No bounce or overshoot. Nothing loops (no pulsing, no ticking every second unless it is the last minutes of a real countdown).
 - **One exception: the customer display background** (`src/pos/CfdMotif.jsx`, owner decision 2026-11-17). On idle, Southern-Thai words ("หรอย", "จังฮู้", "จริตจัด", "ใต้ชัดๆ") ride four thin plum lines around the ในบ้าน wordmark; in use, one small dot rides each line behind the cards. It loops slowly (13-23 s per pass), moves only by CSS `transform` keyframes so the compositor runs it (measured ~0% main thread with the CPU throttled 6x; SVG `animateMotion` was ~35%), and rests still under `prefers-reduced-motion`. No shadows, filters or icons on the riders. Nowhere else loops.
 - **The opening line of `/link`** (`STORY` in `api/link.js`, owner request 2026-12-25) is written as the shop talking. The first half is on screen from the first paint; the reply follows after about 0.6 s in three spoken chunks (each 180 ms, opacity and an 8px rise, CSS only). It plays once, reserves its space, and is simply there under `prefers-reduced-motion`. Each language has its own line, not a literal translation. No other text on the page enters this way.
-- **Exception: /link showcase motion** (owner decisions 2026-11-24, `api/link.js`). Two places may run longer and use the photo filter, because they show food rather than answer a tap on a control:
+- **Exception: /link showcase motion** (owner decision 2026-11-24, `api/link.js`). One place may run longer, because it shows food rather than answers a tap on a control:
   - **Food cards**: the taste word rises behind the dish when a card is in view (0.4-0.87 s per letter group by tempo) and folds back when it leaves (0.32 s); the scene pushes in 1 → 1.035 over 6 s. Only on swipe or scroll, never by itself.
-  - **Set chooser photo stage**: on a tap, the new set photo enters from the side with a blur of at most 12 px, a scale of at most 1.08 and a fade, while the old photo leaves the other way; at most 0.45 s, ease `cubic-bezier(0.2, 0.8, 0.2, 1)`. Blur only on the photo, never on text. The text around it keeps the 120-180 ms rule.
-  - Both use Motion (motion.dev, `motion/mini`, WAAPI) loaded on demand, run on the compositor (`transform`, `opacity`, `filter`), never on the first paint, and are still under reduced motion.
+  - It uses Motion (motion.dev, `motion/mini`, WAAPI) loaded on demand, runs on the compositor (`transform`, `opacity`), never on the first paint, and is still under reduced motion.
 - Always honour `prefers-reduced-motion: reduce` (no motion, instant state changes).
 - The first paint is never animated.
 
@@ -122,3 +121,17 @@ Converted exactly from the brand hex values. Neutrals are tinted toward plum (hu
   - **Copy Image (LINE / Chat)**: Copy PNG image directly to clipboard for instant forwarding into LINE / messaging apps.
   - **PDF Export**: Clean vector document format or print preview for accounting and bookkeeping archives.
 
+### 11. /link Destination Page (owner brief 2026-12-25)
+
+`/link` and `/cafe` (`api/link.js`, styles in `api/_link-styles.js`) are the shop's public page: a reader should want to come and eat within three seconds. They follow this section where it differs from the rest of this file. Every other screen keeps the rules above.
+
+- **Palette**: warm ivory `#F6F2E9` (about 70% of the page), ivory step `#ECE6DA`, warm grey `#D8D2C8`, soft charcoal `#22201E` for text, deep plum `#400529`, muted olive `#506044` only for "open now" and "not spicy". Colour comes from the food photos. Contrast on ivory: charcoal 14.53:1, secondary text `#5B554E` 6.59:1, olive 6.07:1, plum 14.78:1.
+- **Primary action** is plum with ivory text (not charcoal), one per screen: "นำทางมาที่ร้าน". Secondary actions are a 1px charcoal outline or an underlined link. While the opening's own buttons are on screen, the bottom bar waits below the edge and the header's map button is an outline.
+- **Photos**: only the shop's own real photos (or a guest's own photo, labelled as such). Never a generated dish. Develop exposure and warmth only. The hero is the southern Thai table (คั่วกลิ้งผักแนม in front); the shop front at dusk belongs to the visit section. No plum gradient over food: a neutral dark scrim, only under the hero's words.
+- **Own photo files** live in `public/assets/link/<yyyy-mm>/` as AVIF with one WebP fallback. That path is cached for a year, so a changed photo gets a new folder.
+- **Order**: header (64px on phones), hero, three signature dishes, a guest's review, mood doors, atmosphere, sets by party size, menu, photo strip, visit, contact.
+- **Prices, names and spice levels always come from the menu data.** Reviews are quoted word for word; no invented scores or counts.
+- **Type**: hero line 40px on phones, section titles 28px (42px from 900px), body 16-19px. Emoji and `*` typed into menu names are left out on this page.
+- **Wide screens**: content column 1120px, split compositions; photos and strips may run off the right edge.
+- **Line icons** are allowed in two places: the bottom bar and the language button.
+- **Motion**: sections rise 12-16px with a fade over 250-400ms, once, below the first screen only. Nothing plays by itself.
