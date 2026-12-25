@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import fs from 'fs'
 import path from 'path'
 import { LINK_CARDS } from './_link-cards.js'
+import { LINK_CSS } from './_link-styles.js'
 
 const supabaseUrl = 'https://lxfavbzmebqqsffgyyph.supabase.co'
 const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx4ZmF2YnptZWJxcXNmZmd5eXBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU0MjI5MTMsImV4cCI6MjA4MDk5ODkxM30.oMFT06OnUFzrmGjGpW12jizbxvwcwFeKV7r6HykrLfI'
@@ -53,9 +54,6 @@ const DEFAULT_SETTINGS = {
     link_url_3: "https://www.facebook.com/inthehausth/",
     link_url_4: "https://maps.app.goo.gl/ZkjCsDkQdJi4g2EN7",
     link_tags: "อาหารใต้รสจัด, คาเฟ่ริมโขง, นครพนม, พริกแกงใต้แท้, ที่จอดรถสะดวก, อาหารจานเดียว, จริตจัด รสชัดเต็ม",
-    // Same wording as the Google Ads headline (message match)
-    // One-line identity band at the very top: what only this shop offers (kept short so it never truncates)
-    link_usp: "คาเฟ่ริมโขงที่มีกับข้าวใต้รสนครศรีฯ · จิบชิลตั้งแต่หัววัน ไม่กินเผ็ดก็มาได้",
     link_sig_name_en_1: "Southern Fish Entrails Curry (Gaeng Tai Pla)",
     link_sig_name_en_2: "Stir-fried Liang Leaves (House Style)",
     link_sig_name_en_3: "Stir-fried Stink Beans with Shrimp",
@@ -65,9 +63,6 @@ const DEFAULT_SETTINGS = {
     link_sig_name_lo_1: "ແກງໄຕປາ (ລົດຊາດຈັດຈ້ານ)",
     link_sig_name_lo_2: "ໃບຫຼຽງຂົ້ວສູດເຮືອນ",
     link_sig_name_lo_3: "ສະຕໍຂົ້ວກຸ້ງລົດຈັດ",
-    link_usp_en: "A Mekong café with real Southern Thai food · Sip from midday, mild dishes for every palate",
-    link_usp_zh: "湄公河畔的咖啡馆，地道泰南家常菜 · 中午就能来坐坐，也有不辣的菜",
-    link_usp_lo: "ຄາເຟ່ແຄມຂອງທີ່ມີອາຫານປັກໃຕ້ແທ້ໆ · ມານັ່ງຊິວໄດ້ຕັ້ງແຕ່ຕອນທ່ຽງ ຄົນບໍ່ກິນເຜັດກໍມີເມນູ",
     link_location_short_zh: "湄公河畔 · 距那伽广场车程 2 分钟 · 有停车位",
     link_location_short_lo: "ແຄມຂອງ · ຂັບລົດ 2 ນາທີ ຈາກລານພະຍານາກ · ມີບ່ອນຈອດລົດ",
     link_directions_sub_zh: "距那伽广场 车程 2 分钟",
@@ -82,12 +77,11 @@ const DEFAULT_SETTINGS = {
     // "First time here?" chooser lists every available item in these categories: comma list matched
     // against the category's Thai or English name, case-insensitive (see isSetCategory)
     link_set_category: "เซ็ต, Set",
-    // Photo at the top of /link (shop front at dusk). Any public image URL; it is cut to 4:5 from the top
-    // and the opening line sits on its lower part, so keep the sign in the top half.
+    // Shop front at dusk, next to the opening hours and the way here. Cut to 4:5 from the top, so keep the sign in the top half.
     link_story_image: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/checkins/scraped_1786427658411.jpg",
     // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
-    // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
-    // that link_spice_map rates 0.
+    // eating alone | just hanging out. The first available item gives the door its photo (the last door: see MOODS).
+    // Keep the second door to dishes that link_spice_map rates 0.
     link_mood_picks: "94, 10, 109 | 139, 27, 25 | 9, 85, 4 | 58, 57, 18",
     // The set listed first (tagged "เริ่มที่ชุดนี้") in each group: menu item id or part of its name
     link_starter_solo_item: "115",
@@ -100,41 +94,65 @@ const DEFAULT_SETTINGS = {
     link_closed_days: "mon",
     // "part of menu name=level" (0 = not spicy … 3 = very spicy); "#<menu id>=level" overrides a whole item
     // (used for sets whose dishes are cooked mild). Unmatched items get no meter.
-    link_spice_map: "#141=0, #143=0, แกงไตปลา=3, คั่วกลิ้ง=3, (เผ็ด)=2, สะตอ=2, หมูตกเตา=2, (ไม่เผ็ด)=0, ใบเหลียง=0, ต้มจิ๋ว=0, คอหมูย่าง=0, หมูย่างในบ้าน=0, ซอสญี่ปุ่น=0",
+    link_spice_map: "#141=0, #143=0, แกงไตปลา=3, คั่วกลิ้ง=3, (เผ็ด)=2, สะตอ=2, แกงส้ม=2, หมูตกเตา=2, (ไม่เผ็ด)=0, ใบเหลียง=0, ต้มจิ๋ว=0, คอหมูย่าง=0, หมูย่างในบ้าน=0, ซอสญี่ปุ่น=0",
     // Categories left out of SPECIALTIES (non-food); is_hausmade items are always left out
     link_hide_categories: "Hausmade.",
     // /cafe (Google Ads cafe ad groups): drinks listed first, matched by the start of the Thai menu name, in this order
     link_cafe_picks: "อเมริกาโน่ยูสุ, อเมริกาโน่ส้ม, โกโก้ - มินต์, มัทฉะยูสุเฮาส์, อเมริกาโน่มะพร้าว, ลาเต้ (เย็น)"
 }
 
+// The shop's own photos for /link (its own shoot, developed for exposure only). Served by us, cached for a year:
+// a changed photo needs a new folder name.
+const PHOTO_BASE = '/assets/link/2026-12/'
+const photoSet = (name, widths) => widths.map(w => `${PHOTO_BASE}${name}-${w}.avif ${w}w`).join(', ')
+// Hero: a portrait crop for phones, the whole table from tablet width up
+const HERO_WIDE = '(min-width: 600px)'
+const HERO_WIDE_SIZES = '(min-width: 900px) 58vw, 100vw'
+
 // Opening line of /link, written as the shop talking: `say` is on screen from the first paint, `reply` answers it a
 // beat later, one spoken chunk at a time (owner 2026-12-25). Each language has its own line, not a translation.
+// `sub` says plainly what this is; "|" marks where it may wrap.
 const STORY = {
-    th: { say: 'คิดถึงใต้', reply: ['ไม่ต้อง', 'กลับ', 'ถึงใต้'], sub: 'รสนครศรีฯ อยู่ริมโขงนี่เอง · ขับรถ 2 นาทีจากลานพญานาค' },
-    en: { say: 'Craving the south?', reply: ['No', 'flight', 'needed.'], sub: 'Real southern Thai cooking, right by the Mekong · 2 min drive from Naga Square' },
-    zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '地道泰南菜，就在湄公河畔 · 距那伽广场车程 2 分钟' },
-    lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ລົດຊາດປັກໃຕ້ແທ້ ຢູ່ແຄມຂອງນີ້ເອງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
+    th: { say: 'คิดถึงใต้', reply: ['ไม่ต้อง', 'กลับ', 'ถึงใต้'], sub: 'กับข้าวรสนครศรีฯ|ริมแม่น้ำโขง|ที่นครพนม', gap: ' ' },
+    en: { say: 'Craving the south?', reply: ['No', 'flight', 'needed.'], sub: 'Real southern Thai home cooking|by the Mekong, in Nakhon Phanom', gap: ' ' },
+    zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '泰南洛坤风味家常菜，|就在那空拍侬湄公河畔', gap: '' },
+    lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ກັບເຂົ້າປັກໃຕ້ແທ້ໆ|ແຄມແມ່ນ້ຳຂອງ|ທີ່ນະຄອນພະນົມ', gap: ' ' }
 }
-// Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame)
-function storyPhoto(url) {
-    const at = w => `${optImg(url, w, 72)}&h=${Math.round(w * 5 / 4)}&fit=cover&a=top`
-    return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(max-width: 560px) 100vw, 560px' }
+// Shop front photo, cut to 4:5 from the top (the shop sign sits high in the frame)
+function shopFrontPhoto(url) {
+    const at = w => `${optImg(url, w, 74)}&h=${Math.round(w * 5 / 4)}&fit=cover&a=top`
+    return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(min-width: 1200px) 524px, (min-width: 600px) 50vw, 100vw' }
 }
 
+// "มาทั้งที ลองจานนี้ก่อน": three dishes with a photo of their own. Name, price and spice level come from the menu;
+// a dish that is off the menu is left out.
+const SIGNATURES = [
+    { itemId: 10, name: 'คั่วกลิ้งผักแนม', photo: 'kuakling', say: ['หอมเครื่องแกงใต้| เผ็ดจนต้องพัก| แล้วกลับมาตักอีกคำ', 'Fragrant southern curry paste. Hot enough to make you stop, then go back for one more bite.', '泰南咖喱香气扑鼻，辣到要停一停，又忍不住再来一口。', 'ຫອມເຄື່ອງແກງປັກໃຕ້| ເຜັດຈົນຕ້ອງພັກ| ແລ້ວກັບມາຕັກອີກຄຳ'] },
+    { itemId: 94, name: 'แกงส้มปลาสำลี', photo: 'gaengsom', say: ['เปรี้ยว เผ็ด รสชัด| ข้าวจานเดียวอาจไม่พอ', 'Sour, hot, bright. One plate of rice may not be enough.', '又酸又辣，滋味鲜明，一盘饭可能不够。', 'ສົ້ມ ເຜັດ ລົດຈັດ| ເຂົ້າຈານດຽວອາດບໍ່ພໍ'] },
+    { itemId: 139, name: 'ใบเหลียงผัดไข่ในบ้าน', photo: 'bailiang', say: ['พักความเผ็ดไว้สักจาน| กับความเรียบง่าย|ที่กินได้เรื่อย ๆ', 'A rest from the heat: simple, and easy to keep eating.', '给舌头歇一歇：简单的一盘，越吃越想吃。', 'ພັກຄວາມເຜັດໄວ້ຈັກຈານ| ກັບຄວາມລຽບງ່າຍ|ທີ່ກິນໄດ້ເລື້ອຍໆ'] }
+]
+const SIG_SIZES = [
+    '(min-width: 1200px) 436px, (min-width: 900px) 37vw, (min-width: 600px) 44vw, 80vw',
+    ...Array(2).fill('(min-width: 1200px) 312px, (min-width: 900px) 27vw, (min-width: 600px) 44vw, 80vw')
+]
+
+const fromPrice = p => [`เริ่ม ${p} บาท`, `From ฿${p}`, `฿${p} 起`, `ເລີ່ມ ${p} ບາດ`]
+// crop: the dish photo has small print along its top edge, cut away here
+// photoId: this door shows that menu item's photo (a real cup on a real table) instead of its first dish
 const MOODS = [
-    { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['แกงใต้ถึงเครื่อง', 'Southern curries', '正宗泰南咖喱', 'ແກງປັກໃຕ້ເຂັ້ມຂຸ້ນ'] },
-    { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
-    { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
-    { key: 'chill', title: ['แค่อยากนั่งชิล', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟกับของว่าง', 'Coffee and snacks', '咖啡和小吃', 'ກາເຟກັບຂອງຫວ່າງ'] }
+    { key: 'spicy', title: ['อยากกินใต้|ให้ถึงเครื่อง', 'Proper southern heat', '想吃够味的泰南菜', 'ຢາກກິນປັກໃຕ້|ໃຫ້ເຖິງເຄື່ອງ'] },
+    { key: 'mild', title: ['ไม่กินเผ็ด|ก็อร่อยได้', 'All flavour, no heat', '不吃辣也好吃', 'ບໍ່ກິນເຜັດ|ກໍແຊບໄດ້'], crop: '&h=480&fit=cover&a=bottom' },
+    { key: 'solo', title: ['มาคนเดียว|ก็สบาย', 'Easy on your own', '一个人也自在', 'ມາຄົນດຽວ|ກໍສະບາຍ'] },
+    { key: 'chill', title: ['กาแฟสักแก้ว| นั่งยาว ๆ', 'One coffee, a long sit', '一杯咖啡，慢慢坐', 'ກາເຟຈັກຈອກ| ນັ່ງຍາວໆ'], photoId: 168 }
 ]
 // Doors with the dishes that are on the menu right now; a door with none is left out
 export function buildMoods(menuItems, picks) {
     const lists = String(picks || '').split('|').map(l => l.split(',').map(t => t.trim()).filter(Boolean))
     return MOODS.map((m, i) => {
         const items = (lists[i] || []).map(id => menuItems.find(x => String(x.id) === id)).filter(Boolean)
-        const photo = (items.find(x => x.image_url) || {}).image_url
+        const photo = ((m.photoId && menuItems.find(x => x.id === m.photoId && x.image_url)) || items.find(x => x.image_url) || {}).image_url
         const from = items.length ? Math.min(...items.map(x => Number(x.price) || Infinity)) : 0
-        return { key: m.key, title: m.title, sub: m.sub(from), items, photo }
+        return { key: m.key, title: m.title, sub: fromPrice(from), items, photo, crop: m.crop }
     }).filter(m => m.items.length > 0 && m.photo)
 }
 // The reply waits for a breath, then lands in spoken chunks. Latin words need their spaces kept between the chunks.
@@ -143,10 +161,10 @@ function storyLineHtml(lang) {
     const gap = lang === 'en' ? ' ' : ''
     return `<span class="story-say">${say}</span><span class="story-reply">${reply.map((w, i) => `<span class="story-w" style="--w:${i}">${w}</span>`).join(gap)}</span>`
 }
-// Guest review shown with its dish (menu item 10), from the shop's Google reviews. Thai is the guest's own wording.
+// Guest review from the shop's Google reviews (Thai is the guest's own wording) with the photo that guest took of the dish
 const REVIEW = {
-    itemId: 10,
-    text: ['คั่วกลิ้งอร่อยมากกก | กาแฟก็ดี | ซ้ำๆๆ เท่านั้นค่ะ', 'The khua kling is sooo good. | The coffee is good too. | I keep coming back.', '干炒咖喱肉末太好吃了，| 咖啡也不错，| 一定会再来。', 'ຄົ່ວກິ້ງແຊບຫຼາຍໆ | ກາເຟກໍດີ | ມາຊ້ຳແນ່ນອນ'],
+    photo: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/checkins/scraped_1783659172589.jpeg',
+    text: ['คั่วกลิ้งอร่อยมากกก | กาแฟก็ดี | ซ้ำๆๆ เท่านั้นค่ะ', 'The khua kling is sooo good. | The coffee is good too. | I keep coming back.', '干炒咖喱肉末太好吃了，|咖啡也不错，|一定会再来。', 'ຄົ່ວກິ້ງແຊບຫຼາຍໆ | ກາເຟກໍດີ | ມາຊ້ຳແນ່ນອນ'],
     by: ['รีวิว 5 ดาวจาก Google', '5-star Google review, translated from Thai', 'Google 五星评价（译自泰语）', 'ລີວິວ 5 ດາວຈາກ Google (ແປຈາກພາສາໄທ)']
 }
 
@@ -418,10 +436,42 @@ function itemDescHtml(item) {
     return `<div class="item-desc${langOnly(th, en, zh, lo)}">${tt(th, en, zh, lo)}</div>`
 }
 
+// One dish in a list: name, price, spice level, photo. The photo is a real button (keyboard); its click bubbles to the row.
+function itemRowHtml(item, withDesc) {
+    const zoom = item.image_url ? ` onclick="openLightbox('${optImg(item.image_url, 800)}')"` : ''
+    return `<div class="item-row${zoom ? ' zoomable' : ''}"${zoom}>
+        <div class="item-info">
+            <div class="item-name">${itemNameHtml(item)}</div>
+            ${withDesc ? itemDescHtml(item) : ''}
+            <div class="item-facts"><span class="item-price num">฿${escapeHtml(item.price)}</span>${heatHtml(item.spice)}</div>
+        </div>
+        ${zoom ? `<button type="button" class="item-zoom" aria-label="ขยายรูป ${escapeHtml(item.name)}"><img src="${optImg(item.image_url, 264)}" alt="" class="item-thumb" loading="lazy" decoding="async" width="88" height="88"></button>` : ''}
+    </div>`
+}
+
 // Guest caption: no emoji, at most ~50 characters
 function captionText(text) {
     const t = String(text || '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim()
     return t.length > 50 ? t.slice(0, 48) + '…' : t
+}
+
+// Emoji and bullet marks typed into menu names and descriptions stay out of this page (the menu itself is not changed)
+const MARKS = /(?![©®™])[\p{Extended_Pictographic}\u{263C}]|\u{FE0F}|\u{200D}/gu
+function withoutMarks(item) {
+    const out = { ...item }
+    for (const key of Object.keys(out)) {
+        if (!/^(name|description)/.test(key) || typeof out[key] !== 'string') continue
+        out[key] = out[key].split('\n').map(l => l.replace(MARKS, '').replace(/^\s*\*+|\*+\s*$/g, '').replace(/ {2,}/g, ' ').trim())
+            .filter(l => l && !/^[•·.\-\s]+$/.test(l)).join('\n')
+    }
+    return out
+}
+
+// Text in four languages with "|" marking where Thai and Lao may wrap (no spaces between words there).
+// English and Chinese wrap by themselves, so the marks are dropped.
+function ttPhrases(list) {
+    return tt(...list.map((t, i) => i === 1 || i === 2 ? escapeHtml(t.replace(/\|/g, ''))
+        : t.split('|').map(x => `${/^\s/.test(x) ? ' ' : ''}<span class="nb">${escapeHtml(x.trim())}</span>${/\s$/.test(x) ? ' ' : ''}`).join('')))
 }
 
 // Join phrases with a separator, each phrase kept on one line (Thai has no spaces to break on)
@@ -521,9 +571,7 @@ export function buildSetRow(item, spiceMap) {
         perPersonZh,
         perPersonLo,
         heat: heatHtml(range),
-        thumb: item.image_url ? optImg(item.image_url, 160, 70) : '',
-        feature: item.image_url ? optImg(item.image_url, 720, 70) : '',
-        featureSm: item.image_url ? optImg(item.image_url, 480, 70) : '',
+        photo: item.image_url ? optImg(item.image_url, 640, 80) : '',
         bigImg: item.image_url ? optImg(item.image_url, 800) : ''
     }
 }
@@ -594,7 +642,7 @@ export function fullMenuPayload(data) {
     const pick = (o, keys) => keys.reduce((acc, k) => { if (o[k] !== null && o[k] !== undefined && o[k] !== '') acc[k] = o[k]; return acc }, {})
     return {
         categories: (data.categories || []).map(c => pick(c, ['id', 'name', 'name_en', 'name_zh', 'name_lo'])),
-        menuItems: (data.menuItems || []).map(tidyDescriptions).map(i => ({
+        menuItems: (data.menuItems || []).map(tidyDescriptions).map(withoutMarks).map(i => ({
             ...pick(i, ['id', 'name', 'name_en', 'name_zh', 'name_lo', 'price', 'description', 'description_en', 'description_zh', 'description_lo', 'image_url', 'category_id']),
             spice: spiceRange(i.name, spiceMap, i.id)
         }))
@@ -612,9 +660,9 @@ export function isLocationAd(utmContent) {
     return String(utmContent || '').trim().toLowerCase().split(/[_\-\s]+/).some(t => LOCATION_AD_TOKENS.has(t))
 }
 
-function generateStandaloneLandingHtml(data, opts = {}) {
+export function generateStandaloneLandingHtml(data, opts = {}) {
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) }
-    const menuItems = (data.menuItems || []).map(tidyDescriptions)
+    const menuItems = (data.menuItems || []).map(tidyDescriptions).map(withoutMarks)
     const categories = data.categories || []
     const checkins = data.checkins || []
 
@@ -637,14 +685,15 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const FC_TEMPO = { 'รสจัด': 'sharp', 'จี๊ด': 'sharp', 'กรุบ': 'sharp', 'ซี้ด': 'sharp', 'ละมุน': 'soft', 'หวานนัว': 'soft', 'หอมมัน': 'soft' }
     const fcPct = v => `${v}%`
     const fcLogo = LINK_CARDS.logo
-    const renderFoodCards = fcLoading => LINK_CARDS.cards.map((c, k) => {
+    const foodCardsHtml = LINK_CARDS.cards.map(c => {
         const src = name => `${LINK_CARDS_BASE}${c.id}-${name}.webp`
-        // First card: eager (it can be the largest image of the first screen); the rest load as they near the strip's edge
-        const load = k === 0 ? fcLoading : 'loading="lazy"'
+        const load = 'loading="lazy"'
         const th = escapeHtml(c.caption)
         // Thai name wraps only at its phrase break: each phrase stays whole, <wbr> allows the break between them
         const thHtml = c.captionBreak ? c.captionBreak.split('|').map(p => `<span class="fc-nb">${escapeHtml(p)}</span>`).join('<wbr>') : th
         const en = dishAlt('name_en', c.caption) || th
+        // Lao has no spaces inside a name either: break before the bracket, never inside a word
+        const loHtml = dishAlt('name_lo', c.caption).split(/\s(?=\()/).filter(Boolean).map(p => `<span class="fc-nb">${p}</span>`).join(' ')
         const letters = c.slices.map((s, i) => {
             // inside the word box (height = the word's base line), so the box clips letters rising through that line
             const top = (s[1] / c.base) * 100, h = (s[3] / c.base) * 100
@@ -657,7 +706,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                         <div class="fc-word" aria-hidden="true" style="height:${fcPct(c.base)}">${letters}</div>
                         <img class="fc-dish" src="${src('dish')}" alt="" ${load} decoding="async" width="720" height="1080" style="top:${fcPct(c.photoTop)}">
                     </div>
-                    <figcaption class="fc-cap" style="left:${fcPct(LINK_CARDS.capX)};bottom:${fcPct(LINK_CARDS.capBottom)}"><span class="fc-vh" lang="th">${escapeHtml(c.word)} · </span>${tt(thHtml, en, dishAlt('name_zh', c.caption), dishAlt('name_lo', c.caption))}</figcaption>
+                    <figcaption class="fc-cap" style="left:${fcPct(LINK_CARDS.capX)};bottom:${fcPct(LINK_CARDS.capBottom)}"><span class="fc-vh" lang="th">${escapeHtml(c.word)} · </span>${tt(thHtml, en, dishAlt('name_zh', c.caption), loHtml)}</figcaption>
                     <img class="fc-logo" src="${LINK_CARDS_BASE}logo-naibaan-cream.webp" alt="" loading="lazy" decoding="async" width="240" height="130" style="right:${fcPct(fcLogo.right)};top:${fcPct(fcLogo.top)};width:${fcPct(fcLogo.w)};height:auto">
                 </figure>`
     }).join('')
@@ -680,30 +729,30 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         if (settings[k]) bookletImages.push(settings[k])
     }
 
-    // Atmosphere Photos (Official Restaurant Atmosphere & Mekong Views)
-    const atmImages = []
-    if (settings.link_hero_url) atmImages.push(settings.link_hero_url)
-    for (let i = 1; i <= 10; i++) {
-        const k = `link_atm_${i}`
-        if (settings[k] && settings[k] !== settings.link_hero_url && !atmImages.includes(settings[k])) {
-            atmImages.push(settings[k])
-        }
-    }
-
-    // Food & Drink Vibe Items (Appetizing Real Dishes from Menu)
-    const foodVibeItems = menuItems.filter(item => {
-        if (!item.image_url) return false
-        const p = Number(item.price) || 0
-        if (p < 80) return false
-        const n = item.name.toLowerCase()
-        if (n.includes('น้ำเปล่า') || n.includes('น้ำแข็ง') || n.includes('โซดา') || n.includes('โออิชิ') || n.includes('โค้ก')) return false
-        return true
-    }).slice(0, 10)
+    // Atmosphere photos from the settings page (slots 1-10). The four-photo block uses slots 8 (a table of friends), 4 (evening)
+    // and 2 (daylight) plus the shop's own coffee photo; an empty slot is filled by the next photo. The rest go to the photo strip.
+    const atmImages = [...new Set(Array.from({ length: 10 }, (_, i) => settings[`link_atm_${i + 1}`]).filter(Boolean))]
+    const airUrls = [...new Set([8, 4, 2].map(n => settings[`link_atm_${n}`]).filter(Boolean).concat(atmImages))].slice(0, 3)
+    const AIR_SIZES = ['(min-width: 1200px) 650px, (min-width: 900px) 56vw, 100vw', '(min-width: 1200px) 456px, (min-width: 900px) 40vw, 100vw', '(min-width: 900px) 220px, 50vw']
+    const air = airUrls.length < 3 ? [] : [
+        ...airUrls.map((url, i) => ({
+            big: optImg(url, 1200),
+            img: `<img src="${optImg(url, 900)}" srcset="${[480, 900, 1200].map(w => `${optImg(url, w)} ${w}w`).join(', ')}" sizes="${AIR_SIZES[i]}" alt="บรรยากาศร้านในบ้าน นครพนม" width="900" height="900" loading="lazy" decoding="async">`
+        })),
+        { big: `${PHOTO_BASE}coffee-900.webp`, img: `<picture><source type="image/avif" srcset="${photoSet('coffee', [480, 900])}" sizes="${AIR_SIZES[2]}"><img src="${PHOTO_BASE}coffee-900.webp" alt="กาแฟร้อนริมหน้าต่างร้านในบ้าน" width="900" height="1200" loading="lazy" decoding="async"></picture>` }
+    ]
 
     // Customer Dining Moments (Prioritizing Food & Dining Experience)
     const foodKeywords = ['อาหาร', 'ข้าว', 'dinner', 'กิน', 'อร่อย', 'จาน', 'มื้อ', 'แกง', '🥩', '🍽️', '🍛', '🍲', '☕', '🍺', '🥘', 'คั่วกลิ้ง', 'เซต']
     let diningCheckins = checkins.filter(c => foodKeywords.some(kw => (c.text || '').toLowerCase().includes(kw))).slice(0, 8)
     if (diningCheckins.length === 0) diningCheckins = checkins.slice(0, 6)
+    const visitPhotoUrl = settings.link_story_image || DEFAULT_SETTINGS.link_story_image
+    const visitImg = shopFrontPhoto(visitPhotoUrl)
+    const shownElsewhere = [visitPhotoUrl, REVIEW.photo, ...(air.length ? airUrls : [])]
+    const stripPhotos = [
+        ...atmImages.map(url => ({ url, alt: 'บรรยากาศร้านในบ้าน นครพนม' })),
+        ...diningCheckins.map(c => ({ url: c.image_url, alt: captionText(c.text) || 'รูปจากลูกค้า', cap: captionText(c.text) }))
+    ].filter(p => p.url && !shownElsewhere.includes(p.url))
 
     // Spice badges: attach a level range to every item (also used by the client-rendered full menu)
     const spiceMap = parseSpiceMap(settings.link_spice_map || DEFAULT_SETTINGS.link_spice_map)
@@ -731,24 +780,21 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         || setGroups.find(g => g.min > 1) || setGroups[0] || {}).key
     const lunchWindow = escapeHtml(settings.link_lunch_window || DEFAULT_SETTINGS.link_lunch_window)
     // Group shown on first paint: the solo sets during the lunch window (Asia/Bangkok), else the default.
-    // Chosen here rather than in the browser so the visible feature photo is the one preloaded as LCP.
     const initialGroup = (setGroups.some(g => g.key === '1') && inTimeWindow(settings.link_lunch_window || DEFAULT_SETTINGS.link_lunch_window)) ? '1' : defaultGroup
-    const initialSet = (setGroups.find(g => g.key === initialGroup) || { rows: [] }).rows[0]
     // Opening for plain /link visits. Location ads and /cafe keep the opening their ad promised.
     const showStory = !isLocationAd(opts.utmContent) && opts.variant !== 'cafe'
     const moods = opts.variant === 'cafe' ? [] : buildMoods(menuItems, settings.link_mood_picks || DEFAULT_SETTINGS.link_mood_picks)
-    const reviewItem = opts.variant === 'cafe' ? null : menuItems.find(i => i.id === REVIEW.itemId && i.image_url)
+    const signatures = SIGNATURES
+        .map(s => ({ ...s, item: menuItems.find(i => i.id === s.itemId) || menuItems.find(i => i.name === s.name) }))
+        .filter(s => s.item)
 
-    // Largest image in the first mobile screen: the shop front on plain /link, else the visible set photo, else the first food card's photo.
-    // The preload carries the same srcset/sizes as the <img> so the browser fetches the file it will show.
-    const SET_FEATURE_SIZES = '(max-width: 560px) calc(100vw - 32px), 528px'
-    const fcPhoto1 = `${LINK_CARDS_BASE}${LINK_CARDS.cards[0].id}-photo.webp`
-    const storyImg = storyPhoto(settings.link_story_image || DEFAULT_SETTINGS.link_story_image)
-    const lcpImage = showStory ? storyImg : initialSet && initialSet.feature
-        ? { href: initialSet.feature, srcset: `${initialSet.featureSm} 480w, ${initialSet.feature} 720w`, sizes: SET_FEATURE_SIZES }
-        : { href: fcPhoto1, srcset: `${fcPhoto1} 720w`, sizes: '(max-width: 480px) 82vw, 380px' }
-    // With the set chooser on top, the food cards sit below the first screen and must not compete with it
-    const fcLoading = initialSet ? 'loading="lazy"' : 'fetchpriority="high" loading="eager"'
+    // The largest image of the first screen, with the same srcset/sizes as its <picture>, so it is never fetched twice.
+    // Browsers without AVIF skip the preload and take the WebP.
+    const preload = (name, widths, sizes, media) => `<link rel="preload" as="image" type="image/avif"${media ? ` media="${media}"` : ''} imagesrcset="${photoSet(name, widths)}" imagesizes="${sizes}" fetchpriority="high">`
+    const lcpPreload = showStory
+        ? preload('hero-phone', [640, 960], '100vw', '(max-width: 599.98px)') + preload('hero-table', [1024, 1600], HERO_WIDE_SIZES, HERO_WIDE)
+        : opts.variant === 'cafe' ? preload('coffee', [480, 900], '(min-width: 900px) 50vw, 100vw')
+            : signatures.length ? preload(signatures[0].photo, [480, 800, 1080], SIG_SIZES[0]) : ''
 
     // Recommended Specialties: food only (merch stays in the full menu) and no sets (they live in the chooser)
     const hiddenCategoryNames = String(settings.link_hide_categories || DEFAULT_SETTINGS.link_hide_categories)
@@ -758,25 +804,22 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .filter(i => i.is_recommended && !i.is_hausmade && !hiddenCategoryIds.has(i.category_id) && !setCategoryIds.has(i.category_id))
         .slice(0, 15)
 
-    const locationShort = escapeHtml(settings.link_location_short || DEFAULT_SETTINGS.link_location_short)
-    const locationShortHtml = phrasesHtml(settings.link_location_short || DEFAULT_SETTINGS.link_location_short, '·', ' · ')
     // "เปิดทุกวัน 11:30 - 23:30 น. (ครัวปิด 22:00 น.)" → "11:30 - 23:30 น." + "ครัวปิด 22:00 น."
     const hoursPlain = String(settings.link_hours || DEFAULT_SETTINGS.link_hours).replace('เปิดทุกวัน ', '')
     const hoursMain = escapeHtml(hoursPlain.replace(/\s*\(.*\)\s*/, '').trim())
     const hoursNote = escapeHtml((hoursPlain.match(/\(([^)]*)\)/) || [])[1] || '')
-    const directionsSub = escapeHtml(settings.link_directions_sub || DEFAULT_SETTINGS.link_directions_sub)
-    const directionsSubEn = escapeHtml(settings.link_directions_sub_en || DEFAULT_SETTINGS.link_directions_sub_en)
-    const locationShortEnHtml = phrasesHtml(settings.link_location_short_en || DEFAULT_SETTINGS.link_location_short_en, '·', ' · ')
+    // "ริมโขง · ขับรถ 2 นาที จากลานพญานาค · มีที่จอดรถ": one phrase per line in the visit section
+    const locationShortHtml = tt(...['', '_en', '_zh', '_lo'].map(l => phrasesHtml(settings[`link_location_short${l}`] || DEFAULT_SETTINGS[`link_location_short${l}`], '·', ' ')))
+    // "ขับรถ 2 นาที จากลานพญานาค": two phrases, each kept whole
+    const directionsSubHtml = tt(
+        lastPhraseHtml(settings.link_directions_sub || DEFAULT_SETTINGS.link_directions_sub),
+        phrasesHtml(settings.link_directions_sub_en || DEFAULT_SETTINGS.link_directions_sub_en, / (?=from )/, ' '),
+        lastPhraseHtml(settings.link_directions_sub_zh || DEFAULT_SETTINGS.link_directions_sub_zh),
+        lastPhraseHtml(settings.link_directions_sub_lo || DEFAULT_SETTINGS.link_directions_sub_lo))
     const locationTextEn = escapeHtml(settings.link_location_text_en || DEFAULT_SETTINGS.link_location_text_en)
     const hoursMainEn = hoursMain.replace(/\s*น\.?\s*$/, '').replace(' - ', ' – ')
-    const hoursNoteEn = hoursNote.replace(/ปิดรับออเดอร์|ครัวปิด/, 'Last order').replace(/\s*น\.?\s*$/, '')
+    const lastOrder = (hoursNote.match(/\d{1,2}[:.]\d{2}/) || [])[0] || ''
     const peopleEn = key => key === '1' ? '1 person' : `${key} people`
-    const hoursNoteZh = hoursNote.replace(/ปิดรับออเดอร์|ครัวปิด/, '最后点餐').replace(/\s*น\.?\s*$/, '')
-    const hoursNoteLo = hoursNote.replace(/ปิดรับออเดอร์|ครัวปิด/, 'ຮັບອໍເດີຮອດ').replace(/\s*น\.?\s*$/, '')
-    const directionsSubZh = escapeHtml(settings.link_directions_sub_zh || DEFAULT_SETTINGS.link_directions_sub_zh)
-    const directionsSubLo = escapeHtml(settings.link_directions_sub_lo || DEFAULT_SETTINGS.link_directions_sub_lo)
-    const locationShortZhHtml = phrasesHtml(settings.link_location_short_zh || DEFAULT_SETTINGS.link_location_short_zh, '·', ' · ')
-    const locationShortLoHtml = phrasesHtml(settings.link_location_short_lo || DEFAULT_SETTINGS.link_location_short_lo, '·', ' · ')
     const locationTextZh = escapeHtml(settings.link_location_text_zh || DEFAULT_SETTINGS.link_location_text_zh)
     const locationTextLo = escapeHtml(settings.link_location_text_lo || DEFAULT_SETTINGS.link_location_text_lo)
     // Weekly closed days: one line in the hours card, and the live status reads the same list
@@ -835,7 +878,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 <html lang="th">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     ${isCafe ? `<title>คาเฟ่ริมโขง นครพนม | ในบ้าน (In the haus) ร้านกาแฟใกล้ลานพญานาค</title>
     <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ขับรถ 2 นาทีจากลานพญานาค อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารใต้ให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
     <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ขับรถ 2 นาทีจากลานพญานาค อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
@@ -843,7 +886,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
     <link rel="apple-touch-icon" href="/apple-touch-icon-inbaan.png">
-    <meta name="theme-color" content="#41032A">
+    <meta name="theme-color" content="#F6F2E9">
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
@@ -861,9 +904,9 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <meta name="twitter:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม">
     <meta name="twitter:image" content="${OG_IMAGE_URL}">
 
-    <!-- Preconnect + LCP image preload (same srcset/sizes as the visible <img>, so it is never fetched twice) -->
-    <link rel="preconnect" href="https://wsrv.nl" crossorigin>
-    <link rel="preload" as="image" href="${lcpImage.href}" imagesrcset="${lcpImage.srcset}" imagesizes="${lcpImage.sizes}" fetchpriority="high">
+    <!-- LCP image first; wsrv.nl serves the photos further down -->
+    ${lcpPreload}
+    <link rel="preconnect" href="https://wsrv.nl">
     <meta name="rendered-at" content="${Date.now()}">
 
     <!-- Agentic Resource Discovery (ARD / WebMCP) for AI Agents -->
@@ -878,6 +921,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <script>
         // Language: ?lang=th|en|zh|lo, else the visitor's saved choice, else a phone whose first
         // language is Chinese or Lao, else Thai. Set before paint so nothing flashes.
+        document.documentElement.classList.add('js');
         var HAUS_LANGS = { th: 'th', en: 'en', zh: 'zh-Hans', lo: 'lo' };
         function loadLaoFont() {
             if (document.getElementById('font-lao')) return;
@@ -900,512 +944,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             } catch (e) {}
         })();
     </script>
-    <style>
-        /* Hallmark · macrostructure: Catalogue · tone: Thai twist modern · anchor hue: 348 plum
-         * theme: brand v2 (.agents/AGENTS.md) · cream #F6F2EA · plum #41032A · lime #D0E020 (one primary action) · SOV_monomon / IBM Plex Sans Thai / DM Mono
-         * axes: light / grotesk-sans / warm · nav: tabular tab strip · footer: Ft4 dense colophon · sticky: C4 tabular bar · enrichment: none
-         * tasteskill pass (--keep palette,type): blocks separated by tone + 8px ground gaps; first-time set chooser is the one dark field with a large starter photo
-         * Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
-        :root {
-            /* Brand v2 "Thai twist modern" (.agents/AGENTS.md): OKLCH converted from the brand hex */
-            --brand-plum: oklch(25.18% 0.1001 348.33);      /* #41032A */
-            --brand-plum-2: oklch(33.03% 0.0965 348.04);    /* #571C3E */
-            --brand-plum-3: oklch(41.92% 0.0851 347.97);    /* #6E3855 */
-            --on-plum-2: oklch(79.98% 0.0348 349.28);       /* #D0B5C1 */
-            /* Primary action: charcoal with cream text (lime retired 2026-11-17: too loud) */
-            --action-primary: oklch(21.78% 0 0);            /* #1A1A1A */
-            --action-primary-hover: oklch(26.96% 0.0069 345.80); /* #292527 */
-            --on-action: oklch(96.20% 0.0115 84.58);        /* #F6F2EA, 15.59:1 */
-            --charcoal: oklch(21.78% 0 0);                  /* #1A1A1A */
-            --cream: oklch(96.20% 0.0115 84.58);            /* #F6F2EA */
-            --error-red: oklch(50.03% 0.1821 29.51);        /* #B42318, errors only */
-
-            /* Existing names mapped onto the brand (class names unchanged) */
-            --color-paper: var(--cream);
-            --color-paper-2: oklch(92.60% 0.0095 352.37);   /* #ECE4E7 */
-            --color-paper-3: oklch(89.47% 0.0128 345.51);   /* #E3D9DE */
-            --color-rule: oklch(85.05% 0.0113 348.48);      /* #D4CBCF */
-            --color-neutral: oklch(48.01% 0.0120 345.78);   /* #635B5F, 5.27:1 on paper-2 */
-            --color-label: var(--color-neutral);
-            --color-muted: oklch(41.84% 0.0124 345.90);     /* #524A4E */
-            --color-ink: var(--charcoal);
-            --color-ink-2: oklch(26.96% 0.0069 345.80);     /* #292527 */
-            --color-ink-3: oklch(33.10% 0.0078 351.28);     /* #393436 */
-            --color-on-ink-2: var(--on-plum-2);
-            /* First-time set block: plum field */
-            --color-field: var(--brand-plum);
-            --color-field-2: var(--brand-plum-2);
-            --color-field-3: var(--brand-plum-3);
-            /* Terracotta was never an error here (set tag, spice): it becomes plum. Red is for errors only. */
-            --color-accent: var(--brand-plum);
-            --color-accent-light: var(--on-plum-2);
-            /* Status green (open dot, "not spicy") stays a status colour */
-            --color-accent-2: oklch(45% 0.08 140);
-            --color-accent-2-light: oklch(80% 0.10 140);
-            --color-accent-2-wash: oklch(95% 0.025 140);
-            --color-focus: var(--brand-plum);
-            /* Primary action */
-            --color-signal: var(--action-primary);
-            --color-signal-2: var(--action-primary-hover);
-            /* LINE buttons are secondary actions: plum like the others (owner, 2026-11-17), cream text 14.79:1 */
-            --color-line: var(--brand-plum);
-            --color-line-2: var(--brand-plum-2);
-            --color-scrim: oklch(16% 0.02 348 / 0.9);
-            --color-scrim-soft: oklch(16% 0.02 348 / 0);
-
-            --font-display: "SOV_monomon", "IBM Plex Sans Thai", -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif;
-            --font-body: "IBM Plex Sans Thai", -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif;
-            --font-mono: "DM Mono", "IBM Plex Sans Thai", ui-monospace, Menlo, Consolas, monospace;
-
-            --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
-            --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
-
-            /* Type scale (AGENTS.md §4): body (md) is 16px; sm is for secondary lines, xs only for labels */
-            --text-xs: 12px; --text-sm: 14px; --text-md: 16px; --text-lg: 18px; --text-xl: 20px; --text-2xl: 24px;
-
-            --radius: 2px;
-            --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-            --dur: 160ms;
-            --bar-h: 60px;
-            --z-sticky: 30; --z-bar: 50; --z-modal: 100;
-        }
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        html, body { overflow-x: clip; }
-        html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--color-paper-2); }
-        body { font-family: var(--font-body); font-size: var(--text-md); background: var(--color-paper-2); color: var(--color-ink); line-height: 1.55; -webkit-font-smoothing: antialiased; }
-        a { color: inherit; text-decoration: none; }
-        button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
-        img { display: block; max-width: 100%; height: auto; }
-        a, button, summary { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-        a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-        /* On plum surfaces a plum ring would vanish: cream there (14.79:1 on plum) */
-        :is(.marquee, .loc-hero, .sets, .row-link.ink, .full-menu-btn, .loc-map-btn) :focus-visible, :is(.row-link.ink, .full-menu-btn, .loc-map-btn):focus-visible { outline-color: var(--color-paper); }
-        .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-        .arrow { font-family: var(--font-mono); }
-        .nb { white-space: nowrap; }
-        @media (max-width: 380px) { :root { --bar-h: 68px; } }
-        .fact-val.flow { display: block; }
-        .fact-note { font-size: var(--text-xs); color: var(--color-muted); line-height: 1.4; }
-
-        /* Page frame */
-        /* Blocks are paper slips on a darker ground: an 8px gap of ground between blocks, never a hairline */
-        .container { width: 100%; max-width: 560px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
-        /* One continuous sheet: blocks are divided by hairlines only, no ground gaps between them */
-        html { scroll-behavior: smooth; }
-        .container { background: var(--color-paper); }
-        @media (min-width: 561px) { .container { border-left: 1px solid var(--color-rule); border-right: 1px solid var(--color-rule); } }
-        .masthead, .facts, .tags-wrap, footer, :where(#sec-menu, #sec-vibe, #sec-connect) > * { background-color: var(--color-paper); }
-        .facts, .quick-grid, .tags-wrap, footer { border-top: 1px solid var(--color-rule); }
-        .row-link.slip { border-top: 1px solid var(--color-rule); }
-        :where(#sec-menu, #sec-vibe, #sec-connect) { scroll-margin-top: 48px; }
-        :where(#sec-vibe, #sec-connect) > .section-header:first-child { border-top: 1px solid var(--color-ink); }
-        /* Identity band: the full line stays readable (wraps between phrases instead of being cut off with an ellipsis) */
-        html[lang="th"] :is(.l-en, .l-zh, .l-lo):not(.l-th),
-        html[lang="en"] :is(.l-th, .l-zh, .l-lo):not(.l-en),
-        html[lang="zh-Hans"] :is(.l-th, .l-en, .l-lo):not(.l-zh),
-        html[lang="lo"] :is(.l-th, .l-en, .l-zh):not(.l-lo) { display: none !important; }
-        /* Lao has no glyphs in IBM Plex Sans Thai; Noto Sans Lao loads only when Lao is chosen */
-        html[lang="lo"] { --font-display: "IBM Plex Sans Thai", "Noto Sans Lao", -apple-system, "Segoe UI", sans-serif; --font-body: "IBM Plex Sans Thai", "Noto Sans Lao", -apple-system, "Segoe UI", sans-serif; }
-        html[lang="zh-Hans"] { --font-display: "IBM Plex Sans Thai", -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif; --font-body: "IBM Plex Sans Thai", -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif; }
-        /* Each USP phrase is its own line, so no separator is ever left dangling on a line of its own */
-        .marquee .nb { display: block; white-space: normal; }
-        .marquee { display: flex; align-items: center; gap: var(--space-3); background: var(--brand-plum); color: var(--color-paper); border-bottom: 1px solid var(--color-ink); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); font-size: var(--text-sm); font-weight: 600; line-height: 1.5; }
-        .marquee-text { flex: 1; min-width: 0; text-align: center; text-wrap: balance; }
-        /* Language cells: each language named in its own script, so a visitor who can't read Thai still finds theirs */
-        .lang-row { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--color-ink); background: var(--color-paper); }
-        .lang-cell { min-height: 48px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); font-weight: 600; line-height: 1.5; text-align: center; color: var(--color-muted); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
-        .lang-cell + .lang-cell { border-left: 1px solid var(--color-rule); }
-        .lang-cell:hover { color: var(--color-ink); }
-        /* Active language: a tab mark (plum text + 3px plum underline) on the cream row. A plum-filled cell joined the
-           plum banner above and read as a bite out of the row. */
-        html[lang="th"] .lang-cell[data-lang="th"], html[lang="en"] .lang-cell[data-lang="en"], html[lang="zh-Hans"] .lang-cell[data-lang="zh"], html[lang="lo"] .lang-cell[data-lang="lo"] { background: var(--color-paper); color: var(--brand-plum); box-shadow: inset 0 -3px 0 var(--brand-plum); }
-        /* Masthead: brand cell | live status cell */
-        .masthead { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-        .brand { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); min-width: 0; }
-        .logo-box { width: 48px; height: 48px; flex-shrink: 0; border: 1px solid var(--color-ink); object-fit: contain; background: var(--brand-plum); }
-        .shop-name { display: flex; flex-direction: column; min-width: 0; }
-        .shop-title { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; line-height: 1.3; letter-spacing: 0.01em; white-space: nowrap; }
-        .shop-sub { font-size: var(--text-sm); font-weight: 400; line-height: 1.5; color: var(--color-muted); }
-        .status-cell { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-3) var(--space-4); border-left: 1px solid var(--color-rule); min-width: 0; }
-        @media (max-width: 359px) { .brand { padding: var(--space-3); } .status-cell { padding: var(--space-3); } }
-
-        /* Status / hours / location cells */
-        .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .fact { padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-        .fact + .fact { border-left: 1px solid var(--color-rule); }
-        .fact.full { grid-column: span 2; border-left: none; border-top: 1px solid var(--color-rule); }
-        .fact.wide { grid-column: span 2; }
-        .fact-label { font-size: var(--text-xs); color: var(--color-label); }
-        .fact-val { font-size: var(--text-md); font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: var(--space-2); }
-        .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-accent-2); }
-        .dot.closed { background: var(--color-neutral); }
-        .kitchen-note { font-size: var(--text-xs); font-weight: 600; color: var(--color-ink); line-height: 1.4; }
-        .loc-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-        .loc-map-btn { flex-shrink: 0; min-height: 48px; padding: var(--space-2) var(--space-4); background: var(--brand-plum); color: var(--color-paper); font-size: var(--text-sm); font-weight: 600; border-radius: var(--radius); display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; transition: background-color var(--dur) var(--ease-out); }
-        .loc-map-btn:hover { background: var(--brand-plum-2); }
-        .loc-more summary { padding: var(--space-3) var(--space-4) var(--space-3) 0; font-size: var(--text-md); line-height: 24px; color: var(--color-muted); cursor: pointer; width: fit-content; }
-        .loc-more p { font-size: var(--text-sm); color: var(--color-muted); margin-top: var(--space-1); line-height: 1.6; }
-
-        /* Location-first banner (utm_content = location / map / naga) */
-        .loc-hero { background: var(--brand-plum); color: var(--color-paper); padding: var(--space-4); border-bottom: 1px solid var(--color-ink); display: flex; flex-direction: column; gap: var(--space-2); }
-        .loc-hero[hidden] { display: none; }
-        .loc-hero-title { font-family: var(--font-display); font-size: var(--text-2xl); font-weight: 700; line-height: 1.3; }
-        .loc-hero-sub { font-size: var(--text-sm); font-weight: 500; }
-        .loc-hero-btn { margin-top: var(--space-1); min-height: 48px; display: flex; align-items: center; justify-content: center; gap: var(--space-2); background: var(--action-primary); color: var(--on-action); font-size: var(--text-lg); font-weight: 600; border-radius: var(--radius); }
-
-        /* First-time set chooser: the page's one dark field, so the first decision is read first.
-         * Inside it the starter set is a light card with a large photo; the other sets are dark tiles. */
-        /* Opening line: the shop talking. The first half is there from the first paint; the reply comes after a breath,
-           one spoken chunk at a time, the last one a touch later because that is where the voice lands. Plays once.
-           Pure CSS on opacity/transform; the space is reserved, so nothing below moves. */
-        /* The line sits on the photo, below the shop sign (the sign ends at half the page width). Height: 4:5, less when the
-           bottom bar would cover the line, never so little that the line climbs onto the sign. */
-        .story { position: relative; overflow: hidden; background: var(--brand-plum); color: var(--color-paper); height: min(125vw, 600px, 100svh - 260px); min-height: calc(min(50vw, 280px) + 216px); }
-        .story-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-        .story-body { position: absolute; inset: auto 0 0 0; padding: 72px var(--space-4) var(--space-5); text-align: center; background: linear-gradient(to top, oklch(25.18% 0.1001 348.33 / 0.94), oklch(25.18% 0.1001 348.33 / 0.82) 70%, oklch(25.18% 0.1001 348.33 / 0)); }
-        .story-line { font-family: var(--font-display); font-size: 44px; font-weight: 700; line-height: 1.35; }
-        /* Tighter than the 1.5 Thai rule: one short fixed line with no lower vowels, and the two halves are one sentence (owner 2026-12-25) */
-        .story-line .l-th { line-height: 1.08; }
-        .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 40px; }
-        .story-line .l-en:not(.l-th) { font-size: 32px; }
-        .story-say, .story-reply { display: block; }
-        .story-w { display: inline-block; }
-        .story-sub { margin-top: var(--space-2); font-size: var(--text-md); }
-        @media (max-width: 359px) { .story-line { font-size: 36px; } .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 32px; } .story-line .l-en:not(.l-th) { font-size: 28px; } .story-sub .nb { display: inline-block; white-space: normal; } }
-        /* Short screens (small phones, in-app browsers): keep both halves of the line above the bottom bar */
-        @media (max-height: 640px) { .story { min-height: calc(min(50vw, 280px) + 186px); } .story-body { padding-bottom: var(--space-4); } .story-line { font-size: 36px; } .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 34px; } }
-        @media (prefers-reduced-motion: no-preference) {
-            .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--w) * 170ms); }
-            .story-w:last-child { animation-delay: calc(680ms + var(--w) * 170ms); }
-        }
-        @keyframes story-say { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
-        /* Mood doors: four photos, one question. The picked door's dishes show below; all lists share one grid cell,
-           so switching never changes the height. */
-        .moods { background: var(--color-paper); }
-        .moods-title { padding: var(--space-6) var(--space-4) var(--space-4); font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1.4; }
-        .mood-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--color-rule); border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); }
-        .mood { display: flex; flex-direction: column; text-align: left; background: var(--color-paper); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
-        .mood img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-paper-3); }
-        .mood-text { padding: var(--space-3); }
-        .mood-name { display: block; font-size: var(--text-lg); font-weight: 700; line-height: 1.5; }
-        .mood-sub { display: block; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted); }
-        .mood[aria-selected="true"] { background: var(--brand-plum); color: var(--color-paper); }
-        .mood[aria-selected="true"] .mood-sub { color: var(--on-plum-2); }
-        .mood:focus-visible { outline-offset: -4px; }
-        .mood[aria-selected="true"]:focus-visible { outline-color: var(--color-paper); }
-        .mood-lists { display: grid; }
-        .mood-list { grid-area: 1 / 1; visibility: hidden; opacity: 0; }
-        .mood-list[data-on] { visibility: visible; opacity: 1; transition: opacity var(--dur) var(--ease-out); }
-
-        /* A guest's words with the dish they are about */
-        .said { background: var(--color-paper); }
-        .said-photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-paper-3); }
-        .said-body { padding: var(--space-5) var(--space-4) var(--space-6); }
-        .said-text { font-family: var(--font-display); font-size: 26px; line-height: 1.5; }
-        .said-by { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-4); margin-top: var(--space-1); font-size: var(--text-sm); color: var(--color-muted); }
-        .said-more { display: inline-flex; align-items: center; min-height: 48px; font-size: var(--text-md); font-weight: 600; color: var(--color-ink); text-decoration: underline; text-underline-offset: 4px; }
-        .said-dish { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--color-rule); font-weight: 600; }
-
-        .sets { background: var(--color-field); color: var(--color-paper); padding-bottom: var(--space-2); }
-        .sets-head { padding: var(--space-6) var(--space-4) var(--space-5); }
-        /* Wide screens: a typographic mark fills the empty right column of the set block head, on the same grid
-           (24px gutter, top aligned with the headline). Phones keep the headline full width, no mark. */
-        .sets-mark { display: none; }
-        @media (min-width: 540px) {
-            .sets-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-6); align-items: start; }
-            .sets-head > :not(.sets-mark) { grid-column: 1; justify-self: start; }
-            /* Two rows on the headline's own line grid (SOV_monomon 36px, line-height 1.3), so THAI sits on the
-               baseline of "เพิ่งมาครั้งแรก?" and รสใต้ on the baseline of "เลือกชุดตามจำนวนคน". */
-            .sets-mark { display: block; grid-column: 2; grid-row: 1; text-align: right; font-family: var(--font-display); font-size: 36px; line-height: 1.3; }
-            .sets-mark-row { display: block; }
-            .sets-mark-en { display: inline-block; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; line-height: 1; letter-spacing: 0.2em; color: var(--on-plum-2); padding: var(--space-1) calc(var(--space-3) - 0.2em) var(--space-1) var(--space-3); border: 1.5px solid currentColor; border-radius: 999px; }
-            .sets-mark-th { color: var(--color-paper); }
-        }
-        .sets-title { text-wrap: balance; font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
-        .sets-walkin { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); font-size: var(--text-md); font-weight: 500; color: var(--color-on-ink-2); }
-        .sets-menu-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 48px; margin-top: var(--space-1); font-size: var(--text-md); font-weight: 600; color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 4px; transition: text-decoration-color var(--dur) var(--ease-out); }
-        .sets-menu-link:hover { text-decoration-color: var(--color-paper); }
-        .sets-walkin::before { content: ""; width: 8px; height: 8px; background: var(--color-accent-2-light); flex-shrink: 0; }
-        /* Set chooser (owner 2026-11-24, after the MotionBlurLinkIndex reference): the party sizes as an index list, then a
-           fixed photo stage showing the chosen set, then that group's sets as rows. Stage and details never change height when switching. */
-        .set-stage { position: relative; margin: var(--space-3) var(--space-4) 0; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--radius); background: var(--color-paper-3); isolation: isolate; }
-        .set-stage-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; opacity: 0; visibility: hidden; }
-        .set-stage-img[data-on] { opacity: 1; visibility: visible; }
-        .set-stage-empty { background: var(--color-paper-3); cursor: default; }
-        .set-stage-count { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 2; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); line-height: 1.4; letter-spacing: 0.06em; color: var(--cream); background: var(--brand-plum); border-radius: var(--radius); pointer-events: none; }
-        .set-tabs { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--space-1) var(--space-4) 0; }
-        .set-tab { position: relative; z-index: 1; min-height: 48px; padding: var(--space-1) var(--space-3); display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px; align-items: center; column-gap: var(--space-3); text-align: left; line-height: 1.3; background: transparent; color: var(--color-on-ink-2); border-radius: var(--radius); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
-        .set-tab:hover { background: var(--color-field-2); color: var(--color-paper); }
-        .set-tab-n { font-size: var(--text-xs); letter-spacing: 0.06em; }
-        .set-tab-label { font-size: var(--text-lg); font-weight: 700; white-space: nowrap; color: var(--color-paper); }
-        .set-tab-count { font-size: var(--text-sm); white-space: nowrap; }
-        .set-tab-arrow { justify-self: end; opacity: 0.55; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
-        @media (hover: hover) and (pointer: fine) { .set-tab:hover .set-tab-arrow { transform: translateX(3px); opacity: 1; } }
-        .set-tab[aria-selected="true"] { background: var(--color-paper); color: var(--color-ink); }
-        .set-tab[aria-selected="true"] .set-tab-label { color: var(--color-ink); }
-        .set-tab[aria-selected="true"] .set-tab-arrow { opacity: 1; }
-        /* Sliding selected row: added by JS on the first animated switch; until then the selected row itself is cream */
-        .set-tab-ind { position: absolute; top: 0; left: 0; z-index: 0; background: var(--color-paper); border-radius: var(--radius); pointer-events: none; }
-        .set-tabs.has-ind .set-tab[aria-selected="true"] { background: transparent; }
-        /* Only the shown group takes up height, so the buttons sit right under its last set */
-        .set-details { position: relative; overflow: clip; overflow-clip-margin: 4px; }
-        .set-panel { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4) 0; visibility: hidden; opacity: 0; }
-        .set-panel[data-on] { position: relative; visibility: visible; opacity: 1; }
-        .set-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; padding: var(--space-3); background: var(--color-field-2); border-radius: var(--radius); }
-        .set-row > .set-thumb, .set-row > .set-thumb-empty { grid-row: span 2; }
-        .set-row-body { grid-column: 2 / -1; margin-top: calc(var(--space-1) * -1); }
-        .set-thumb { width: 64px; height: 64px; object-fit: cover; background: var(--color-field-3); }
-        .set-thumb-empty { width: 64px; height: 64px; background: var(--color-field-3); }
-        .set-name { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); font-size: var(--text-lg); font-weight: 700; line-height: 1.4; }
-        .set-row .set-tag { margin-left: 0; background: var(--color-paper); color: var(--brand-plum); }
-        .set-tag { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; line-height: 22px; vertical-align: 2px; color: var(--color-paper); background: var(--color-accent); border-radius: var(--radius); white-space: nowrap; }
-        .set-dishes { font-size: var(--text-sm); color: var(--color-on-ink-2); line-height: 1.6; margin-top: var(--space-1); }
-        .set-price { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
-        .set-price .num { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; }
-        .set-pp { font-size: var(--text-xs); color: var(--color-on-ink-2); white-space: nowrap; }
-        .set-ctas { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 2px; padding: var(--space-4) var(--space-4) 0; }
-        .set-btn { min-height: 52px; display: flex; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--text-lg); font-weight: 700; white-space: nowrap; border-radius: var(--radius); background: var(--color-field-2); color: var(--color-paper); transition: background-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
-        .set-btn:hover { background: var(--color-field-3); }
-        .set-btn:active { transform: scale(0.98); }
-        .set-btn.primary { background: var(--color-signal); color: var(--on-action); }
-        .set-btn.primary:hover { background: var(--color-signal-2); }
-        .set-more { padding: var(--space-3) var(--space-4) var(--space-2); font-size: var(--text-md); color: var(--color-on-ink-2); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 var(--space-4); }
-        .set-more a { display: inline-flex; align-items: center; min-height: 48px; color: var(--color-paper); font-weight: 600; text-decoration: underline; text-decoration-color: var(--color-field-3); text-underline-offset: 3px; white-space: nowrap; transition: text-decoration-color var(--dur) var(--ease-out); }
-        .set-more a:hover { text-decoration-color: var(--color-paper); }
-        @media (min-width: 480px) { .sets-title { font-size: 36px; } }
-        /* Heat meter: three cells + label (light variants on the dark tiles) */
-        .heat { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--text-xs); font-weight: 600; line-height: 1; color: var(--color-accent); white-space: nowrap; }
-        .heat-cells { display: inline-flex; gap: 2px; }
-        .heat-cells i { width: 10px; height: 6px; border: 1px solid currentColor; }
-        .heat-cells i.on { background: currentColor; }
-        .heat.h0 { color: var(--color-accent-2); }
-        .set-row .heat { color: var(--color-accent-light); }
-        .set-row .heat.h0 { color: var(--color-accent-2-light); }
-        /* Each set is a row; the chosen one is cream like the chosen party size, and its photo is on the stage */
-        .set-row { cursor: pointer; transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
-        .set-row:hover { background: var(--color-field-3); }
-        .set-row:active { transform: scale(0.99); transition-duration: 90ms; }
-        .set-row:focus-visible { outline: 2px solid var(--color-paper); outline-offset: 2px; }
-        .set-row .set-name { color: var(--color-paper); }
-        .set-row .set-thumb { cursor: pointer; }
-        .set-row[aria-pressed="true"] { background: var(--color-paper); color: var(--color-ink); cursor: default; }
-        .set-row[aria-pressed="true"] .set-name { color: var(--color-ink); }
-        .set-row[aria-pressed="true"] .set-dishes { color: var(--color-ink-2); }
-        .set-row[aria-pressed="true"] .set-pp { color: var(--color-muted); }
-        .set-row[aria-pressed="true"] .set-tag { background: var(--color-accent); color: var(--color-paper); }
-        .set-row[aria-pressed="true"] .heat { color: var(--color-accent); }
-        .set-row[aria-pressed="true"] .heat.h0 { color: var(--color-accent-2); }
-
-        /* Link rows (customer photos, booklet, connect) */
-        .row-link { min-height: 52px; padding: var(--space-3) var(--space-4); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); border-bottom: 1px solid var(--color-rule); background: var(--color-paper); font-size: var(--text-md); font-weight: 600; transition: background-color var(--dur) var(--ease-out); }
-        .row-link:hover { background: var(--color-paper-2); }
-        .row-link .row-sub { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--color-muted); margin-top: 2px; }
-        .row-link .arrow { color: var(--color-muted); }
-        .row-link.ink { background: var(--brand-plum); color: var(--color-paper); }
-        .row-link.ink:hover { background: var(--brand-plum-2); }
-        .row-link.ink .arrow, .row-link.ink .row-sub { color: var(--on-plum-2); }
-        .row-link.line { background: var(--color-line); color: var(--color-paper); }
-        .row-link.line:hover { background: var(--color-line-2); }
-        .row-link.line .arrow, .row-link.line .row-sub { color: var(--color-paper); }
-        .row-link.as-button { width: 100%; text-align: left; }
-        .row-thumb { width: 44px; height: 44px; object-fit: cover; border: 1px solid var(--color-rule); flex-shrink: 0; }
-        .row-main { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-
-        /* Quick actions fallback (no sets configured) */
-        .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--color-paper); }
-        .quick-btn { padding: var(--space-4); display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); font-size: var(--text-lg); font-weight: 600; transition: background-color var(--dur) var(--ease-out); }
-        .quick-btn + .quick-btn { border-left: 1px solid var(--color-rule); }
-        .quick-btn:hover { background: var(--color-paper-2); }
-
-        /* Tab strip */
-        /* Section index: sticky, follows the scroll (one page, no hidden panels) */
-        .tab-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); background: var(--color-paper); position: sticky; top: 0; z-index: var(--z-sticky); }
-        .tab-btn { min-height: 48px; padding: var(--space-3) var(--space-2); font-size: var(--text-md); font-weight: 600; text-align: center; color: var(--color-muted); box-shadow: inset 0 0 0 var(--color-ink); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
-        .tab-btn + .tab-btn { border-left: 1px solid var(--color-rule); }
-        .tab-btn:hover { background: var(--color-paper-2); }
-        .tab-btn.active { color: var(--color-ink); }
-        /* One marker slides between the three equal cells (--tab-i is set by markSection) */
-        .tab-bar::after { content: ''; position: absolute; left: 0; bottom: 0; width: calc(100% / 3); height: 3px; background: var(--color-ink); transform: translateX(calc(var(--tab-i, 0) * 100%)); transition: transform 180ms var(--ease-out); pointer-events: none; }
-
-        /* Section heads */
-        .section-header { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); padding: var(--space-6) var(--space-4) var(--space-3); border-bottom: 1px solid var(--color-rule); }
-        .section-header.sub { padding: var(--space-4) var(--space-4) var(--space-2); background: var(--color-paper-2); }
-        .section-title { font-family: var(--font-display); font-size: var(--text-2xl); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
-        /* Category index for the full menu: sticks under the section strip, scrolls sideways */
-        .cat-index { position: sticky; top: 49px; z-index: calc(var(--z-sticky) - 1); display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; padding: var(--space-2) var(--space-4); background: var(--color-paper); border-bottom: 1px solid var(--color-rule); }
-        .cat-index::-webkit-scrollbar { display: none; }
-        .cat-chip { flex-shrink: 0; min-height: 48px; padding: 0 var(--space-4); border: 1px solid var(--color-rule); border-radius: var(--radius); font-size: var(--text-md); font-weight: 600; white-space: nowrap; transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
-        .cat-chip:hover { border-color: var(--color-ink); }
-        .cat-chip[aria-current="true"] { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
-        .cat-chip:active { transform: scale(0.96); }
-        #full-menu-content .section-header.sub { scroll-margin-top: 116px; }
-        .section-header.sub .section-title { font-size: var(--text-xl); }
-        .section-meta { font-size: var(--text-xs); color: var(--color-label); white-space: nowrap; }
-
-        /* Food cards (owner 2026-11-24): photo, the taste word behind the dish, the dish cut-out in front.
-           Native scroll-snap strip; the next card peeks so people know to swipe. Positions are % of the 1080x1446 card. */
-        .fc { border-bottom: 1px solid var(--color-rule); padding: var(--space-4) 0; }
-        .fc-strip { display: flex; gap: var(--space-2); overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 var(--space-4); scroll-padding: 0 var(--space-4); scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
-        .fc-strip::-webkit-scrollbar { display: none; }
-        .fc-card { position: relative; flex: 0 0 82%; max-width: 380px; aspect-ratio: 1080 / 1446; margin: 0; overflow: hidden; scroll-snap-align: start; background: var(--charcoal-2); contain: layout paint; }
-        .fc-scene { position: absolute; inset: 0; }
-        .fc-scene img, .fc-word, .fc-word img, .fc-logo { position: absolute; display: block; max-width: none; }
-        .fc-photo, .fc-dish { left: 0; width: 100%; height: auto; }
-        .fc-word { left: 0; top: 0; width: 100%; overflow: hidden; }
-        .fc-cap { position: absolute; margin: 0; max-width: 62%; color: var(--cream); font-size: var(--text-md); font-weight: 500; line-height: 1.35; text-shadow: 0 1px 8px oklch(21.78% 0 0 / 0.45); }
-        .fc-nb { white-space: nowrap; }
-        .fc-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-        /* Food card arrows: mouse screens only (phones swipe); text arrows, no icons */
-        .fc-meta-fine, .fc-nav-btns { display: none; }
-        @media (hover: hover) and (pointer: fine) {
-            .fc-meta-touch { display: none; }
-            .fc-meta-fine { display: inline; }
-            .fc-head { align-items: center; padding-top: var(--space-4); padding-bottom: var(--space-2); }
-            .fc-nav { display: flex; align-items: center; gap: var(--space-3); }
-            .fc-nav-btns { display: flex; }
-            .fc-nav-btns button { width: 48px; height: 48px; border: 1px solid var(--color-rule); background: transparent; color: var(--color-ink); font-family: var(--font-mono); font-size: var(--text-lg); cursor: pointer; transition: background-color var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
-            .fc-nav-btns button + button { margin-left: -1px; }
-            .fc-nav-btns button:hover:not(:disabled) { background: var(--color-paper-2); }
-            .fc-nav-btns button:disabled { opacity: 0.35; cursor: default; }
-        }
-        .fc-strip:focus-visible { outline: 2px solid var(--brand-plum); outline-offset: -2px; }
-
-        /* Menu rows */
-        .item-row { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-rule); }
-        .item-row.zoomable { cursor: zoom-in; }
-        .item-info { flex: 1; min-width: 0; }
-        .item-name { font-size: var(--text-md); font-weight: 600; line-height: 1.45; }
-        .item-name-th { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--color-label); }
-        .item-desc { font-size: var(--text-sm); color: var(--color-muted); margin-top: 2px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-        .modifier-tag { display: inline-block; font-size: var(--text-xs); font-weight: 600; padding: 0 var(--space-2); border: 1px solid var(--color-rule); border-radius: var(--radius); background: var(--color-paper-2); margin-bottom: 2px; }
-        .item-price { font-size: var(--text-md); font-weight: 600; margin-top: var(--space-1); }
-        .item-row .heat { margin-top: var(--space-1); }
-        .item-thumb { width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--color-rule); flex-shrink: 0; background: var(--color-paper-2); }
-        /* Full menu: the main way into all dishes, so a full-width ink block rather than a quiet row */
-        .full-menu-btn { width: 100%; min-height: 64px; padding: var(--space-4); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); text-align: left; font-size: var(--text-lg); font-weight: 700; line-height: 1.35; background: var(--brand-plum); color: var(--color-paper); transition: background-color var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
-        .full-menu-btn:hover { background: var(--brand-plum-2); }
-        .full-menu-btn:active { transform: scale(0.99); }
-        .full-menu-sub { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--color-on-ink-2); margin-top: 2px; }
-        .full-menu-btn .arrow { font-size: var(--text-xl); color: var(--color-paper); }
-        .full-menu-btn.open { background: var(--color-paper-2); color: var(--color-ink); border-bottom: 1px solid var(--color-rule); }
-        .full-menu-btn.open .arrow { color: var(--color-ink); }
-        .full-menu-btn.open .full-menu-sub { display: none; }
-        .full-menu-status { padding: var(--space-4); font-size: var(--text-sm); color: var(--color-muted); }
-        .full-menu-retry { min-height: 44px; margin-left: var(--space-2); padding: 0 var(--space-3); font-weight: 600; color: var(--color-ink); border: 1px solid var(--color-ink); border-radius: var(--radius); }
-
-        /* Opening hours: large figures + live state, readable at a glance */
-        .hours-fact { gap: var(--space-1); padding-top: var(--space-4); padding-bottom: var(--space-4); }
-        .hours-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--space-3); row-gap: var(--space-1); }
-        .hours-main { font-size: 28px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-        .hours-note { font-size: var(--text-md); font-weight: 600; color: var(--color-ink); line-height: 1.4; }
-        /* Last order under the opening time, weekly closed day under the closing time; they stack when the card is narrow */
-        .hours-notes { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--space-4); row-gap: 2px; }
-        .hours-closed { line-height: 1.5; color: var(--brand-plum); }
-        .hours-state { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: 600; white-space: nowrap; }
-        .hours-state::before { content: ""; width: 8px; height: 8px; background: var(--color-accent-2); }
-        .hours-state.closed { color: var(--color-muted); }
-        .hours-state.closed::before { background: var(--color-neutral); }
-        /* Live countdown: each digit is a 0-9 strip that slides, no library, no layout shift */
-        /* Open time · timeline · close time. The line between them is the day: ink up to now, accent tick at last order */
-        .hours-grid { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; column-gap: var(--space-3); row-gap: var(--space-1); align-items: center; margin-top: var(--space-2); }
-        .hg-label { font-size: var(--text-sm); font-weight: 600; color: var(--color-muted); line-height: 1.4; }
-        .hg-label.hg-end { grid-column: 3; }
-        .hg-end { text-align: right; }
-        .hg-time { font-size: clamp(36px, 10.5vw, 52px); font-weight: 700; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--color-ink); }
-        .hours-line { position: relative; height: 14px; }
-        .hours-line::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--color-rule); }
-        .hl-fill { position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--color-ink); transform-origin: left center; transform: scaleX(var(--p, 0)); transition: transform 180ms var(--ease-out); }
-        .hl-last { position: absolute; top: 3px; left: calc(var(--l, 0) * 100%); width: 2px; height: 8px; margin-left: -1px; background: var(--color-muted); }
-        .hl-now { position: absolute; inset: 0; transform: translateX(calc(var(--p, 0) * 100%)); transition: transform 180ms var(--ease-out); opacity: 0; }
-        .hl-now > span { position: absolute; left: -1px; top: 0; width: 2px; height: 14px; background: var(--color-ink); }
-        .hours-line.live .hl-now { opacity: 1; }
-        .hours-line.closed .hl-fill, .hours-line.closed .hl-now { opacity: 0; }
-        .hours-count { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--space-2); margin-top: var(--space-2); font-size: var(--text-md); color: var(--color-muted); line-height: 1.4; }
-        .hc-time { display: inline-flex; align-items: flex-end; font-size: 22px; font-weight: 700; color: var(--color-ink); font-variant-numeric: tabular-nums; line-height: 1; letter-spacing: -0.01em; }
-        .hc-d { display: inline-block; height: 1em; overflow: hidden; }
-        .hc-strip { display: flex; flex-direction: column; transition: transform 180ms var(--ease-out); }
-        .hc-strip > span { display: block; height: 1em; line-height: 1; text-align: center; }
-        .hc-sep { padding: 0 1px; transform: translateY(-0.04em); }
-        .hours-count[hidden] { display: none; }
-        .hc-unit { font-size: var(--text-md); font-weight: 600; color: var(--color-ink); }
-        .hc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-        /* Galleries */
-        .gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--color-rule); }
-        .gallery-item { aspect-ratio: 1 / 1; overflow: hidden; position: relative; cursor: zoom-in; background: var(--color-paper-2); border-bottom: 1px solid var(--color-rule); }
-        .gallery-item:nth-child(2n) { border-left: 1px solid var(--color-rule); }
-        .gallery-item img { width: 100%; height: 100%; object-fit: cover; }
-        .gallery-caption { position: absolute; inset: auto 0 0 0; padding: var(--space-2) var(--space-3); background: oklch(14% 0.010 28 / 0.78); color: var(--color-paper); font-size: var(--text-xs); line-height: 1.45; pointer-events: none; }
-        .gallery-caption .caption-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-
-        /* Tags + footer (Ft4 dense colophon) */
-        .tags-wrap { padding: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-2); border-bottom: 1px solid var(--color-rule); }
-        .tag-pill { padding: 2px var(--space-2); font-size: var(--text-xs); color: var(--color-muted); border: 1px solid var(--color-rule); border-radius: var(--radius); }
-        footer { padding: var(--space-6) var(--space-4) var(--space-8); display: flex; flex-direction: column; gap: var(--space-2); background: var(--color-paper); }
-        .footer-brand { font-size: var(--text-md); font-weight: 700; }
-        .footer-sub { font-size: var(--text-sm); color: var(--color-muted); }
-        .footer-seo { font-size: var(--text-xs); line-height: 1.7; color: var(--color-muted); max-width: 46ch; }
-        .footer-copy { font-family: var(--font-mono); font-size: 12px; color: var(--color-label); letter-spacing: 0.04em; text-transform: uppercase; padding-top: var(--space-2); border-top: 1px solid var(--color-rule); }
-
-        /* C4 sticky bar: full-width tabular cells */
-        .sticky-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-bar); background: var(--color-paper); border-top: 1px solid var(--color-ink); padding-bottom: env(safe-area-inset-bottom); }
-        .sticky-inner { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 0.9fr); }
-        .sticky-btn { min-height: var(--bar-h); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: var(--text-md); font-weight: 600; line-height: 1.25; white-space: nowrap; transition: background-color var(--dur) var(--ease-out); }
-        .sticky-btn + .sticky-btn { border-left: 1px solid var(--color-rule); }
-        .sticky-btn:hover { background: var(--color-paper-2); }
-        .sticky-btn.map { padding-inline: var(--space-1); background: var(--action-primary); color: var(--on-action); }
-        .sticky-btn.map:hover { background: var(--action-primary-hover); }
-        @media (max-width: 359px) { .sticky-btn { padding-inline: var(--space-1); font-size: 14px; } }
-        .sticky-btn.line { background: var(--color-line); color: var(--color-paper); }
-        .sticky-btn.line:hover { background: var(--color-line-2); }
-        .sticky-sub { font-size: 12px; font-weight: 400; color: oklch(77.97% 0.0133 345.58); /* dark-muted, 8.63:1 on charcoal */ white-space: normal; line-height: 1.3; }
-
-        /* Modals */
-        .modal { display: none; position: fixed; inset: 0; z-index: var(--z-modal); background: var(--color-scrim); align-items: center; justify-content: center; padding: var(--space-4); }
-        .modal.open { display: flex; }
-        .modal-content { max-width: 92vw; max-height: 82vh; object-fit: contain; }
-        .modal-close { position: absolute; top: var(--space-4); right: var(--space-4); min-height: 40px; padding: var(--space-2) var(--space-4); font-size: var(--text-md); font-weight: 600; color: var(--color-paper); border: 1px solid var(--color-paper); border-radius: var(--radius); }
-        .modal-stack { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); max-width: 92vw; }
-        .booklet-nav { display: flex; align-items: center; gap: var(--space-4); color: var(--color-paper); font-size: var(--text-sm); }
-        .booklet-nav button { min-height: 40px; padding: var(--space-2) var(--space-3); color: var(--color-paper); font-weight: 600; border: 1px solid var(--color-muted); border-radius: var(--radius); }
-
-        /* Press feedback: everything tappable answers the thumb */
-        .row-link, .sticky-btn, .item-row.zoomable, .gallery-item, .tab-btn, .loc-map-btn, .set-tab, .lang-cell { transition-property: background-color, color, box-shadow, transform; transition-duration: var(--dur); transition-timing-function: var(--ease-out); }
-        /* Press lands fast (90ms) and lets go at the normal speed, so the thumb feels it */
-        .row-link:active, .sticky-btn:active, .item-row.zoomable:active, .tab-btn:active, .loc-map-btn:active, .set-tab:active, .lang-cell:active { transform: scale(0.97); transition-duration: 90ms; }
-        /* Full-width buttons keep their gentler scale (0.97 of 560px is too big a jump), but land as fast */
-        .set-btn:active, .full-menu-btn:active { transition-duration: 90ms; }
-        .gallery-item img { transition: transform 600ms var(--ease-out), opacity 180ms var(--ease-out); }
-        /* Hover zoom only where there is a real hover; on phones it fired after a tap */
-        @media (hover: hover) { .gallery-item:hover img { transform: scale(1.04); } }
-        /* Photos still loading fade in on arrival over the paper-2 placeholder (class is added by script only) */
-        .gallery-item img.img-wait { opacity: 0; }
-        .row-link:hover .arrow { transform: translateX(3px); }
-        .row-link .arrow { transition: transform var(--dur) var(--ease-out); }
-
-        /* Modals fade in, the picture settles */
-        /* The picture is handed up to you (rise, not zoom) */
-        .modal.open { animation: modal-in 180ms var(--ease-out); }
-        .modal.open .modal-content { animation: modal-pic 180ms var(--ease-out); }
-        @keyframes modal-in { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes modal-pic { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-        /* Closing is quicker and quieter than opening; hideModal() drops the class after 120ms */
-        .modal.closing { display: flex; pointer-events: none; animation: modal-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-        .modal.closing .modal-content { animation: modal-pic-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-        @keyframes modal-out { to { opacity: 0; } }
-        @keyframes modal-pic-out { to { opacity: 0; transform: translateY(8px); } }
-
-        /* Reveal on scroll: added by script only to things below the first screen, so nothing is hidden without JS and the first paint is untouched */
-        .reveal { opacity: 0; transform: translateY(8px); }
-        .reveal.in { opacity: 1; transform: none; transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out); transition-delay: var(--d, 0ms); }
-        #full-menu-content.opening { animation: menu-open 360ms var(--ease-out); }
-        @keyframes menu-open { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
-        /* Closing folds the menu up so what follows slides into place instead of jumping (height is set by toggleFullMenu) */
-        #full-menu-content.closing { overflow: clip; opacity: 0; transition: height 250ms var(--ease-out), opacity 250ms var(--ease-out); }
-
-        @media (prefers-reduced-motion: reduce) { * { transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important; } .reveal { opacity: 1; transform: none; } }
-    </style>
+    <style>${LINK_CSS}    </style>
 
     <!-- Google Tag Manager (GTM-NPVTXNM9) with Zero-Loss Queue & High Performance -->
     <script>
@@ -1472,357 +1011,283 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <!-- Google Tag Manager (noscript) -->
     <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NPVTXNM9"
     height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
-    <div class="container">
-        <div class="marquee"><p class="marquee-text">${tt(phrasesHtml(settings.link_usp || DEFAULT_SETTINGS.link_usp, '·', ' '), phrasesHtml(settings.link_usp_en || DEFAULT_SETTINGS.link_usp_en, '·', ' '), phrasesHtml(settings.link_usp_zh || DEFAULT_SETTINGS.link_usp_zh, '·', ' '), phrasesHtml(settings.link_usp_lo || DEFAULT_SETTINGS.link_usp_lo, '·', ' '))}</p></div>
-        <div class="lang-row" role="group" aria-label="Language / ภาษา / 语言 / ພາສາ"><button type="button" class="lang-cell" data-lang="th" lang="th" onclick="setLang('th')">ไทย</button><button type="button" class="lang-cell" data-lang="en" lang="en" onclick="setLang('en')">English</button><button type="button" class="lang-cell" data-lang="zh" lang="zh-Hans" onclick="setLang('zh')">中文</button><button type="button" class="lang-cell" data-lang="lo" lang="lo" onclick="setLang('lo')">ລາວ</button></div>
-
-        <header class="masthead">
-            <div class="brand">
-                <img src="${optImg(logoUrl, 120, 80)}" alt="${shopName}" class="logo-box" width="48" height="48">
-                <h1 class="shop-name"><span class="shop-title">${escapeHtml(mastTitle)}</span><span class="shop-sub">${escapeHtml(mastSub)}</span></h1>
-            </div>
-            <!-- Live status: can I go now? -->
-            <div class="status-cell" aria-live="polite">
-                <span class="fact-val" id="open-status" data-hours="${hours}" data-closed="${closedDays.join(',')}">${closedDays.length ? tt(closedTh, closedEn, closedZh, closedLo) : `<span class="dot"></span> ${tt('เปิดทุกวัน', 'Open daily')}`}</span>
-                <span class="fact-note nb" id="status-hours">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>
-                <span class="kitchen-note" id="kitchen-note" hidden></span>
+    <div class="page">
+        <header class="top">
+            <div class="wrap top-in">
+                <div class="brand">
+                    <img src="${optImg(logoUrl, 120, 80)}" alt="" class="logo-box" width="40" height="40">
+                    <h1 class="shop-name"><span class="shop-title">${escapeHtml(mastTitle)}</span><span class="shop-sub">${escapeHtml(mastSub)}</span></h1>
+                </div>
+                <nav class="top-nav" aria-label="ส่วนต่าง ๆ ของหน้า">
+                    <a href="#sec-menu" onclick="handleMenuClick(event)">${tt('เมนู', 'Menu')}</a>
+                    ${atmImages.length > 0 ? `<a href="#sec-vibe" class="wide-only">${tt('บรรยากาศ', 'Atmosphere')}</a>` : ''}
+                    ${setGroups.length > 0 ? `<a href="#starter-card" class="wide-only">${tt('ชุดอาหาร', 'Sets', '套餐', 'ຊຸດອາຫານ')}</a>` : ''}
+                    <a href="#sec-visit">${tt('การเดินทาง', 'Visit', '怎么来', 'ການເດີນທາງ')}</a>
+                    <a href="/booking" onclick="handleBookingClick(event)">${tt('จองโต๊ะ', 'Book a table')}</a>
+                </nav>
+                <!-- Live status: can I go now? -->
+                <div class="status-cell" aria-live="polite">
+                    <span class="status-now" id="open-status" data-hours="${hours}" data-closed="${closedDays.join(',')}">${closedDays.length ? tt(closedTh, closedEn, closedZh, closedLo) : `<span class="dot"></span> ${tt('เปิดทุกวัน', 'Open daily')}`}</span>
+                    <span class="status-sub" id="status-hours">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>
+                    <span class="status-sub" id="kitchen-note" hidden></span>
+                </div>
+                <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="btn second top-map" onclick="handleDirectionsClick(event)">${tt('นำทาง', 'Directions')}</a>
+                <div class="lang">
+                    <button type="button" class="lang-btn" data-pop aria-controls="lang-pop" aria-expanded="false" aria-label="Language / ภาษา / 语言 / ພາສາ" onclick="togglePop('lang-pop')"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5z"/></svg>${tt('TH', 'EN', '中文', 'ລາວ')}</button>
+                    <!-- Each language in its own script, so a visitor who can't read Thai still finds theirs -->
+                    <div class="pop down" id="lang-pop" role="group" aria-label="Language / ภาษา / 语言 / ພາສາ"><button type="button" class="lang-cell" data-lang="th" lang="th" onclick="setLang('th')">ไทย</button><button type="button" class="lang-cell" data-lang="en" lang="en" onclick="setLang('en')">English</button><button type="button" class="lang-cell" data-lang="zh" lang="zh-Hans" onclick="setLang('zh')">中文</button><button type="button" class="lang-cell" data-lang="lo" lang="lo" onclick="setLang('lo')">ລາວ</button></div>
+                </div>
             </div>
         </header>
 
         <main id="main">
 
-        <!-- Location-first banner: rendered only when utm_content says the ad sold the location -->
-        ${locationFirst ? `<section class="loc-hero" id="loc-hero">
-            <div class="loc-hero-title">${tt(directionsSub, directionsSubEn, directionsSubZh, directionsSubLo)}</div>
-            <div class="loc-hero-sub">${tt('ริมโขง · ไม่ต้องจองก็มาได้ · มีที่จอดรถ', 'By the Mekong · Walk-ins welcome · Parking')}</div>
-            <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="loc-hero-btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาร้าน', 'Get directions')} <span class="arrow">→</span></a>
+        ${showStory ? `<!-- Hero: the shop's own food, the shop's own line, and the way here -->
+        <section class="hero" aria-labelledby="hero-line">
+            <picture class="hero-photo">
+                <source media="${HERO_WIDE}" type="image/avif" srcset="${photoSet('hero-table', [1024, 1600])}" sizes="${HERO_WIDE_SIZES}">
+                <source media="${HERO_WIDE}" type="image/webp" srcset="${PHOTO_BASE}hero-table-1024.webp">
+                <source type="image/avif" srcset="${photoSet('hero-phone', [640, 960])}" sizes="100vw">
+                <img src="${PHOTO_BASE}hero-phone-960.webp" alt="คั่วกลิ้งผักแนม แกงส้มปลาสำลี และแกงไตปลาของร้านในบ้าน" width="960" height="1200" loading="eager" fetchpriority="high">
+            </picture>
+            <div class="hero-text">
+                <h2 class="hero-line" id="hero-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}</h2>
+                <p class="hero-sub">${tt(...['th', 'en', 'zh', 'lo'].map(l => phrasesHtml(STORY[l].sub, '|', STORY[l].gap)))}</p>
+            </div>
+            <div class="hero-acts">
+                <div class="hero-btns">
+                    <a href="${mapUrl}" id="cta-hero-map" target="_blank" rel="noopener noreferrer" class="btn primary" onclick="handleDirectionsClick(event)">${tt('นำทางมาที่ร้าน', 'Get directions')} <span class="arrow" aria-hidden="true">↗</span></a>
+                    <a href="#sec-menu" id="cta-hero-menu" class="btn second" onclick="handleMenuClick(event)">${tt('ดูเมนู', 'See the menu', '看菜单', 'ເບິ່ງເມນູ')}</a>
+                </div>
+                <p class="hero-info"><span class="line">${directionsSubHtml}</span><span class="line">${tt('มีที่จอดรถ · ไม่ต้องจองก็มาได้', 'Parking · Walk-ins welcome', '有停车位 · 无需订位', 'ມີບ່ອນຈອດລົດ · ບໍ່ຈອງກໍມາໄດ້')}</span></p>
+            </div>
         </section>` : ''}
 
-        ${isCafe ? `<!-- /cafe: café intro and drinks before the set chooser -->
-        <section class="loc-hero" id="cafe-hero" aria-labelledby="cafe-title">
-            <h2 class="loc-hero-title" id="cafe-title">${tt('คาเฟ่ริมโขง นครพนม', 'Mekong riverside café, Nakhon Phanom', '那空拍侬湄公河畔咖啡馆', 'ຄາເຟ່ແຄມຂອງ ນະຄອນພະນົມ')}</h2>
-            <p class="loc-hero-sub">${tt('<span class="nb">ร้านกาแฟนั่งสบาย</span> <span class="nb">วิวแม่น้ำโขง</span> <span class="nb">นั่งชิลหรือนั่งทำงานได้</span> · <span class="nb">ขับรถ 2 นาทีจากลานพญานาค</span> · <span class="nb">มีที่จอดรถ</span>', '<span class="nb">Coffee and matcha by the river,</span> <span class="nb">fine for working</span> · <span class="nb">2 min drive from Naga Square</span> · <span class="nb">Parking</span>')}</p>
-            <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="loc-hero-btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาร้าน', 'Get directions')} <span class="arrow">→</span></a>
-        </section>
-        ${cafeItems.length > 0 ? `<div class="section-header">
-            <h2 class="section-title">${tt('เครื่องดื่มแนะนำ', 'Drinks to try', '推荐饮品', 'ເຄື່ອງດື່ມແນະນຳ')}</h2>
-            <span class="section-meta">${tt(`${cafeItems.length} รายการ`, `${cafeItems.length} items`, `${cafeItems.length} 项`, `${cafeItems.length} ລາຍການ`)}</span>
-        </div>
-        <div>
-            ${cafeItems.map(item => `
-            <div class="item-row zoomable" onclick="openLightbox('${optImg(item.image_url, 800)}')">
-                <div class="item-info">
-                    <div class="item-name">${itemNameHtml(item)}</div>
-                    ${itemDescHtml(item)}
-                    <div class="item-price num">฿${escapeHtml(item.price)}</div>
-                </div>
-                <img src="${optImg(item.image_url, 128)}" alt="${escapeHtml(item.name)}" class="item-thumb" loading="lazy" width="64" height="64">
-            </div>`).join('')}
-        </div>` : ''}` : ''}
+        <!-- Location-first banner: rendered only when utm_content says the ad sold the location -->
+        ${locationFirst ? `<section class="loc-hero" id="loc-hero" aria-labelledby="loc-title">
+            <div class="wrap loc-hero-in">
+                <h2 class="loc-hero-title" id="loc-title">${directionsSubHtml}</h2>
+                <p class="loc-hero-sub">${tt('ริมโขง · ไม่ต้องจองก็มาได้ · มีที่จอดรถ', 'By the Mekong · Walk-ins welcome · Parking')}</p>
+                <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาที่ร้าน', 'Get directions')} <span class="arrow" aria-hidden="true">↗</span></a>
+            </div>
+        </section>` : ''}
 
-        ${showStory ? `<!-- Opening: shop front, then the shop's own line -->
-        <section class="story" aria-labelledby="story-line">
-            <img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="1125" loading="eager" fetchpriority="high">
-            <div class="story-body">
-                <h2 class="story-line" id="story-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}</h2>
-                <p class="story-sub">${tt(...['th', 'en', 'zh', 'lo'].map(l => phrasesHtml(STORY[l].sub, '·', ' ')))}</p>
+        ${isCafe ? `<!-- /cafe: café intro and drinks first -->
+        <section class="loc-hero with-photo" id="cafe-hero" aria-labelledby="cafe-title">
+            <picture><source type="image/avif" srcset="${photoSet('coffee', [480, 900])}" sizes="(min-width: 900px) 50vw, 100vw"><img class="loc-hero-photo" src="${PHOTO_BASE}coffee-900.webp" alt="กาแฟร้อนริมหน้าต่างร้านในบ้าน" width="900" height="1200" loading="eager" fetchpriority="high"></picture>
+            <div class="wrap loc-hero-in">
+                <h2 class="loc-hero-title" id="cafe-title">${tt('<span class="nb">คาเฟ่ริมโขง</span> <span class="nb">นครพนม</span>', 'Mekong riverside café, Nakhon Phanom', '那空拍侬湄公河畔咖啡馆', 'ຄາເຟ່ແຄມຂອງ ນະຄອນພະນົມ')}</h2>
+                <p class="loc-hero-sub">${tt('<span class="nb">ร้านกาแฟนั่งสบาย</span> <span class="nb">วิวแม่น้ำโขง</span> <span class="nb">นั่งชิลหรือนั่งทำงานได้</span><br><span class="nb">ขับรถ 2 นาทีจากลานพญานาค · มีที่จอดรถ</span>', '<span class="nb">Coffee and matcha by the river,</span> <span class="nb">fine for working</span><br><span class="nb">2 min drive from Naga Square · Parking</span>')}</p>
+                <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาที่ร้าน', 'Get directions')} <span class="arrow" aria-hidden="true">↗</span></a>
+            </div>
+        </section>
+        ${cafeItems.length > 0 ? `<section class="sec wrap" aria-labelledby="drinks-title">
+            <h2 class="title head" id="drinks-title">${tt('เครื่องดื่มแนะนำ', 'Drinks to try', '推荐饮品', 'ເຄື່ອງດື່ມແນະນຳ')}</h2>
+            <div class="items two">${cafeItems.map(item => itemRowHtml(item, true)).join('')}</div>
+        </section>` : ''}` : ''}
+
+        ${signatures.length > 0 ? `<!-- Three dishes to start with: names, prices and spice levels come from the live menu -->
+        <section class="sec" aria-labelledby="sig-title">
+            <div class="wrap head"><h2 class="title" id="sig-title">${tt('<span class="nb">มาทั้งที</span> <span class="nb">ลองจานนี้ก่อน</span>', 'First visit? Start with these', '第一次来，先点这几道', 'ມາທັງທີ ລອງຈານນີ້ກ່ອນ')}</h2></div>
+            <div class="wrap sig-strip">
+                ${signatures.map((s, i) => `<article class="sig">
+                    <button type="button" class="shot sig-photo" aria-label="ขยายรูป ${escapeHtml(s.item.name)}" onclick="openLightbox('${PHOTO_BASE}${s.photo}-800.webp')"><picture><source type="image/avif" srcset="${photoSet(s.photo, [480, 800, 1080])}" sizes="${SIG_SIZES[i]}"><img src="${PHOTO_BASE}${s.photo}-800.webp" alt="${escapeHtml(s.item.name)}" width="800" height="1000" decoding="async" ${i === 0 && !showStory && !isCafe ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}></picture></button>
+                    <div class="sig-body">
+                        <h3 class="sig-name">${itemNameHtml(s.item)}</h3>
+                        <p class="sig-facts"><span class="sig-price num">฿${escapeHtml(s.item.price)}</span>${heatHtml(s.item.spice)}</p>
+                        <p class="sig-say">${ttPhrases(s.say)}</p>
+                    </div>
+                </article>`).join('')}
+            </div>
+            <div class="wrap sig-more"><a href="#sec-menu" class="link" onclick="handleMenuClick(event)">${tt(`ดูเมนูทั้งหมด ${menuItems.length} รายการ`, `See the full menu · ${menuItems.length} items`, `查看完整菜单 · ${menuItems.length} 项`, `ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)}</a></div>
+        </section>` : ''}
+
+        ${!isCafe ? `<!-- A guest's own words with the photo that guest took -->
+        <section class="said" aria-labelledby="said-title">
+            <h2 class="vh" id="said-title">${tt('รีวิวจากลูกค้า', 'What a guest said', '顾客评价', 'ລີວິວຈາກລູກຄ້າ')}</h2>
+            <div class="said-in">
+                <div class="wrap said-words">
+                    <blockquote class="said-text">${ttPhrases(REVIEW.text.map(t => `“${t}”`))}</blockquote>
+                    <p class="said-by">${tt(...REVIEW.by)}</p>
+                    <a class="link" href="${mapUrl}" target="_blank" rel="noopener noreferrer" onclick="logAdEvent('view_reviews')">${tt('อ่านรีวิวทั้งหมด', 'Read all reviews', '查看全部评价', 'ອ່ານລີວິວທັງໝົດ')} <span class="arrow" aria-hidden="true">↗</span></a>
+                </div>
+                <figure class="said-photo">
+                    <img src="${optImg(REVIEW.photo, 675, 80)}" alt="คั่วกลิ้งผักแนม ภาพที่ลูกค้าถ่ายเอง" width="675" height="900" loading="lazy" decoding="async" onerror="this.closest('.said-photo').remove()">
+                    <figcaption>${tt('ภาพจากลูกค้าเจ้าของรีวิว', 'Photo by the same guest', '照片由该顾客拍摄', 'ຮູບຈາກລູກຄ້າທີ່ຂຽນລີວິວ')}</figcaption>
+                </figure>
             </div>
         </section>` : ''}
 
         ${moods.length > 1 ? `<!-- What do you feel like eating: mood first, party size further down -->
-        <section class="moods" aria-labelledby="moods-title">
-            <h2 class="moods-title" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากกิน</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么吃？', 'ມື້ນີ້ຢາກກິນແບບໃດ')}</h2>
-            <div class="mood-grid" role="tablist" aria-labelledby="moods-title">
-                ${moods.map((m, i) => `<button type="button" class="mood" role="tab" id="mood-${m.key}" aria-controls="mood-list-${m.key}" aria-selected="${i === 0}" onclick="selectMood('${m.key}')">
-                    <img src="${optImg(m.photo, 420)}" alt="" width="280" height="175" loading="lazy" decoding="async">
-                    <span class="mood-text"><span class="mood-name">${tt(...m.title)}</span><span class="mood-sub">${tt(...m.sub)}</span></span>
-                </button>`).join('')}
-            </div>
-            <div class="mood-lists">
-                ${moods.map((m, i) => `<div class="mood-list" role="tabpanel" id="mood-list-${m.key}" aria-labelledby="mood-${m.key}"${i === 0 ? ' data-on' : ' inert'}>
-                    ${m.items.map(item => `<div class="item-row${item.image_url ? ' zoomable' : ''}"${item.image_url ? ` onclick="openLightbox('${optImg(item.image_url, 800)}')"` : ''}>
-                        <div class="item-info">
-                            <div class="item-name">${itemNameHtml(item)}</div>
-                            <div class="item-price num">฿${escapeHtml(item.price)}</div>
-                            ${heatHtml(item.spice)}
-                        </div>
-                        ${item.image_url ? `<img src="${optImg(item.image_url, 128)}" alt="" class="item-thumb" loading="lazy" width="64" height="64">` : ''}
-                    </div>`).join('')}
-                </div>`).join('')}
+        <section class="sec moods" aria-labelledby="moods-title">
+            <div class="wrap moods-in">
+                <h2 class="title head" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากกิน</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么吃？', 'ມື້ນີ້ຢາກກິນແບບໃດ')}</h2>
+                <div class="mood-grid" role="tablist" aria-labelledby="moods-title">
+                    ${moods.map((m, i) => `<button type="button" class="mood" role="tab" id="mood-${m.key}" aria-controls="mood-list-${m.key}" aria-selected="${i === 0}" onclick="selectMood('${m.key}')">
+                        <img src="${optImg(m.photo, 600)}${m.crop || ''}" alt="" width="300" height="300" loading="lazy" decoding="async">
+                        <span class="mood-text"><span class="mood-name">${ttPhrases(m.title)}</span><span class="mood-sub">${tt(...m.sub)}</span></span>
+                    </button>`).join('')}
+                </div>
+                <div class="mood-lists">
+                    ${moods.map((m, i) => `<div class="mood-list items" role="tabpanel" id="mood-list-${m.key}" aria-labelledby="mood-${m.key}"${i === 0 ? ' data-on' : ' inert'}>${m.items.map(item => itemRowHtml(item)).join('')}</div>`).join('')}
+                </div>
             </div>
         </section>` : ''}
 
-        ${reviewItem ? `<!-- A guest's own words, with the dish they are about -->
-        <figure class="said">
-            <img class="said-photo" src="${optImg(reviewItem.image_url, 900)}" alt="${escapeHtml(reviewItem.name)}" width="560" height="350" loading="lazy" decoding="async">
-            <figcaption class="said-body">
-                <blockquote class="said-text">${tt(...REVIEW.text.map((t, i) => '“' + (i === 1 || i === 2 ? escapeHtml(t.replace(/\s*\|\s*/g, i === 1 ? ' ' : '')) : phrasesHtml(t, '|', ' ')) + '”'))}</blockquote>
-                <div class="said-by"><span>${tt(...REVIEW.by)}</span><a class="said-more" href="${mapUrl}" target="_blank" rel="noopener noreferrer" onclick="logAdEvent('view_reviews')">${tt('อ่านรีวิวทั้งหมด', 'Read all reviews', '查看全部评价', 'ອ່ານລີວິວທັງໝົດ')}</a></div>
-                <div class="said-dish"><span>${tt(escapeHtml(reviewItem.name), escapeHtml(reviewItem.name_en || reviewItem.name), escapeHtml(reviewItem.name_zh || ''), escapeHtml(reviewItem.name_lo || ''))}</span><span class="num">฿${escapeHtml(reviewItem.price)}</span></div>
-            </figcaption>
-        </figure>` : ''}
+        ${air.length > 0 ? `<!-- Atmosphere: one large photo and three smaller ones, before anyone has to choose from a menu -->
+        <section class="sec" id="sec-vibe" aria-labelledby="air-title">
+            <div class="wrap">
+                <div class="head">
+                    <h2 class="title" id="air-title">${tt('<span class="nb">มานั่งในบ้าน</span><span class="nb">กันครับ</span>', 'Come sit with us', '来“家里”坐坐吧', 'ມານັ່ງໃນບ້ານກັນ')}</h2>
+                    <p class="lede">${tt('<span class="nb">จะมื้อเที่ยง มื้อเย็น</span> <span class="nb">หรือแค่กาแฟสักแก้ว</span> <span class="nb">ก็แวะมาได้เสมอ</span>', 'Lunch, dinner, or just one coffee. You are always welcome.', '午餐、晚餐，或者只喝一杯咖啡，随时欢迎。', 'ຈະມື້ທ່ຽງ ມື້ແລງ ຫຼື ແຄ່ກາເຟຈັກຈອກ ກໍແວ່ມາໄດ້ສະເໝີ')}</p>
+                </div>
+                <div class="air">
+                    ${air.map((p, i) => `<button type="button" class="shot air-${i}" aria-label="ขยายรูป" onclick="openLightbox('${p.big}', 'view_atmosphere')">${p.img}</button>`).join('')}
+                </div>
+                <div class="air-foot"><a href="/booking" class="link" onclick="handleBookingClick(event)">${tt('จองโต๊ะล่วงหน้า', 'Book a table')}</a></div>
+            </div>
+        </section>` : ''}
 
         ${setGroups.length > 0 ? `
-        <!-- First-time set chooser: every set, grouped by party size; walk-in first, booking optional -->
-        <section class="sets" id="starter-card" data-lunch="${lunchWindow}" data-default="${escapeHtml(defaultGroup)}" aria-labelledby="sets-title">
-            <div class="sets-head">
-                <h2 class="sets-title" id="sets-title">${tt('<span class="nb">เพิ่งมาครั้งแรก?</span> <span class="nb">เลือกชุดตามจำนวนคน</span>', '<span class="nb">First time here?</span><br>Pick by group size')}</h2>
-                <p class="sets-walkin">${tt('ไม่ต้องจองก็มาได้ · walk-in ได้เลย มีที่จอดรถ', 'No booking needed · walk in anytime · parking')}</p>
-                <a href="#btn-full-menu" class="sets-menu-link" onclick="jumpToFullMenu(event)">${tt(`หรือดูเมนูทั้งหมด ${menuItems.length} รายการ`, `Or see the full menu · ${menuItems.length} items`, `或查看完整菜单 · ${menuItems.length} 项`, `ຫຼື ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)} <span class="arrow">↓</span></a>
-                <div class="sets-mark" aria-hidden="true"><span class="sets-mark-row"><span class="sets-mark-en">THAI</span></span><span class="sets-mark-row"><span class="sets-mark-th">รสใต้</span></span></div>
-            </div>
-            ${setGroups.length > 1 ? `
-            <div class="set-tabs" role="tablist" aria-label="มากี่คน">
-                ${setGroups.map((g, gi) => `<button type="button" class="set-tab" role="tab" id="set-tab-${g.min}" aria-controls="set-panel-${g.min}" aria-selected="${g.key === initialGroup}" data-group="${g.key}" onclick="selectSetGroup('${g.key}')"><span class="set-tab-n num">${String(gi + 1).padStart(2, '0')}</span><span class="set-tab-label">${tt(`${g.key} คน`, peopleEn(g.key), `${g.key} 人`, `${g.key} ຄົນ`)}</span><span class="set-tab-count">${tt(`${g.rows.length} ชุด`, `${g.rows.length} sets`, `${g.rows.length} 款套餐`, `${g.rows.length} ຊຸດ`)}</span><span class="set-tab-arrow arrow" aria-hidden="true">→</span></button>`).join('')}
-            </div>` : ''}
-            <!-- Photo stage: one photo per set, stacked; the chosen set's photo shows. Fixed 16:10 box, so switching never moves the page. -->
-            <div class="set-stage">
-                ${setGroups.map(g => g.rows.map((r, i) => {
-                    const on = g.key === initialGroup && i === 0
-                    return r.feature
-                        ? `<img class="set-stage-img" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} src="${r.feature}" srcset="${r.featureSm} 480w, ${r.feature} 720w" sizes="${SET_FEATURE_SIZES}" alt="${escapeHtml(r.title)}" width="720" height="450" loading="${on && !showStory ? 'eager' : 'lazy'}"${on && !showStory ? ' fetchpriority="high"' : ''} decoding="async" onclick="openLightbox('${r.bigImg}')">`
-                        : `<span class="set-stage-img set-stage-empty" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} aria-hidden="true"></span>`
-                }).join('')).join('')}
-                <span class="set-stage-count num" aria-hidden="true"><span class="set-stage-n">1</span> / <span class="set-stage-total">${((setGroups.find(g => g.key === initialGroup) || { rows: [] }).rows.length) || 1}</span></span>
-            </div>
-            <!-- Every group's sets share one grid cell: the box is as tall as the longest group, so switching never changes the height.
-                 Each set is a row; tapping a row puts its photo on the stage. -->
-            <div class="set-details">
-            ${setGroups.map(g => `
-            <div class="set-panel" role="tabpanel" id="set-panel-${g.min}" aria-labelledby="set-tab-${g.min}" data-group="${g.key}" data-sel="0"${g.key === initialGroup ? ' data-on' : ' inert'}>
-                ${g.rows.map((r, i) => `
-                <div class="set-row" role="button" tabindex="0" aria-pressed="${i === 0}" data-set="${i}" onclick="selectSet('${g.key}', ${i})" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSet('${g.key}', ${i}); }">
-                    ${r.thumb ? `<img class="set-thumb" src="${r.thumb}" alt="" width="64" height="64" loading="${g.key === initialGroup && !showStory ? 'eager' : 'lazy'}" decoding="async">` : '<span class="set-thumb-empty" aria-hidden="true"></span>'}
-                    <div class="set-name">${tt(setTitleHtml(r.title), setTitleHtml(r.titleEn), r.titleZh && setTitleHtml(r.titleZh), r.titleLo && setTitleHtml(r.titleLo))}${r.starter ? `<span class="set-tag">${tt('เริ่มที่ชุดนี้', 'Start here')}</span>` : ''}</div>
-                    <div class="set-price">
-                        <span class="num">฿${r.price}</span>
-                        ${r.perPerson ? `<span class="set-pp">${tt(escapeHtml(r.perPerson), escapeHtml(r.perPersonEn), escapeHtml(r.perPersonZh), escapeHtml(r.perPersonLo))}</span>` : ''}
-                    </div>
-                    <div class="set-row-body">
-                        <div class="set-dishes">${tt(phrasesHtml(r.dishes, '•', ' • '), phrasesHtml(r.dishesEn, '•', ' • '), r.dishesZh && phrasesHtml(r.dishesZh, '•', ' • '), r.dishesLo && phrasesHtml(r.dishesLo, '•', ' • '))}</div>
-                        ${r.heat}
-                    </div>
-                </div>`).join('')}
-            </div>`).join('')}
-            </div>
-            <div class="set-ctas">
-                <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="set-btn primary" onclick="handleStarterClick(event, 'directions')">${tt('นำทางมาร้าน', 'Get directions')}</a>
-                <a href="tel:+66985284217" class="set-btn" onclick="handleStarterClick(event, 'call')">${tt('โทรสอบถาม', 'Call us')}</a>
-            </div>
-            <div class="set-more">
-                <span>${tt('อยากได้โต๊ะแน่นอน?', 'Want a table for sure?')}</span>
-                <a href="/booking" onclick="handleStarterClick(event, 'booking')">${tt('จองล่วงหน้า', 'Book ahead')}</a>
-                <a href="/pickup" onclick="handleStarterClick(event, 'pickup')">${tt('สั่งรับหน้าร้าน', 'Order for pickup')}</a>
-            </div>
-        </section>` : `
-        <div class="quick-grid">
-            <a href="/booking" class="quick-btn" id="btn-quick-booking" onclick="handleBookingClick(event)">${tt('จองโต๊ะ', 'Book a table')} <span class="arrow">→</span></a>
-            <a href="/pickup" class="quick-btn" id="btn-quick-pickup" onclick="handlePickupClick(event)">${tt('สั่งรับหน้าร้าน', 'Order for pickup')} <span class="arrow">→</span></a>
-        </div>`}
-
-        <!-- Facts: status · hours · location -->
-        <div class="facts">
-            <div class="fact wide hours-fact">
-                <div class="hours-head">
-                    <span class="fact-label">${closedDays.length ? tt('เวลาเปิด-ปิด', 'Opening hours') : tt('เวลาเปิด-ปิด · ทุกวัน', 'Opening hours · daily')}</span>
-                    <span class="hours-state" id="hours-state" hidden></span>
+        <!-- Sets by party size: every set, side by side, so price per person and dishes compare at a glance -->
+        <section class="tone sets" id="starter-card" data-lunch="${lunchWindow}" data-default="${escapeHtml(defaultGroup)}" aria-labelledby="sets-title">
+            <div class="wrap sets-in">
+                <div class="head">
+                    <h2 class="title" id="sets-title">${tt('มากันกี่คนดี?', 'How many of you?', '几位一起来？', 'ມາກັນຈັກຄົນດີ?')}</h2>
+                    <p class="lede">${tt('<span class="nb">ไม่แน่ใจ</span> <span class="nb">เริ่มจากชุดแรกได้เลย</span>', 'Not sure? Start with the first set.', '拿不定主意？先从第一款开始。', 'ບໍ່ແນ່ໃຈ ເລີ່ມຈາກຊຸດທຳອິດໄດ້ເລີຍ')}</p>
                 </div>
-                ${hoursSplit ? `<div class="hours-grid">
-                    <span class="hg-label">${tt('เปิด', 'Opens')}</span>
-                    <span class="hg-label hg-end">${tt('ปิด', 'Closes')}</span>
-                    <span class="hg-time">${hoursSplit[1]}</span>
-                    <span class="hours-line" id="hours-line" aria-hidden="true"><span class="hl-fill"></span><span class="hl-last"></span><span class="hl-now"><span></span></span></span>
-                    <span class="hg-time hg-end">${hoursSplit[2]}</span>
-                </div>` : `<span class="hours-main nb">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>`}
-                ${hoursNote || closedDays.length ? `<div class="hours-notes">
-                    ${hoursNote ? `<span class="hours-note nb">${tt(hoursNote, hoursNoteEn, hoursNoteZh, hoursNoteLo)}</span>` : ''}
-                    ${closedDays.length ? `<span class="hours-note hours-closed nb">${tt(closedTh, closedEn, closedZh, closedLo)}</span>` : ''}
+                ${setGroups.length > 1 ? `<div class="set-tabs" role="tablist" aria-label="มากี่คน" style="--n:${setGroups.length};--i:${setGroups.findIndex(g => g.key === initialGroup)}">
+                    ${setGroups.map(g => `<button type="button" class="set-tab" role="tab" id="set-tab-${g.min}" aria-controls="set-panel-${g.min}" aria-selected="${g.key === initialGroup}" data-group="${g.key}" onclick="selectSetGroup('${g.key}')">${tt(`${g.key} คน`, peopleEn(g.key), `${g.key} 人`, `${g.key} ຄົນ`)}</button>`).join('')}
                 </div>` : ''}
-                <span class="hours-count" id="hours-count" hidden>
-                    <span class="hc-label"></span>
-                    <span class="hc-time" aria-hidden="true"></span>
-                    <span class="hc-unit" aria-hidden="true" hidden></span>
-                    <span class="hc-sr" role="status"></span>
-                </span>
-            </div>
-            <div class="fact full">
-                <span class="fact-label">${tt('ที่ตั้ง', 'Location')}</span>
-                <div class="loc-row">
-                    <span class="fact-val flow">${tt(locationShortHtml, locationShortEnHtml, locationShortZhHtml, locationShortLoHtml)}</span>
-                    <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="loc-map-btn" onclick="handleDirectionsClick(event)">${tt('แผนที่', 'Map')} <span class="arrow">→</span></a>
+                <div class="set-panels">
+                    ${setGroups.map(g => `<div class="set-panel${g.rows.length > 2 ? ' many' : ''}" role="tabpanel" id="set-panel-${g.min}" aria-labelledby="set-tab-${g.min}" data-group="${g.key}"${g.key === initialGroup ? '' : ' hidden'}>
+                        ${g.rows.map(r => `<article class="set">
+                            ${r.photo ? `<button type="button" class="shot set-photo" aria-label="ขยายรูป ${escapeHtml(r.title)}" onclick="openLightbox('${r.bigImg}', 'select_set_item')"><img src="${r.photo}" alt="${escapeHtml(r.title)}" width="480" height="480" loading="lazy" decoding="async"></button>` : ''}
+                            <div class="set-body">
+                                <h3 class="set-name">${tt(setTitleHtml(r.title), setTitleHtml(r.titleEn), r.titleZh && setTitleHtml(r.titleZh), r.titleLo && setTitleHtml(r.titleLo))}</h3>
+                                <p class="set-price"><span class="num">฿${r.price}</span>${r.perPerson ? `<span class="set-pp">${tt(escapeHtml(r.perPerson), escapeHtml(r.perPersonEn), escapeHtml(r.perPersonZh), escapeHtml(r.perPersonLo))}</span>` : ''}</p>
+                                ${r.heat}
+                                <p class="set-dishes">${tt(phrasesHtml(r.dishes, '•', ' '), phrasesHtml(r.dishesEn, '•', ' '), r.dishesZh && phrasesHtml(r.dishesZh, '•', ' '), r.dishesLo && phrasesHtml(r.dishesLo, '•', ' '))}</p>
+                            </div>
+                        </article>`).join('')}
+                    </div>`).join('')}
                 </div>
-                <details class="loc-more">
-                    <summary>${tt('วิธีมาที่ร้าน', 'How to get here')}</summary>
-                    <p>${tt(locationText, locationTextEn, locationTextZh, locationTextLo)}</p>
-                </details>
+                <div class="set-foot">
+                    <p>${tt('อยากได้โต๊ะแน่นอน?', 'Want a table for sure?')}</p>
+                    <a href="/booking" class="btn second" onclick="handleStarterClick(event, 'booking')">${tt('จองล่วงหน้า', 'Book ahead')}</a>
+                    <a href="/pickup" class="link" onclick="handleStarterClick(event, 'pickup')">${tt('สั่งรับหน้าร้าน', 'Order for pickup')}</a>
+                    <a href="tel:+66985284217" class="link" onclick="handleStarterClick(event, 'call')">${tt('โทรสอบถาม', 'Call us')}</a>
+                </div>
             </div>
-        </div>
+        </section>` : ''}
 
-        <a href="/link/hauscheckin" class="row-link slip" onclick="trackClick('click_checkin_board', '/link/hauscheckin')">
-            <span class="row-main"><span class="dot"></span><span>${tt('รูปจากลูกค้าจริง', 'Real guest photos')}<span class="row-sub">${tt('บอร์ดเช็กอินของลูกค้าที่มาร้าน', 'Check-in wall from our guests')}</span></span></span>
-            <span class="arrow">→</span>
-        </a>
-
-        <!-- Tab strip -->
-        <div class="tab-bar" role="tablist">
-            <button type="button" class="tab-btn active" id="tab-btn-menu" role="tab" aria-selected="true" aria-controls="sec-menu" onclick="switchSection('menu')">${tt('เมนู', 'Menu')}</button>
-            <button type="button" class="tab-btn" id="tab-btn-vibe" role="tab" aria-selected="false" aria-controls="sec-vibe" onclick="switchSection('vibe')">${tt('บรรยากาศ', 'Atmosphere')}</button>
-            <button type="button" class="tab-btn" id="tab-btn-connect" role="tab" aria-selected="false" aria-controls="sec-connect" onclick="switchSection('connect')">${tt('ติดต่อ', 'Contact')}</button>
-        </div>
-
-        <!-- ─── SECTION 1: MENU ─── -->
-        <div id="sec-menu">
-            <div class="section-header fc-head">
-                <h2 class="section-title">${tt('จานเด่นของร้าน', 'Signature dishes')}</h2>
+        <!-- ─── MENU ─── -->
+        <section class="sec" id="sec-menu" aria-labelledby="menu-title">
+            <div class="wrap head head-row">
+                <h2 class="title" id="menu-title">${tt('<span class="nb">เลือกจากรส</span><span class="nb">ที่อยากกิน</span>', 'Pick by taste', '按口味挑一道', 'ເລືອກຈາກລົດ ທີ່ຢາກກິນ')}</h2>
                 <div class="fc-nav">
-                    <span class="section-meta fc-meta-touch">${tt('ปัดดูได้ 9 จาน', 'Swipe through 9 dishes', '滑动查看 9 道菜', 'ປັດເບິ່ງໄດ້ 9 ຈານ')}</span>
-                    <span class="section-meta fc-meta-fine">${tt('9 จาน', '9 dishes', '9 道菜', '9 ຈານ')}</span>
+                    <span class="meta">${tt(`ปัดดูได้ ${LINK_CARDS.cards.length} จาน`, `Swipe · ${LINK_CARDS.cards.length} dishes`, `滑动查看 ${LINK_CARDS.cards.length} 道`, `ປັດເບິ່ງ ${LINK_CARDS.cards.length} ຈານ`)}</span>
                     <div class="fc-nav-btns"><button type="button" class="fc-prev" aria-label="จานก่อนหน้า / Previous dish">←</button><button type="button" class="fc-next" aria-label="จานถัดไป / Next dish">→</button></div>
                 </div>
             </div>
-            <section class="fc" aria-label="${escapeHtml('จานเด่นของร้าน')}">
-                <div class="fc-strip" tabindex="0" aria-label="จานเด่นของร้าน 9 จาน">${renderFoodCards(fcLoading)}</div>
-            </section>
+            <div class="wrap fc-strip" tabindex="0" role="group" aria-labelledby="menu-title">${foodCardsHtml}</div>
 
-            ${bookletImages.length > 0 ? `
-            <button type="button" class="row-link as-button" onclick="openBooklet()">
-                <span class="row-main">
-                    <img src="${optImg(bookletImages[0], 120)}" alt="" class="row-thumb" width="44" height="44" loading="lazy">
-                    <span>${tt('เปิดดูเมนูแบบเล่ม', 'Browse the printed menu')}<span class="row-sub">${tt(`เมนูเล่มจริงของร้าน ${bookletImages.length} หน้า`, `Our menu book · ${bookletImages.length} pages`, `本店的纸质菜单 · ${bookletImages.length} 页`, `ເມນູເຫຼັ້ມແທ້ຂອງຮ້ານ ${bookletImages.length} ໜ້າ`)}</span></span>
-                </span>
-                <span class="arrow">→</span>
-            </button>` : ''}
-
-            ${recommendedItems.length > 0 ? `
-            <div class="section-header">
-                <h2 class="section-title">${tt('เมนูแนะนำ', 'Recommended')}</h2>
-                <span class="section-meta">${tt(`${recommendedItems.length} รายการ`, `${recommendedItems.length} items`, `${recommendedItems.length} 项`, `${recommendedItems.length} ລາຍການ`)}</span>
+            <div class="wrap">
+                ${recommendedItems.length > 0 ? `<div class="menu-block">
+                    <h3 class="subtitle">${tt('เมนูแนะนำ', 'Recommended')}</h3>
+                    <div class="items two">${recommendedItems.map(item => itemRowHtml(item, true)).join('')}</div>
+                </div>` : ''}
+                <div class="menu-doors">
+                    <button type="button" class="full-menu-btn" id="btn-full-menu" onclick="toggleFullMenu(true)"><span><span id="full-menu-label">${tt(`ดูเมนูทั้งหมด ${menuItems.length} รายการ`, `See the full menu · ${menuItems.length} items`, `查看完整菜单 · ${menuItems.length} 项`, `ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)}</span><span class="door-sub">${tt('ทุกหมวด พร้อมราคาและระดับความเผ็ด', 'Every category, with prices and spice levels')}</span></span><span class="arrow" id="full-menu-arrow" aria-hidden="true">↓</span></button>
+                    ${bookletImages.length > 0 ? `<button type="button" class="booklet-btn" onclick="openBooklet()"><span>${tt('เปิดดูเมนูแบบเล่ม', 'Browse the printed menu')}<span class="door-sub">${tt(`เมนูเล่มจริงของร้าน ${bookletImages.length} หน้า`, `Our menu book · ${bookletImages.length} pages`, `本店的纸质菜单 · ${bookletImages.length} 页`, `ເມນູເຫຼັ້ມແທ້ຂອງຮ້ານ ${bookletImages.length} ໜ້າ`)}</span></span><span class="arrow" aria-hidden="true">→</span></button>` : ''}
+                </div>
+                <div id="full-menu-content" style="display:none;"></div>
             </div>
-            <div>
-                ${recommendedItems.map(item => `
-                <div class="item-row${item.image_url ? ' zoomable' : ''}"${item.image_url ? ` onclick="openLightbox('${optImg(item.image_url, 800)}')"` : ''}>
-                    <div class="item-info">
-                        <div class="item-name">${itemNameHtml(item)}</div>
-                        ${itemDescHtml(item)}
-                        <div class="item-price num">฿${escapeHtml(item.price)}</div>
-                        ${heatHtml(item.spice)}
+        </section>
+
+        ${stripPhotos.length > 0 ? `<!-- The rest of the shop's photos, and photos guests took themselves -->
+        <section class="sec" aria-labelledby="strip-title">
+            <div class="wrap head head-row"><h2 class="title" id="strip-title">${tt('<span class="nb">ภาพจากร้าน</span> <span class="nb">และคนที่แวะมา</span>', 'From the shop and our guests', '店里和顾客的照片', 'ຮູບຈາກຮ້ານ ແລະ ຄົນທີ່ແວ່ມາ')}</h2><a href="/link/hauscheckin" class="link" onclick="trackClick('click_checkin_board', '/link/hauscheckin')">${tt('ดูบอร์ดเช็กอินของลูกค้า', 'See the guest check-in wall', '查看顾客打卡墙', 'ເບິ່ງກະດານເຊັກອິນຂອງລູກຄ້າ')}</a></div>
+            <div class="wrap strip" tabindex="0" role="group" aria-labelledby="strip-title">
+                ${stripPhotos.map(p => `<figure class="strip-item">
+                    <button type="button" class="shot" aria-label="ขยายรูป" onclick="openLightbox('${optImg(p.url, 900)}', 'view_atmosphere')"><img src="${optImg(p.url, 500, 75)}" alt="${escapeHtml(p.alt)}" width="248" height="330" loading="lazy" decoding="async"></button>
+                    ${p.cap ? `<figcaption>${escapeHtml(p.cap)}</figcaption>` : ''}
+                </figure>`).join('')}
+            </div>
+        </section>` : ''}
+
+        <!-- ─── LOCATION AND VISIT ─── -->
+        <section class="sec" id="sec-visit" aria-labelledby="visit-title">
+            <div class="visit-in">
+                <img class="visit-photo" src="${visitImg.href}" srcset="${visitImg.srcset}" sizes="${visitImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="1125" loading="lazy" decoding="async">
+                <div class="visit-body wrap">
+                    <h2 class="title" id="visit-title">${tt('<span class="nb">อีกนิดเดียว</span> <span class="nb">ก็ถึงในบ้านแล้ว</span>', 'Nearly here. Nearly home.', '再走一点点，就到“家”了', 'ອີກໜ້ອຍດຽວ ກໍຮອດໃນບ້ານແລ້ວ')}</h2>
+                    <div class="hours-head">
+                        <span class="hours-label">${tt('เวลาเปิด-ปิด', 'Opening hours')}</span>
+                        <span class="hours-state" id="hours-state" hidden></span>
                     </div>
-                    ${item.image_url ? `<img src="${optImg(item.image_url, 128)}" alt="${escapeHtml(item.name)}" class="item-thumb" loading="lazy" width="64" height="64">` : ''}
-                </div>`).join('')}
-            </div>` : ''}
-
-            <button class="full-menu-btn" id="btn-full-menu" onclick="toggleFullMenu(true)"><span><span id="full-menu-label">${tt(`ดูเมนูทั้งหมด ${menuItems.length} รายการ`, `See the full menu · ${menuItems.length} items`, `查看完整菜单 · ${menuItems.length} 项`, `ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)}</span><span class="full-menu-sub">${tt('ทุกหมวด พร้อมราคาและระดับความเผ็ด', 'Every category, with prices and spice levels')}</span></span><span class="arrow" id="full-menu-arrow">↓</span></button>
-            <div id="full-menu-content" style="display:none;"></div>
-        </div>
-
-        <!-- ─── SECTION 2: ATMOSPHERE ─── -->
-        <div id="sec-vibe">
-            ${atmImages.length > 0 ? `
-            <div class="section-header">
-                <h2 class="section-title">${tt('บรรยากาศร้านริมโขง', 'By the Mekong')}</h2>
-                <span class="section-meta">${tt(`${atmImages.length} รูป`, `${atmImages.length} photos`, `${atmImages.length} 张`, `${atmImages.length} ຮູບ`)}</span>
+                    ${hoursSplit ? `<div class="hours-grid">
+                        <span class="hg-time">${hoursSplit[1]}</span>
+                        <span class="hours-line" id="hours-line" aria-hidden="true"><span class="hl-fill"></span><span class="hl-last"></span><span class="hl-now"><span></span></span></span>
+                        <span class="hg-time">${hoursSplit[2]}</span>
+                    </div>` : `<p class="hours-main">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</p>`}
+                    <p class="hours-count" id="hours-count" hidden>
+                        <span class="hc-label"></span>
+                        <span class="hc-time" aria-hidden="true"></span>
+                        <span class="hc-unit" aria-hidden="true" hidden></span>
+                        <span class="hc-sr" role="status"></span>
+                    </p>
+                    <dl class="visit-facts">
+                        ${lastOrder ? `<dt>${tt('ปิดรับออเดอร์', 'Last order', '最后点餐', 'ປິດຮັບອໍເດີ')}</dt><dd>${tt(`${lastOrder} น.`, lastOrder, lastOrder, lastOrder)}</dd>` : ''}
+                        ${closedDays.length ? `<dt>${tt('วันหยุด', 'Closed', '休息日', 'ມື້ພັກ')}</dt><dd>${tt(closedTh.replace('หยุด', ''), closedEn.replace('Closed on ', ''), closedZh.replace('休息', ''), closedLo.replace('ປິດ', ''))}</dd>` : ''}
+                        <dt>${tt('ที่ตั้ง', 'Location')}</dt><dd class="visit-where">${locationShortHtml}</dd>
+                        <dt>${tt('โทร', 'Call')}</dt><dd><a href="tel:+66985284217" onclick="handleCallClick(event)">098-528-4217</a></dd>
+                    </dl>
+                    <p class="visit-addr">${tt(locationText, locationTextEn, locationTextZh, locationTextLo)}</p>
+                    <div class="visit-btns">
+                        <a href="${mapUrl}" id="cta-connect-map" target="_blank" rel="noopener noreferrer" class="btn primary" onclick="handleDirectionsClick(event)">${tt('นำทางมาที่ร้าน', 'Get directions')}</a>
+                        <a href="/booking" class="btn second" onclick="handleBookingClick(event)">${tt('จองโต๊ะล่วงหน้า', 'Book a table')}</a>
+                    </div>
+                </div>
             </div>
-            <div class="gallery-grid">
-                ${atmImages.map((img, i) => `
-                <div class="gallery-item" onclick="openLightbox('${optImg(img, 900)}', 'view_atmosphere')">
-                    <img src="${optImg(img, 300, 75)}" alt="บรรยากาศร้านในบ้าน นครพนม ${i+1}" loading="lazy" decoding="async" width="200" height="200">
-                </div>`).join('')}
-            </div>` : ''}
+        </section>
 
-            ${diningCheckins.length > 0 ? `
-            <div class="section-header">
-                <h2 class="section-title">${tt('มื้อจริงจากลูกค้า', 'Real meals from guests')}</h2>
-                <span class="section-meta">${tt(`${diningCheckins.length} รูป`, `${diningCheckins.length} photos`, `${diningCheckins.length} 张`, `${diningCheckins.length} ຮູບ`)}</span>
+        <!-- ─── CONTACT ─── -->
+        <section class="sec wrap" id="sec-connect" aria-labelledby="connect-title">
+            <h2 class="title head" id="connect-title">${tt('ติดต่อและสั่งกลับบ้าน', 'Contact and takeaway', '联系与外带', 'ຕິດຕໍ່ ແລະ ສັ່ງກັບບ້ານ')}</h2>
+            <div class="rows">
+                <a href="${lineUrl}" id="cta-connect-line" target="_blank" rel="noopener noreferrer" class="row-link" onclick="handleLineClick(event)"><span>${tt('แชท LINE', 'Chat on LINE')}<span class="row-sub">${tt('สอบถามหรือสั่งอาหาร', 'Ask us or order')}</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                <a href="tel:+66985284217" id="cta-connect-call" class="row-link" onclick="handleCallClick(event)"><span>${tt('โทรหาร้าน', 'Call the shop')}<span class="row-sub">098-528-4217</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                <a href="/pickup" class="row-link" onclick="handlePickupClick(event)"><span>${tt('สั่งรับหน้าร้าน', 'Order for pickup')}<span class="row-sub">${tt('สั่งออนไลน์ แล้วแวะรับ', 'Order online, pick up at the shop')}</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                <a href="https://lin.ee/8uqmIzZ" target="_blank" rel="noopener noreferrer" class="row-link" onclick="trackClick('click_lineman', 'LINE MAN'); logAdEvent('click_lineman')"><span>${tt('เดลิเวอรีผ่าน LINE MAN', 'Delivery via LINE MAN')}<span class="row-sub">${tt('สั่งผ่านแอป LINE MAN', 'Order in the LINE MAN app')}</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                <a href="${igUrl}" target="_blank" rel="noopener noreferrer" class="row-link" onclick="trackClick('click_instagram', 'Instagram')"><span>Instagram<span class="row-sub">@inthehausth</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                <a href="${fbUrl}" target="_blank" rel="noopener noreferrer" class="row-link" onclick="trackClick('click_facebook', 'Facebook')"><span>Facebook<span class="row-sub">In the haus</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                <a href="/qa" class="row-link" onclick="trackClick('click_faq', '/qa')"><span>${tt('คำถามที่พบบ่อย', 'FAQ')}<span class="row-sub">${tt('รวมคำถามที่ลูกค้าถามบ่อย', 'Questions guests often ask')}</span></span><span class="arrow" aria-hidden="true">→</span></a>
+                ${stripPhotos.length > 0 ? '' : `<a href="/link/hauscheckin" class="row-link" onclick="trackClick('click_checkin_board', '/link/hauscheckin')"><span>${tt('บอร์ดเช็กอินลูกค้า', 'Guest check-in wall')}<span class="row-sub">${tt('รูปจากลูกค้าที่มาร้าน', 'Photos from our guests')}</span></span><span class="arrow" aria-hidden="true">→</span></a>`}
             </div>
-            <div class="gallery-grid">
-                ${diningCheckins.map((chk, i) => `
-                <div class="gallery-item" onclick="openLightbox('${optImg(chk.image_url, 900)}', 'view_atmosphere')">
-                    <img src="${optImg(chk.image_url, 300, 75)}" alt="${escapeHtml(chk.text || 'รูปจากลูกค้า')}" loading="lazy" decoding="async" width="200" height="200">
-                    ${captionText(chk.text) ? `<div class="gallery-caption"><span class="caption-text">${escapeHtml(captionText(chk.text))}</span></div>` : ''}
-                </div>`).join('')}
-            </div>` : ''}
-        </div>
-
-        <!-- ─── SECTION 3: CONTACT ─── -->
-        <div id="sec-connect">
-            <div class="section-header">
-                <h2 class="section-title">${tt('ติดต่อร้าน', 'Contact us')}</h2>
-                <span class="section-meta num">098-528-4217</span>
-            </div>
-            <a href="${mapUrl}" id="cta-connect-map" target="_blank" rel="noopener noreferrer" class="row-link ink" onclick="handleDirectionsClick(event)">
-                <span>${tt('นำทางมาร้าน', 'Get directions')}<span class="row-sub">${tt(directionsSub, directionsSubEn, directionsSubZh, directionsSubLo)}</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="${lineUrl}" id="cta-connect-line" target="_blank" rel="noopener noreferrer" class="row-link line" onclick="handleLineClick(event)">
-                <span>${tt('แชท LINE', 'Chat on LINE')}<span class="row-sub">${tt('สอบถามหรือสั่งอาหาร', 'Ask us or order')}</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="tel:+66985284217" id="cta-connect-call" class="row-link" onclick="handleCallClick(event)">
-                <span>${tt('โทรหาร้าน', 'Call the shop')}<span class="row-sub num">098-528-4217</span></span>
-                <span class="arrow">→</span>
-            </a>
-
-            <div class="section-header">
-                <h2 class="section-title">${tt('จองโต๊ะและสั่งอาหาร', 'Book &amp; order')}</h2>
-                <span class="section-meta">${tt('ไม่จองก็มาได้', 'Walk-ins welcome')}</span>
-            </div>
-            <a href="/booking" class="row-link" onclick="handleBookingClick(event)">
-                <span>${tt('จองโต๊ะล่วงหน้า', 'Book a table')}<span class="row-sub">${tt('สำหรับวันที่อยากได้โต๊ะแน่นอน', 'When you want a table for sure')}</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="/pickup" class="row-link" onclick="handlePickupClick(event)">
-                <span>${tt('สั่งรับหน้าร้าน', 'Order for pickup')}<span class="row-sub">${tt('สั่งออนไลน์ แล้วแวะรับ', 'Order online, pick up at the shop')}</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="https://lin.ee/8uqmIzZ" target="_blank" rel="noopener noreferrer" class="row-link" onclick="trackClick('click_lineman', 'LINE MAN'); logAdEvent('click_lineman')">
-                <span>${tt('เดลิเวอรีผ่าน LINE MAN', 'Delivery via LINE MAN')}<span class="row-sub">${tt('สั่งผ่านแอป LINE MAN', 'Order in the LINE MAN app')}</span></span>
-                <span class="arrow">→</span>
-            </a>
-
-            <div class="section-header">
-                <h2 class="section-title">${tt('ติดตามและข้อมูลร้าน', 'Follow &amp; info')}</h2>
-            </div>
-            <a href="${igUrl}" target="_blank" rel="noopener noreferrer" class="row-link" onclick="trackClick('click_instagram', 'Instagram')">
-                <span>Instagram<span class="row-sub">@inthehausth</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="${fbUrl}" target="_blank" rel="noopener noreferrer" class="row-link" onclick="trackClick('click_facebook', 'Facebook')">
-                <span>Facebook<span class="row-sub">In the haus</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="/qa" class="row-link" onclick="trackClick('click_faq', '/qa')">
-                <span>${tt('คำถามที่พบบ่อย', 'FAQ')}<span class="row-sub">${tt('รวมคำถามที่ลูกค้าถามบ่อย', 'Questions guests often ask')}</span></span>
-                <span class="arrow">→</span>
-            </a>
-            <a href="/link/hauscheckin" class="row-link" onclick="trackClick('click_checkin_board', '/link/hauscheckin')">
-                <span>${tt('บอร์ดเช็กอินลูกค้า', 'Guest check-in wall')}<span class="row-sub">${tt('รูปจากลูกค้าที่มาร้าน', 'Photos from our guests')}</span></span>
-                <span class="arrow">→</span>
-            </a>
-        </div>
-
-        <div class="tags-wrap">
-            ${tags.map(t => `<span class="tag-pill">${escapeHtml(t)}</span>`).join('')}
-        </div>
+        </section>
         </main>
 
-        <!-- Footer: dense colophon -->
         <footer>
-            <div class="footer-brand">${shopName}</div>
-            <div class="footer-sub">จริตจัด รสชัดเจน · Real Southern Taste</div>
-            <p class="footer-seo">ในบ้าน นครพนม · ร้านอาหารและคาเฟ่ริมโขงสำหรับคนที่มองหาร้านน่านั่งในนครพนม · อาหารรสชัด กาแฟ และเครื่องดื่ม มื้อกลางวันถึงมื้อค่ำ · ร้านเด็ดนครพนม · ร้านอาหารริมโขงใกล้ฉัน · คาเฟ่ นครพนม · ร้านกาแฟ นครพนม · จริตจัด รสชัดเจน ที่นี่นครพนม</p>
-            <div class="footer-copy">© ${new Date().getFullYear()} In the haus · Nakhon Phanom</div>
+            <div class="wrap">
+                <p class="footer-brand">${escapeHtml(mastTitle)}</p>
+                <p class="footer-sub">จริตจัด รสชัดเจน · Real Southern Taste</p>
+                <p class="footer-seo">ในบ้าน นครพนม · ร้านอาหารและคาเฟ่ริมโขงสำหรับคนที่มองหาร้านน่านั่งในนครพนม · อาหารรสชัด กาแฟ และเครื่องดื่ม มื้อกลางวันถึงมื้อค่ำ · ร้านเด็ดนครพนม · ร้านอาหารริมโขงใกล้ฉัน · คาเฟ่ นครพนม · ร้านกาแฟ นครพนม · จริตจัด รสชัดเจน ที่นี่นครพนม${tags.map(t => ` · ${escapeHtml(t)}`).join('')}</p>
+                <p class="footer-copy">© ${new Date().getFullYear()} In the haus · Nakhon Phanom</p>
+            </div>
         </footer>
 
-        <!-- Sticky bar: walk-in first (directions), booking stays available but quiet -->
-        <nav class="sticky-bar" aria-label="ติดต่อด่วน">
+        <!-- Bottom bar (phones and tablets): directions first, contact gathers LINE and the phone -->
+        <nav class="sticky-bar at-hero" aria-label="ติดต่อด่วน">
             <div class="sticky-inner">
-                <a href="${mapUrl}" id="cta-sticky-map" target="_blank" rel="noopener noreferrer" class="sticky-btn map" onclick="handleDirectionsClick(event)">
-                    <span>${tt('นำทาง', 'Directions')}</span>
-                    <span class="sticky-sub">${tt(lastPhraseHtml(settings.link_directions_sub || DEFAULT_SETTINGS.link_directions_sub), phrasesHtml(settings.link_directions_sub_en || DEFAULT_SETTINGS.link_directions_sub_en, / (?=from )/, ' '), lastPhraseHtml(settings.link_directions_sub_zh || DEFAULT_SETTINGS.link_directions_sub_zh), lastPhraseHtml(settings.link_directions_sub_lo || DEFAULT_SETTINGS.link_directions_sub_lo))}</span>
-                </a>
-                <a href="${lineUrl}" id="cta-sticky-line" target="_blank" rel="noopener noreferrer" class="sticky-btn line" onclick="handleLineClick(event)">${tt('แชท LINE', 'LINE chat')}</a>
-                <a href="tel:+66985284217" id="cta-sticky-call" class="sticky-btn" onclick="handleCallClick(event)">${tt('โทร', 'Call')}</a>
-                <a href="/booking" id="cta-sticky-booking" class="sticky-btn" onclick="handleBookingClick(event)">${tt('จองโต๊ะ', 'Book')}</a>
+                <a href="${mapUrl}" id="cta-sticky-map" target="_blank" rel="noopener noreferrer" class="sticky-btn sticky-map" onclick="handleDirectionsClick(event)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4.3-4.2-6.5-7.7-6.5-10.8a6.5 6.5 0 0 1 13 0c0 3.1-2.2 6.6-6.5 10.800z"/><circle cx="12" cy="10.2" r="2.3"/></svg><span>${tt('นำทาง', 'Directions')}</span></a>
+                <a href="#sec-menu" id="cta-sticky-menu" class="sticky-btn" onclick="handleMenuClick(event)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4h13v16h-13zM9 9h6M9 13h6"/></svg><span>${tt('ดูเมนู', 'Menu')}</span></a>
+                <a href="/booking" id="cta-sticky-booking" class="sticky-btn" onclick="handleBookingClick(event)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6h15v14h-15zM4.5 10.500h15M8.5 3.500V8M15.5 3.500V8"/></svg><span>${tt('จองโต๊ะ', 'Book')}</span></a>
+                <button type="button" id="cta-sticky-contact" class="sticky-btn" data-pop aria-controls="contact-pop" aria-expanded="false" onclick="toggleContact()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5h15v11h-8l-4 3.800V16h-3z"/></svg><span>${tt('ติดต่อ', 'Contact')}</span></button>
+            </div>
+            <div class="pop up" id="contact-pop" role="group" aria-label="ติดต่อร้าน">
+                <a href="${lineUrl}" id="cta-sticky-line" target="_blank" rel="noopener noreferrer" onclick="handleLineClick(event)">${tt('แชท LINE', 'LINE chat')}</a>
+                <a href="tel:+66985284217" id="cta-sticky-call" onclick="handleCallClick(event)"><span>${tt('โทร', 'Call')}</span><span class="num">098-528-4217</span></a>
             </div>
         </nav>
     </div>
@@ -1857,152 +1322,33 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         // ─── FIRST-TIME SET CHOOSER (tabs by party size) ───
         const starterCard = document.getElementById('starter-card');
         // ─── MOTION (motion.dev, mini WAAPI build) ───
-        // One cached import for the set chooser and the food cards. Nothing on /link waits for it: until it arrives
-        // (or if it fails, or the guest prefers reduced motion) every state change is the plain CSS one.
+        // One cached import for the food cards. Nothing on /link waits for it: until it arrives (or if it fails, or the
+        // guest prefers reduced motion) the cards are the finished ones in the HTML.
         const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        let motionAnimate = null, motionLoading = null;
+        let motionLoading = null;
         function loadMotion() {
             if (!motionLoading) {
-                motionLoading = import('https://cdn.jsdelivr.net/npm/motion@12.23.26/mini/+esm').then(function(m) { motionAnimate = m.animate; return m.animate; });
+                motionLoading = import('https://cdn.jsdelivr.net/npm/motion@12.23.26/mini/+esm').then(function(m) { return m.animate; });
             }
             return motionLoading;
         }
-        const EASE_OUT = [0.16, 1, 0.3, 1];
-        const STAGE_EASE = [0.2, 0.8, 0.2, 1];
-        let setSwitchGen = 0;
-        // Set chooser (owner 2026-11-24, after the MotionBlurLinkIndex reference). Order on screen: party sizes, then the photo
-        // stage, then that group's sets. The stage always shows the chosen set's photo: a party size picks its group (and the
-        // set chosen there before, else its starter set), a set row picks that set. Nothing changes height.
-        function stageCross(animate, fromImg, toImg, dir) {
-            if (fromImg && fromImg !== toImg) {
-                fromImg.style.visibility = 'visible';
-                animate(fromImg, { opacity: [1, 0], transform: ['translateX(0) scale(1)', 'translateX(' + (-dir * 32) + 'px) scale(1.04)'], filter: ['blur(0px)', 'blur(10px)'] }, { duration: 0.45, ease: STAGE_EASE });
-            }
-            if (toImg && toImg !== fromImg) animate(toImg, { opacity: [0, 1], transform: ['translateX(' + (dir * 40) + 'px) scale(1.08)', 'translateX(0) scale(1)'], filter: ['blur(12px)', 'blur(0px)'] }, { duration: 0.45, ease: STAGE_EASE });
-        }
-        // If frames stall (a background tab, a busy phone), jump every part to its end state so nothing is left half-switched
-        function settleLater(gen, els) {
-            setTimeout(function() {
-                if (gen !== setSwitchGen) return;
-                els.forEach(function(el) {
-                    if (!el) return;
-                    if (el.getAnimations) el.getAnimations().forEach(function(a) { try { a.finish(); } catch (e) {} });
-                    el.style.visibility = '';
-                });
-            }, 600);
-        }
-        function stageImg(group, idx) { return starterCard.querySelector('.set-stage-img[data-group="' + group + '"][data-set="' + idx + '"]'); }
-        // Shows one set: stage photo, counter, pressed row. Clears any inline motion styles first.
-        function showSet(group, idx) {
-            const panel = starterCard.querySelector('.set-panel[data-group="' + group + '"]');
-            const img = stageImg(group, idx);
-            starterCard.querySelectorAll('.set-stage-img').forEach(function(el) {
-                el.toggleAttribute('data-on', el === img);
-                el.style.opacity = ''; el.style.visibility = ''; el.style.transform = ''; el.style.filter = '';
-            });
-            if (panel) {
-                panel.dataset.sel = String(idx);
-                panel.querySelectorAll('.set-row').forEach(function(r) { r.setAttribute('aria-pressed', String(r.dataset.set === String(idx))); });
-                const n = starterCard.querySelector('.set-stage-n'), total = starterCard.querySelector('.set-stage-total');
-                if (n) n.textContent = String(idx + 1);
-                if (total) total.textContent = String(panel.querySelectorAll('.set-row').length);
-            }
-            if (img && img.loading === 'lazy') img.loading = 'eager';
-        }
-        function canAnimate(silent) { return !silent && motionAnimate && !REDUCED_MOTION; }
 
         function selectSetGroup(key, silent) {
             if (!starterCard) return;
-            const toPanel = starterCard.querySelector('.set-panel[data-group="' + key + '"]');
-            if (!toPanel) return;
-            const fromPanel = starterCard.querySelector('.set-panel[data-on]');
-            const fromImg = starterCard.querySelector('.set-stage-img[data-on]');
-            const toTab = starterCard.querySelector('.set-tab[data-group="' + key + '"]');
-            const fromTab = starterCard.querySelector('.set-tab[aria-selected="true"]');
-            const idx = Number(toPanel.dataset.sel || 0);
-            const toImg = stageImg(key, idx);
-            const animate = canAnimate(silent) && fromPanel !== toPanel ? motionAnimate : null;
-            const gen = ++setSwitchGen;
-
-            starterCard.querySelectorAll('.set-panel').forEach(function(p) {
-                const on = p === toPanel;
-                p.toggleAttribute('data-on', on);
-                p.inert = !on;
-                p.style.opacity = ''; p.style.visibility = '';
+            const panel = starterCard.querySelector('.set-panel[data-group="' + key + '"]');
+            if (!panel || !panel.hidden) return;
+            if (!silent) panel.parentNode.classList.add('switched');
+            starterCard.querySelectorAll('.set-panel').forEach(function(p) { p.hidden = p !== panel; });
+            starterCard.querySelectorAll('.set-tab').forEach(function(t, i) {
+                const on = t.dataset.group === key;
+                t.setAttribute('aria-selected', String(on));
+                if (on) t.parentNode.style.setProperty('--i', i);
             });
-            starterCard.querySelectorAll('.set-tab').forEach(function(t) { t.setAttribute('aria-selected', String(t.dataset.group === key)); });
-            showSet(key, idx);
-            if (toTab) placeSetIndicator(toTab);
-
-            if (animate && toTab) {
-                const dir = fromTab && (fromTab.compareDocumentPosition(toTab) & Node.DOCUMENT_POSITION_FOLLOWING) ? 1 : -1;
-                const tabs = toTab.parentNode;
-                let ind = tabs.querySelector('.set-tab-ind');
-                if (!ind) { ind = document.createElement('span'); ind.className = 'set-tab-ind'; ind.setAttribute('aria-hidden', 'true'); tabs.appendChild(ind); }
-                tabs.classList.add('has-ind');
-                placeSetIndicator(toTab);
-                if (fromTab) animate(ind, { transform: ['translateY(' + (fromTab.offsetTop - toTab.offsetTop) + 'px)', 'translateY(0)'] }, { duration: 0.18, ease: EASE_OUT });
-                stageCross(animate, fromImg, toImg, dir);
-                if (fromPanel) {
-                    fromPanel.style.visibility = 'visible';
-                    animate(fromPanel, { opacity: [1, 0] }, { duration: 0.12, ease: 'easeOut' });
-                }
-                animate(toPanel, { opacity: [0, 1] }, { duration: 0.18, delay: 0.06, ease: 'easeOut' });
-                settleLater(gen, [ind, fromImg, toImg, fromPanel, toPanel]);
-            }
             if (!silent) logAdEvent('select_starter_set');
-        }
-
-        // A set row: put that set's photo on the stage (new photo in from the side of the row order)
-        function selectSet(group, idx) {
-            if (!starterCard) return;
-            const panel = starterCard.querySelector('.set-panel[data-group="' + group + '"]');
-            if (!panel || !panel.hasAttribute('data-on')) return;
-            const cur = Number(panel.dataset.sel || 0);
-            if (cur === idx) return;
-            const fromImg = starterCard.querySelector('.set-stage-img[data-on]');
-            const toImg = stageImg(group, idx);
-            const gen = ++setSwitchGen;
-            showSet(group, idx);
-            if (canAnimate(false)) {
-                stageCross(motionAnimate, fromImg, toImg, idx > cur ? 1 : -1);
-                settleLater(gen, [fromImg, toImg]);
-            }
-            logAdEvent('select_set_item');
-        }
-
-        // Keeps the sliding row under the selected party size (after a switch without motion, or a resize)
-        function placeSetIndicator(toTab) {
-            const ind = toTab.parentNode.querySelector('.set-tab-ind');
-            if (!ind) return;
-            ind.style.left = toTab.offsetLeft + 'px';
-            ind.style.top = toTab.offsetTop + 'px';
-            ind.style.width = toTab.offsetWidth + 'px';
-            ind.style.height = toTab.offsetHeight + 'px';
-            ind.style.transform = '';
-        }
-        // When a finger reaches the chooser: fetch Motion and load and decode every set photo, so the first tap already crosses over
-        // (a photo decoded on its first show holds the cross-over still for a few frames)
-        if (starterCard) {
-            const warm = function() {
-                if (!REDUCED_MOTION) loadMotion().catch(function() {});
-                starterCard.querySelectorAll('img.set-stage-img').forEach(function(img) {
-                    img.loading = 'eager';
-                    if (img.decode) img.decode().catch(function() {});
-                });
-            };
-            starterCard.querySelectorAll('.set-tabs, .set-details').forEach(function(el) {
-                ['pointerenter', 'touchstart', 'focusin'].forEach(function(ev) { el.addEventListener(ev, warm, { once: true, passive: true }); });
-            });
-            window.addEventListener('resize', function() {
-                const sel = starterCard.querySelector('.set-tab[aria-selected="true"]');
-                if (sel) placeSetIndicator(sel);
-            }, { passive: true });
         }
         function handleStarterClick(e, target) {
             logAdEvent('click_starter_set');
-            if (target === 'directions') handleDirectionsClick(e);
-            else if (target === 'call') handleCallClick(e);
+            if (target === 'call') handleCallClick(e);
             else if (target === 'booking') handleBookingClick(e);
             else handlePickupClick(e);
         }
@@ -2017,7 +1363,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const now = Number(parts.find(p => p.type === 'hour').value) * 60 + Number(parts.find(p => p.type === 'minute').value);
                 // The server already picked the group; this only corrects a page served from the CDN cache across the window edge
                 const inLunch = now >= Number(w[1]) * 60 + Number(w[2]) && now < Number(w[3]) * 60 + Number(w[4]);
-                const shown = (starterCard.querySelector('.set-panel[data-on]') || {}).dataset;
+                const shown = (starterCard.querySelector('.set-panel:not([hidden])') || {}).dataset;
                 const target = inLunch ? '1' : starterCard.dataset.default;
                 if (target && shown && shown.group !== target) selectSetGroup(target, true);
             } catch(e) {}
@@ -2036,33 +1382,45 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             logAdEvent('select_mood_' + key);
         }
 
-        // ─── TAB SWITCHING ───
-        // All three sections stay on the page; the strip is a sticky index that scrolls to them
-        // and highlights whichever one is under the reader (no hide/show jumps).
-        const SECTIONS = ['menu', 'vibe', 'connect'];
-        function markSection(name) {
-            SECTIONS.forEach(function(s) {
-                const b = document.getElementById('tab-btn-' + s);
-                if (!b) return;
-                b.className = 'tab-btn' + (s === name ? ' active' : '');
-                b.setAttribute('aria-selected', String(s === name));
+        // ─── SMALL MENUS (language, contact) ───
+        function popButton(p) { return document.querySelector('[data-pop][aria-controls="' + p.id + '"]'); }
+        function closePops() {
+            document.querySelectorAll('.pop[data-open]').forEach(function(p) {
+                p.removeAttribute('data-open');
+                popButton(p).setAttribute('aria-expanded', 'false');
             });
-            const bar = document.querySelector('.tab-bar');
-            if (bar && SECTIONS.indexOf(name) !== -1) bar.style.setProperty('--tab-i', SECTIONS.indexOf(name));
         }
-        function switchSection(name) {
-            markSection(name);
-            const sec = document.getElementById('sec-' + name);
-            if (sec) sec.scrollIntoView({ block: 'start' });
+        // Returns true when the menu is now open
+        function togglePop(id) {
+            const p = document.getElementById(id);
+            const open = !p.hasAttribute('data-open');
+            closePops();
+            if (open) { p.setAttribute('data-open', ''); popButton(p).setAttribute('aria-expanded', 'true'); }
+            return open;
         }
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('[data-pop]') && (!e.target.closest('.pop') || e.target.closest('.pop a'))) closePops();
+        });
+        document.addEventListener('keydown', function(e) {
+            const p = e.key === 'Escape' && document.querySelector('.pop[data-open]');
+            if (p) { closePops(); popButton(p).focus(); }
+        });
+
+        // ─── BOTTOM BAR ───
+        // Waits below the edge while the opening's own buttons are on screen, so the same action never shows twice.
+        // The header's map button (desktop) is an outline for that time and the filled one afterwards.
         (function() {
-            if (!('IntersectionObserver' in window)) return;
-            const io = new IntersectionObserver(function(entries) {
-                entries.forEach(function(en) {
-                    if (en.isIntersecting) markSection(en.target.id.replace('sec-', ''));
-                });
-            }, { rootMargin: '-45% 0px -50% 0px' });
-            SECTIONS.forEach(function(s) { const el = document.getElementById('sec-' + s); if (el) io.observe(el); });
+            const bar = document.querySelector('.sticky-bar.at-hero');
+            const acts = document.querySelector('.hero-btns, .loc-hero .btn');
+            const mapBtn = document.querySelector('.top-map');
+            if (!bar) return;
+            if (!acts || !('IntersectionObserver' in window)) { bar.classList.remove('at-hero'); return; }
+            new IntersectionObserver(function(entries) {
+                const atHero = entries[entries.length - 1].isIntersecting;
+                bar.classList.toggle('at-hero', atHero);
+                mapBtn.classList.toggle('second', atHero);
+                mapBtn.classList.toggle('primary', !atHero);
+            }).observe(acts);
         })();
 
         // ─── REVEAL ON SCROLL ───
@@ -2071,17 +1429,19 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             const io = new IntersectionObserver(function(entries) {
                 entries.forEach(function(en) {
                     if (!en.isIntersecting) return;
-                    en.target.classList.add('in');
-                    io.unobserve(en.target);
+                    const el = en.target;
+                    io.unobserve(el);
+                    el.classList.add('in');
+                    // Done: hand the element back to its own transitions (press, hover)
+                    setTimeout(function() { el.classList.remove('rise', 'in'); }, 900);
                 });
-            }, { rootMargin: '0px 0px -8% 0px' });
+            }, { rootMargin: '0px 100% -6% 100%' });
             const fold = window.innerHeight;
-            // One style, few targets: headings and photos only. Rows, facts and the footer just scroll in.
-            document.querySelectorAll('.section-header, .gallery-item').forEach(function(el) {
+            document.querySelectorAll('.title, .lede, .sig, .said-text, .said-by, .said-photo, .mood, .mood-lists, .air .shot, .set-tabs, .set-panels, .fc-strip, .strip-item, .visit-photo, .visit-body, .row-link, .footer-brand').forEach(function(el) {
                 if (el.getBoundingClientRect().top < fold) return;
-                const sibs = Array.prototype.indexOf.call(el.parentNode.children, el);
-                el.style.setProperty('--d', (sibs % 3) * 40 + 'ms');
-                el.classList.add('reveal');
+                const i = Array.prototype.indexOf.call(el.parentNode.children, el);
+                el.style.setProperty('--d', (i % 4) * 60 + 'ms');
+                el.classList.add('rise');
                 io.observe(el);
             });
         })();
@@ -2089,7 +1449,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         // ─── LAZY PHOTOS FADE IN ───
         // Only photos still loading are touched, so nothing is hidden without JS or when already cached
         (function() {
-            document.querySelectorAll('.gallery-item img[loading="lazy"]').forEach(function(img) {
+            document.querySelectorAll('.shot img[loading="lazy"]').forEach(function(img) {
                 if (img.complete) return;
                 img.classList.add('img-wait');
                 const done = function() { img.classList.remove('img-wait'); };
@@ -2117,6 +1477,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             if (code === 'lo') loadLaoFont();
             try { localStorage.setItem('haus_lang', code); } catch (e) {}
             document.querySelectorAll('.lang-cell').forEach(function(b) { b.setAttribute('aria-pressed', String(b.dataset.lang === code)); });
+            closePops();
             logAdEvent('switch_lang_' + code);
         }
         setLang.sync = function() {
@@ -2311,18 +1672,10 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     const nowAdj = now < open ? now + 24 * 60 : now;
                     const left = kitchen - nowAdj;
                     if (left > 0 && left <= 60) {
-                        const h = Math.floor(left / 60), mm = left % 60;
-                        // Each phrase stays on one line ("เหลืออีก 21 นาที" never splits)
-                        note.innerHTML = TT('<span class="nb">ปิดรับออเดอร์ ' + k[1] + ':' + k[2] + '</span> · <span class="nb">เหลืออีก ' + (h ? h + ' ชม. ' : '') + (mm ? mm + ' นาที' : '') + '</span>',
-                            '<span class="nb">Last order ' + k[1] + ':' + k[2] + '</span> · <span class="nb">' + (h ? h + ' h ' : '') + (mm ? mm + ' min' : '') + ' left</span>',
-                            '<span class="nb">最后点餐 ' + k[1] + ':' + k[2] + '</span> · <span class="nb">还剩 ' + (h ? h + ' 小时 ' : '') + (mm ? mm + ' 分钟' : '') + '</span>',
-                            '<span class="nb">ຮັບອໍເດີຮອດ ' + k[1] + ':' + k[2] + '</span> · <span class="nb">ເຫຼືອອີກ ' + (h ? h + ' ຊມ. ' : '') + (mm ? mm + ' ນາທີ' : '') + '</span>');
+                        note.innerHTML = TT('สั่งได้อีก ' + left + ' นาที', left + ' min to last order', '还可点餐 ' + left + ' 分钟', 'ສັ່ງໄດ້ອີກ ' + left + ' ນາທີ');
                         note.hidden = false;
                     } else if (left <= 0) {
-                        note.innerHTML = TT('<span class="nb">ปิดรับออเดอร์แล้ว</span> · <span class="nb">ร้านเปิดถึง ' + m[3] + ':' + m[4] + ' น.</span>',
-                            '<span class="nb">Kitchen closed</span> · <span class="nb">open until ' + m[3] + ':' + m[4] + '</span>',
-                            '<span class="nb">已停止点餐</span> · <span class="nb">营业至 ' + m[3] + ':' + m[4] + '</span>',
-                            '<span class="nb">ປິດຮັບອໍເດີແລ້ວ</span> · <span class="nb">ຮ້ານເປີດຮອດ ' + m[3] + ':' + m[4] + '</span>');
+                        note.innerHTML = TT('ปิดรับออเดอร์แล้ว', 'Kitchen closed', '已停止点餐', 'ປິດຮັບອໍເດີແລ້ວ');
                         note.hidden = false;
                     }
                     if (!note.hidden && hoursLine) hoursLine.hidden = true;
@@ -2601,22 +1954,24 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             return '<span class="heat h' + level + '" role="img" aria-label="ความเผ็ด: ' + label + '"><span class="heat-cells" aria-hidden="true">' + cells + '</span><span class="heat-label">' + TT(label, labelEn) + '</span></span>';
         }
 
-        // From the first-time block: open the full menu and bring it under the tab strip
+        // Height of the header while it is stuck to the top (desktop only)
+        function stuckHeight() {
+            const top = document.querySelector('.top');
+            return getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0;
+        }
+        // "ดูเมนู" anywhere on the page: open the full menu and bring it to the top of the screen
         function jumpToFullMenu(e) {
             if (e) e.preventDefault();
-            markSection('menu');
             if (document.getElementById('full-menu-content').style.display === 'none') toggleFullMenu();
-            const bar = document.querySelector('.tab-bar');
-            const top = document.getElementById('btn-full-menu').getBoundingClientRect().top + window.scrollY - bar.offsetHeight;
-            const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            window.scrollTo({ top: top, behavior: smooth ? 'smooth' : 'auto' });
+            const y = document.getElementById('btn-full-menu').getBoundingClientRect().top + window.scrollY - stuckHeight() - 8;
+            window.scrollTo({ top: y, behavior: REDUCED_MOTION ? 'auto' : 'smooth' });
         }
 
         function jumpToCategory(btn) {
             const target = document.getElementById(btn.dataset.cat);
             if (!target) return;
-            const offset = document.querySelector('.tab-bar').offsetHeight + document.querySelector('.cat-index').offsetHeight;
-            window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset + 1, behavior: 'smooth' });
+            const offset = stuckHeight() + document.querySelector('.cat-index').offsetHeight;
+            window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - offset + 1, behavior: REDUCED_MOTION ? 'auto' : 'smooth' });
         }
 
         // ─── FULL MENU (fetched on demand from /link?part=menu, not inlined in the page) ───
@@ -2654,15 +2009,15 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             raw.categories.forEach((cat, ci) => {
                 const cItems = raw.menuItems.filter(i => i.category_id === cat.id);
                 if (cItems.length === 0) return;
-                const shortTh = String(cat.name || '').replace(/\s*\(.*\)\s*/, '').trim() || cat.name;
+                const shortTh = String(cat.name || '').replace(/\\s*\\(.*\\)\\s*/, '').trim() || cat.name;
                 index += '<button type="button" class="cat-chip" data-cat="cat-' + ci + '" onclick="jumpToCategory(this)">' + TT(escapeClientHtml(shortTh), escapeClientHtml(cat.name_en || shortTh), cat.name_zh && escapeClientHtml(cat.name_zh), cat.name_lo && escapeClientHtml(cat.name_lo)) + '</button>';
-                html += '<div class="section-header sub" id="cat-' + ci + '"><h3 class="section-title">' + TT(escapeClientHtml(cat.name), escapeClientHtml(cat.name_en || cat.name), cat.name_zh && escapeClientHtml(cat.name_zh), cat.name_lo && escapeClientHtml(cat.name_lo)) + '</h3><span class="section-meta">' + TT(cItems.length + ' รายการ', cItems.length + ' items', cItems.length + ' 项', cItems.length + ' ລາຍການ') + '</span></div><div>';
+                html += '<div class="section-header sub" id="cat-' + ci + '"><h3 class="section-title">' + TT(escapeClientHtml(cat.name), escapeClientHtml(cat.name_en || cat.name), cat.name_zh && escapeClientHtml(cat.name_zh), cat.name_lo && escapeClientHtml(cat.name_lo)) + '</h3><span class="section-meta">' + TT(cItems.length + ' รายการ', cItems.length + ' items', cItems.length + ' 项', cItems.length + ' ລາຍການ') + '</span></div><div class="items two">';
                 cItems.forEach(item => {
-                    const thumb = item.image_url ? '<img src="https://wsrv.nl/?url=' + encodeURIComponent(item.image_url.split('?')[0]) + '&w=128&q=75&output=webp" alt="' + escapeClientHtml(item.name) + '" class="item-thumb" loading="lazy" width="64" height="64">' : '';
+                    const thumb = item.image_url ? '<button type="button" class="item-zoom" aria-label="ขยายรูป ' + escapeClientHtml(item.name) + '"><img src="https://wsrv.nl/?url=' + encodeURIComponent(item.image_url.split('?')[0]) + '&w=264&q=75&output=webp" alt="" class="item-thumb" loading="lazy" width="88" height="88"></button>' : '';
                     const bigImg = item.image_url ? 'https://wsrv.nl/?url=' + encodeURIComponent(item.image_url.split('?')[0]) + '&w=800&q=75&output=webp' : '';
                     const clickAttr = bigImg ? ' data-img="' + bigImg + '" onclick="openLightbox(this.dataset.img)"' : '';
                     const descHtml = clientItemDesc(item);
-                    html += '<div class="item-row' + (bigImg ? ' zoomable' : '') + '"' + clickAttr + '><div class="item-info"><div class="item-name">' + clientItemName(item) + '</div>' + descHtml + '<div class="item-price num">฿' + escapeClientHtml(item.price) + '</div>' + clientHeat(item.spice) + '</div>' + thumb + '</div>';
+                    html += '<div class="item-row' + (bigImg ? ' zoomable' : '') + '"' + clickAttr + '><div class="item-info"><div class="item-name">' + clientItemName(item) + '</div>' + descHtml + '<div class="item-facts"><span class="item-price num">฿' + escapeClientHtml(item.price) + '</span>' + clientHeat(item.spice) + '</div></div>' + thumb + '</div>';
                 });
                 html += '</div>';
             });
@@ -2679,7 +2034,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                             if (on) nav.scrollTo({ left: c.offsetLeft - 16, behavior: 'smooth' });
                         });
                     });
-                }, { rootMargin: '-110px 0px -70% 0px' });
+                }, { rootMargin: '-' + (stuckHeight() + 80) + 'px 0px -70% 0px' });
                 content.querySelectorAll('.section-header.sub[id]').forEach(function(h) { catIo.observe(h); });
             }
         }
@@ -2870,7 +2225,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             }
         }
 
-        // Outbound links without an ad conversion of their own (Instagram, Facebook, FAQ, check-in board,
+        // Clicks without an ad conversion of their own (menu, contact menu, Instagram, Facebook, FAQ, check-in board,
         // LINE MAN): same dataLayer shape as click_line / click_call, so GTM can pick them up by event name
         function trackClick(eventName, destination) {
             if (isDebounced(eventName)) return;
@@ -2880,6 +2235,20 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 target_destination: destination,
                 page_path: PAGE_PATH
             });
+        }
+
+        // "ดูเมนู" buttons (hero, header, bottom bar): counted apart from view_full_menu (the full menu opened, by any button)
+        function handleMenuClick(e) {
+            trackClick('click_menu', 'full menu');
+            logAdEvent('click_menu');
+            jumpToFullMenu(e);
+        }
+
+        // Contact button in the bottom bar. LINE and the phone inside it keep their own events (click_line, click_call).
+        function toggleContact() {
+            if (!togglePop('contact-pop')) return;
+            trackClick('open_contact', 'contact menu');
+            logAdEvent('open_contact');
         }
 
         function handleCallClick(e) {
