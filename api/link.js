@@ -82,7 +82,8 @@ const DEFAULT_SETTINGS = {
     // "First time here?" chooser lists every available item in these categories: comma list matched
     // against the category's Thai or English name, case-insensitive (see isSetCategory)
     link_set_category: "เซ็ต, Set",
-    // Photo at the top of /link (shop front at dusk). Any public image URL; it is cut to 9:7 from the top.
+    // Photo at the top of /link (shop front at dusk). Any public image URL; it is cut to 4:5 from the top
+    // and the opening line sits on its lower part, so keep the sign in the top half.
     link_story_image: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/checkins/scraped_1786427658411.jpg",
     // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
     // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
@@ -114,9 +115,9 @@ const STORY = {
     zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '地道泰南菜，就在湄公河畔 · 距那伽广场车程 2 分钟' },
     lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ລົດຊາດປັກໃຕ້ແທ້ ຢູ່ແຄມຂອງນີ້ເອງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
 }
-// Shop front photo above the line, cut to 9:7 from the top (the shop sign sits high in the frame)
+// Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame)
 function storyPhoto(url) {
-    const at = w => `${optImg(url, w, 72)}&h=${Math.round(w * 7 / 9)}&fit=cover&a=top`
+    const at = w => `${optImg(url, w, 72)}&h=${Math.round(w * 5 / 4)}&fit=cover&a=top`
     return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(max-width: 560px) 100vw, 560px' }
 }
 
@@ -1057,15 +1058,22 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         /* Opening line: the shop talking. The first half is there from the first paint; the reply comes after a breath,
            one spoken chunk at a time, the last one a touch later because that is where the voice lands. Plays once.
            Pure CSS on opacity/transform; the space is reserved, so nothing below moves. */
-        .story { background: var(--brand-plum); color: var(--color-paper); }
-        .story-photo { width: 100%; aspect-ratio: 9 / 7; object-fit: cover; background: var(--brand-plum-2); }
-        .story-body { padding: var(--space-5) var(--space-4) var(--space-6); }
-        .story-line { font-family: var(--font-display); font-size: 36px; font-weight: 700; line-height: 1.4; }
-        .story-line :is(.l-en, .l-zh, .l-lo):not(.l-th) { font-size: 32px; }
+        /* The line sits on the photo, below the shop sign (the sign ends at half the page width). Height: 4:5, less when the
+           bottom bar would cover the line, never so little that the line climbs onto the sign. */
+        .story { position: relative; overflow: hidden; background: var(--brand-plum); color: var(--color-paper); height: min(125vw, 600px, 100svh - 260px); min-height: calc(min(50vw, 280px) + 216px); }
+        .story-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+        .story-body { position: absolute; inset: auto 0 0 0; padding: 72px var(--space-4) var(--space-5); text-align: center; background: linear-gradient(to top, oklch(25.18% 0.1001 348.33 / 0.94), oklch(25.18% 0.1001 348.33 / 0.82) 70%, oklch(25.18% 0.1001 348.33 / 0)); }
+        .story-line { font-family: var(--font-display); font-size: 44px; font-weight: 700; line-height: 1.35; }
+        /* Tighter than the 1.5 Thai rule: one short fixed line with no lower vowels, and the two halves are one sentence (owner 2026-12-25) */
+        .story-line .l-th { line-height: 1.08; }
+        .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 40px; }
+        .story-line .l-en:not(.l-th) { font-size: 32px; }
         .story-say, .story-reply { display: block; }
         .story-w { display: inline-block; }
-        .story-sub { margin-top: var(--space-2); font-size: var(--text-md); color: var(--on-plum-2); }
-        @media (max-width: 359px) { .story-line, .story-line :is(.l-en, .l-zh, .l-lo):not(.l-th) { font-size: 28px; } .story-sub .nb { white-space: normal; } }
+        .story-sub { margin-top: var(--space-2); font-size: var(--text-md); }
+        @media (max-width: 359px) { .story-line { font-size: 36px; } .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 32px; } .story-line .l-en:not(.l-th) { font-size: 28px; } .story-sub .nb { display: inline-block; white-space: normal; } }
+        /* Short screens (small phones, in-app browsers): keep both halves of the line above the bottom bar */
+        @media (max-height: 640px) { .story { min-height: calc(min(50vw, 280px) + 186px); } .story-body { padding-bottom: var(--space-4); } .story-line { font-size: 36px; } .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 34px; } }
         @media (prefers-reduced-motion: no-preference) {
             .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--w) * 170ms); }
             .story-w:last-child { animation-delay: calc(680ms + var(--w) * 170ms); }
@@ -1513,7 +1521,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         ${showStory ? `<!-- Opening: shop front, then the shop's own line -->
         <section class="story" aria-labelledby="story-line">
-            <img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="700" loading="eager" fetchpriority="high">
+            <img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="1125" loading="eager" fetchpriority="high">
             <div class="story-body">
                 <h2 class="story-line" id="story-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}</h2>
                 <p class="story-sub">${tt(...['th', 'en', 'zh', 'lo'].map(l => phrasesHtml(STORY[l].sub, '·', ' ')))}</p>
