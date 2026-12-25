@@ -68,20 +68,26 @@ const DEFAULT_SETTINGS = {
     link_usp_en: "A Mekong café with real Southern Thai food · Sip from midday, mild dishes for every palate",
     link_usp_zh: "湄公河畔的咖啡馆，地道泰南家常菜 · 中午就能来坐坐，也有不辣的菜",
     link_usp_lo: "ຄາເຟ່ແຄມຂອງທີ່ມີອາຫານປັກໃຕ້ແທ້ໆ · ມານັ່ງຊິວໄດ້ຕັ້ງແຕ່ຕອນທ່ຽງ ຄົນບໍ່ກິນເຜັດກໍມີເມນູ",
-    link_location_short_zh: "湄公河畔 · 距那伽广场 2 分钟 · 有停车位",
-    link_location_short_lo: "ແຄມຂອງ · ຫ່າງຈາກລານພະຍານາກ 2 ນາທີ · ມີບ່ອນຈອດລົດ",
-    link_directions_sub_zh: "距那伽广场 2 分钟",
-    link_directions_sub_lo: "ຫ່າງຈາກລານພະຍານາກ 2 ນາທີ",
-    link_location_text_zh: "位于那空拍侬湄公河畔的顺通威集路（Sunthorn Wichit Road），距那伽神像广场（Phaya Si Satta Nakharat）约 2 分钟",
-    link_location_text_lo: "ຮ້ານຕັ້ງຢູ່ຖະໜົນສຸນທອນວິຈິດ ແຄມແມ່ນ້ຳຂອງ ນະຄອນພະນົມ ຫ່າງຈາກລານພະຍາສີສັດຕະນາຄະລາດ 2 ນາທີ",
-    link_location_short_en: "By the Mekong · 2 min from Naga Square · Parking",
-    link_directions_sub_en: "2 min from Naga Square",
-    link_location_text_en: "On Sunthorn Wichit Road, 2 minutes from Phaya Si Satta Nakharat (Naga) Square, by the Mekong, Nakhon Phanom",
-    link_location_short: "ริมโขง · ห่าง 2 นาที จากลานพญานาค · มีที่จอดรถ",
-    link_directions_sub: "ห่าง 2 นาที จากลานพญานาค",
+    link_location_short_zh: "湄公河畔 · 距那伽广场车程 2 分钟 · 有停车位",
+    link_location_short_lo: "ແຄມຂອງ · ຂັບລົດ 2 ນາທີ ຈາກລານພະຍານາກ · ມີບ່ອນຈອດລົດ",
+    link_directions_sub_zh: "距那伽广场 车程 2 分钟",
+    link_directions_sub_lo: "ຂັບລົດ 2 ນາທີ ຈາກລານພະຍານາກ",
+    link_location_text_zh: "位于那空拍侬湄公河畔的顺通威集路（Sunthorn Wichit Road），距那伽神像广场（Phaya Si Satta Nakharat）车程约 2 分钟",
+    link_location_text_lo: "ຮ້ານຕັ້ງຢູ່ຖະໜົນສຸນທອນວິຈິດ ແຄມແມ່ນ້ຳຂອງ ນະຄອນພະນົມ ຂັບລົດ 2 ນາທີຈາກລານພະຍາສີສັດຕະນາຄະລາດ",
+    link_location_short_en: "By the Mekong · 2 min drive from Naga Square · Parking",
+    link_directions_sub_en: "2 min drive from Naga Square",
+    link_location_text_en: "On Sunthorn Wichit Road, a 2-minute drive from Phaya Si Satta Nakharat (Naga) Square, by the Mekong, Nakhon Phanom",
+    link_location_short: "ริมโขง · ขับรถ 2 นาที จากลานพญานาค · มีที่จอดรถ",
+    link_directions_sub: "ขับรถ 2 นาที จากลานพญานาค",
     // "First time here?" chooser lists every available item in these categories: comma list matched
     // against the category's Thai or English name, case-insensitive (see isSetCategory)
     link_set_category: "เซ็ต, Set",
+    // Photo at the top of /link (shop front at dusk). Any public image URL; it is cut to 9:7 from the top.
+    link_story_image: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/checkins/scraped_1786427658411.jpg",
+    // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
+    // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
+    // that link_spice_map rates 0.
+    link_mood_picks: "94, 10, 109 | 139, 27, 25 | 9, 85, 4 | 58, 57, 18",
     // The set listed first (tagged "เริ่มที่ชุดนี้") in each group: menu item id or part of its name
     link_starter_solo_item: "115",
     link_starter_item: "141",
@@ -98,6 +104,49 @@ const DEFAULT_SETTINGS = {
     link_hide_categories: "Hausmade.",
     // /cafe (Google Ads cafe ad groups): drinks listed first, matched by the start of the Thai menu name, in this order
     link_cafe_picks: "อเมริกาโน่ยูสุ, อเมริกาโน่ส้ม, โกโก้ - มินต์, มัทฉะยูสุเฮาส์, อเมริกาโน่มะพร้าว, ลาเต้ (เย็น)"
+}
+
+// Opening line of /link, written as the shop talking: `say` is on screen from the first paint, `reply` answers it a
+// beat later, one spoken chunk at a time (owner 2026-12-25). Each language has its own line, not a translation.
+const STORY = {
+    th: { say: 'คิดถึงใต้', reply: ['ไม่ต้อง', 'กลับ', 'ถึงใต้'], sub: 'รสนครศรีฯ อยู่ริมโขงนี่เอง · ขับรถ 2 นาทีจากลานพญานาค' },
+    en: { say: 'Craving the south?', reply: ['No', 'flight', 'needed.'], sub: 'Real southern Thai cooking, right by the Mekong · 2 min drive from Naga Square' },
+    zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '地道泰南菜，就在湄公河畔 · 距那伽广场车程 2 分钟' },
+    lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ລົດຊາດປັກໃຕ້ແທ້ ຢູ່ແຄມຂອງນີ້ເອງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
+}
+// Shop front photo above the line, cut to 9:7 from the top (the shop sign sits high in the frame)
+function storyPhoto(url) {
+    const at = w => `${optImg(url, w, 72)}&h=${Math.round(w * 7 / 9)}&fit=cover&a=top`
+    return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(max-width: 560px) 100vw, 560px' }
+}
+
+const MOODS = [
+    { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['แกงใต้ถึงเครื่อง', 'Southern curries', '正宗泰南咖喱', 'ແກງປັກໃຕ້ເຂັ້ມຂຸ້ນ'] },
+    { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
+    { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
+    { key: 'chill', title: ['แค่อยากนั่งชิล', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟกับของว่าง', 'Coffee and snacks', '咖啡和小吃', 'ກາເຟກັບຂອງຫວ່າງ'] }
+]
+// Doors with the dishes that are on the menu right now; a door with none is left out
+export function buildMoods(menuItems, picks) {
+    const lists = String(picks || '').split('|').map(l => l.split(',').map(t => t.trim()).filter(Boolean))
+    return MOODS.map((m, i) => {
+        const items = (lists[i] || []).map(id => menuItems.find(x => String(x.id) === id)).filter(Boolean)
+        const photo = (items.find(x => x.image_url) || {}).image_url
+        const from = items.length ? Math.min(...items.map(x => Number(x.price) || Infinity)) : 0
+        return { key: m.key, title: m.title, sub: m.sub(from), items, photo }
+    }).filter(m => m.items.length > 0 && m.photo)
+}
+// The reply waits for a breath, then lands in spoken chunks. Latin words need their spaces kept between the chunks.
+function storyLineHtml(lang) {
+    const { say, reply } = STORY[lang]
+    const gap = lang === 'en' ? ' ' : ''
+    return `<span class="story-say">${say}</span><span class="story-reply">${reply.map((w, i) => `<span class="story-w" style="--w:${i}">${w}</span>`).join(gap)}</span>`
+}
+// Guest review shown with its dish (menu item 10), from the shop's Google reviews. Thai is the guest's own wording.
+const REVIEW = {
+    itemId: 10,
+    text: ['คั่วกลิ้งอร่อยมากกก | กาแฟก็ดี | ซ้ำๆๆ เท่านั้นค่ะ', 'The khua kling is sooo good. | The coffee is good too. | I keep coming back.', '干炒咖喱肉末太好吃了，| 咖啡也不错，| 一定会再来。', 'ຄົ່ວກິ້ງແຊບຫຼາຍໆ | ກາເຟກໍດີ | ມາຊ້ຳແນ່ນອນ'],
+    by: ['รีวิว 5 ดาวจาก Google', '5-star Google review, translated from Thai', 'Google 五星评价（译自泰语）', 'ລີວິວ 5 ດາວຈາກ Google (ແປຈາກພາສາໄທ)']
 }
 
 // Share card (LINE / Facebook / X): a real 1200x630 file. public/og-link.jpg is a stand-in cropped from the
@@ -375,8 +424,8 @@ function captionText(text) {
 }
 
 // Join phrases with a separator, each phrase kept on one line (Thai has no spaces to break on)
-// "ห่าง 2 นาที จากลานพญานาค" → two no-wrap phrases split at the last space, so a narrow cell wraps between
-// phrases ("ห่าง 2 นาที" / "จากลานพญานาค") and never inside a Thai word
+// "ขับรถ 2 นาที จากลานพญานาค" → two no-wrap phrases split at the last space, so a narrow cell wraps between
+// phrases ("ขับรถ 2 นาที" / "จากลานพญานาค") and never inside a Thai word
 function lastPhraseHtml(text) {
     const t = String(text || '').trim()
     const i = t.lastIndexOf(' ')
@@ -684,11 +733,17 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     // Chosen here rather than in the browser so the visible feature photo is the one preloaded as LCP.
     const initialGroup = (setGroups.some(g => g.key === '1') && inTimeWindow(settings.link_lunch_window || DEFAULT_SETTINGS.link_lunch_window)) ? '1' : defaultGroup
     const initialSet = (setGroups.find(g => g.key === initialGroup) || { rows: [] }).rows[0]
-    // Largest image in the first mobile screen: the visible set photo, else the first food card's photo.
+    // Opening for plain /link visits. Location ads and /cafe keep the opening their ad promised.
+    const showStory = !isLocationAd(opts.utmContent) && opts.variant !== 'cafe'
+    const moods = opts.variant === 'cafe' ? [] : buildMoods(menuItems, settings.link_mood_picks || DEFAULT_SETTINGS.link_mood_picks)
+    const reviewItem = opts.variant === 'cafe' ? null : menuItems.find(i => i.id === REVIEW.itemId && i.image_url)
+
+    // Largest image in the first mobile screen: the shop front on plain /link, else the visible set photo, else the first food card's photo.
     // The preload carries the same srcset/sizes as the <img> so the browser fetches the file it will show.
     const SET_FEATURE_SIZES = '(max-width: 560px) calc(100vw - 32px), 528px'
     const fcPhoto1 = `${LINK_CARDS_BASE}${LINK_CARDS.cards[0].id}-photo.webp`
-    const lcpImage = initialSet && initialSet.feature
+    const storyImg = storyPhoto(settings.link_story_image || DEFAULT_SETTINGS.link_story_image)
+    const lcpImage = showStory ? storyImg : initialSet && initialSet.feature
         ? { href: initialSet.feature, srcset: `${initialSet.featureSm} 480w, ${initialSet.feature} 720w`, sizes: SET_FEATURE_SIZES }
         : { href: fcPhoto1, srcset: `${fcPhoto1} 720w`, sizes: '(max-width: 480px) 82vw, 380px' }
     // With the set chooser on top, the food cards sit below the first screen and must not compete with it
@@ -781,8 +836,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     ${isCafe ? `<title>คาเฟ่ริมโขง นครพนม | ในบ้าน (In the haus) ร้านกาแฟใกล้ลานพญานาค</title>
-    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ห่างลานพญานาค 2 นาที อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารใต้ให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
-    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ห่างลานพญานาค 2 นาที อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
+    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ขับรถ 2 นาทีจากลานพญานาค อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารใต้ให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
+    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ขับรถ 2 นาทีจากลานพญานาค อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
     <link rel="canonical" href="${pageUrl}">
     <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -999,6 +1054,50 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         /* First-time set chooser: the page's one dark field, so the first decision is read first.
          * Inside it the starter set is a light card with a large photo; the other sets are dark tiles. */
+        /* Opening line: the shop talking. The first half is there from the first paint; the reply comes after a breath,
+           one spoken chunk at a time, the last one a touch later because that is where the voice lands. Plays once.
+           Pure CSS on opacity/transform; the space is reserved, so nothing below moves. */
+        .story { background: var(--brand-plum); color: var(--color-paper); }
+        .story-photo { width: 100%; aspect-ratio: 9 / 7; object-fit: cover; background: var(--brand-plum-2); }
+        .story-body { padding: var(--space-5) var(--space-4) var(--space-6); }
+        .story-line { font-family: var(--font-display); font-size: 36px; font-weight: 700; line-height: 1.4; }
+        .story-line :is(.l-en, .l-zh, .l-lo):not(.l-th) { font-size: 32px; }
+        .story-say, .story-reply { display: block; }
+        .story-w { display: inline-block; }
+        .story-sub { margin-top: var(--space-2); font-size: var(--text-md); color: var(--on-plum-2); }
+        @media (max-width: 359px) { .story-line, .story-line :is(.l-en, .l-zh, .l-lo):not(.l-th) { font-size: 28px; } .story-sub .nb { white-space: normal; } }
+        @media (prefers-reduced-motion: no-preference) {
+            .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--w) * 170ms); }
+            .story-w:last-child { animation-delay: calc(680ms + var(--w) * 170ms); }
+        }
+        @keyframes story-say { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+        /* Mood doors: four photos, one question. The picked door's dishes show below; all lists share one grid cell,
+           so switching never changes the height. */
+        .moods { background: var(--color-paper); }
+        .moods-title { padding: var(--space-6) var(--space-4) var(--space-4); font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1.4; }
+        .mood-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--color-rule); border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); }
+        .mood { display: flex; flex-direction: column; text-align: left; background: var(--color-paper); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
+        .mood img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-paper-3); }
+        .mood-text { padding: var(--space-3); }
+        .mood-name { display: block; font-size: var(--text-lg); font-weight: 700; line-height: 1.5; }
+        .mood-sub { display: block; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted); }
+        .mood[aria-selected="true"] { background: var(--brand-plum); color: var(--color-paper); }
+        .mood[aria-selected="true"] .mood-sub { color: var(--on-plum-2); }
+        .mood:focus-visible { outline-offset: -4px; }
+        .mood[aria-selected="true"]:focus-visible { outline-color: var(--color-paper); }
+        .mood-lists { display: grid; }
+        .mood-list { grid-area: 1 / 1; visibility: hidden; opacity: 0; }
+        .mood-list[data-on] { visibility: visible; opacity: 1; transition: opacity var(--dur) var(--ease-out); }
+
+        /* A guest's words with the dish they are about */
+        .said { background: var(--color-paper); }
+        .said-photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-paper-3); }
+        .said-body { padding: var(--space-5) var(--space-4) var(--space-6); }
+        .said-text { font-family: var(--font-display); font-size: 26px; line-height: 1.5; }
+        .said-by { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--color-muted); }
+        .said-dish { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-rule); font-weight: 600; }
+
         .sets { background: var(--color-field); color: var(--color-paper); padding-bottom: var(--space-2); }
         .sets-head { padding: var(--space-6) var(--space-4) var(--space-5); }
         /* Wide screens: a typographic mark fills the empty right column of the set block head, on the same grid
@@ -1246,8 +1345,9 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .sticky-btn { min-height: var(--bar-h); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: var(--text-md); font-weight: 600; line-height: 1.25; white-space: nowrap; transition: background-color var(--dur) var(--ease-out); }
         .sticky-btn + .sticky-btn { border-left: 1px solid var(--color-rule); }
         .sticky-btn:hover { background: var(--color-paper-2); }
-        .sticky-btn.map { background: var(--action-primary); color: var(--on-action); }
+        .sticky-btn.map { padding-inline: var(--space-1); background: var(--action-primary); color: var(--on-action); }
         .sticky-btn.map:hover { background: var(--action-primary-hover); }
+        @media (max-width: 359px) { .sticky-btn { padding-inline: var(--space-1); font-size: 14px; } }
         .sticky-btn.line { background: var(--color-line); color: var(--color-paper); }
         .sticky-btn.line:hover { background: var(--color-line-2); }
         .sticky-sub { font-size: 12px; font-weight: 400; color: oklch(77.97% 0.0133 345.58); /* dark-muted, 8.63:1 on charcoal */ white-space: normal; line-height: 1.3; }
@@ -1392,7 +1492,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         ${isCafe ? `<!-- /cafe: café intro and drinks before the set chooser -->
         <section class="loc-hero" id="cafe-hero" aria-labelledby="cafe-title">
             <h2 class="loc-hero-title" id="cafe-title">${tt('คาเฟ่ริมโขง นครพนม', 'Mekong riverside café, Nakhon Phanom', '那空拍侬湄公河畔咖啡馆', 'ຄາເຟ່ແຄມຂອງ ນະຄອນພະນົມ')}</h2>
-            <p class="loc-hero-sub">${tt('<span class="nb">ร้านกาแฟนั่งสบาย</span> <span class="nb">วิวแม่น้ำโขง</span> <span class="nb">นั่งชิลหรือนั่งทำงานได้</span> · <span class="nb">ห่างลานพญานาค 2 นาที</span> · <span class="nb">มีที่จอดรถ</span>', '<span class="nb">Coffee and matcha by the river,</span> <span class="nb">fine for working</span> · <span class="nb">2 min from Naga Square</span> · <span class="nb">Parking</span>')}</p>
+            <p class="loc-hero-sub">${tt('<span class="nb">ร้านกาแฟนั่งสบาย</span> <span class="nb">วิวแม่น้ำโขง</span> <span class="nb">นั่งชิลหรือนั่งทำงานได้</span> · <span class="nb">ขับรถ 2 นาทีจากลานพญานาค</span> · <span class="nb">มีที่จอดรถ</span>', '<span class="nb">Coffee and matcha by the river,</span> <span class="nb">fine for working</span> · <span class="nb">2 min drive from Naga Square</span> · <span class="nb">Parking</span>')}</p>
             <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="loc-hero-btn" onclick="handleDirectionsClick(event)">${tt('นำทางมาร้าน', 'Get directions')} <span class="arrow">→</span></a>
         </section>
         ${cafeItems.length > 0 ? `<div class="section-header">
@@ -1410,6 +1510,48 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 <img src="${optImg(item.image_url, 128)}" alt="${escapeHtml(item.name)}" class="item-thumb" loading="lazy" width="64" height="64">
             </div>`).join('')}
         </div>` : ''}` : ''}
+
+        ${showStory ? `<!-- Opening: shop front, then the shop's own line -->
+        <section class="story" aria-labelledby="story-line">
+            <img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="700" loading="eager" fetchpriority="high">
+            <div class="story-body">
+                <h2 class="story-line" id="story-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}</h2>
+                <p class="story-sub">${tt(...['th', 'en', 'zh', 'lo'].map(l => phrasesHtml(STORY[l].sub, '·', ' ')))}</p>
+            </div>
+        </section>` : ''}
+
+        ${moods.length > 1 ? `<!-- What do you feel like eating: mood first, party size further down -->
+        <section class="moods" aria-labelledby="moods-title">
+            <h2 class="moods-title" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากกิน</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么吃？', 'ມື້ນີ້ຢາກກິນແບບໃດ')}</h2>
+            <div class="mood-grid" role="tablist" aria-labelledby="moods-title">
+                ${moods.map((m, i) => `<button type="button" class="mood" role="tab" id="mood-${m.key}" aria-controls="mood-list-${m.key}" aria-selected="${i === 0}" onclick="selectMood('${m.key}')">
+                    <img src="${optImg(m.photo, 420)}" alt="" width="280" height="175" loading="lazy" decoding="async">
+                    <span class="mood-text"><span class="mood-name">${tt(...m.title)}</span><span class="mood-sub">${tt(...m.sub)}</span></span>
+                </button>`).join('')}
+            </div>
+            <div class="mood-lists">
+                ${moods.map((m, i) => `<div class="mood-list" role="tabpanel" id="mood-list-${m.key}" aria-labelledby="mood-${m.key}"${i === 0 ? ' data-on' : ' inert'}>
+                    ${m.items.map(item => `<div class="item-row${item.image_url ? ' zoomable' : ''}"${item.image_url ? ` onclick="openLightbox('${optImg(item.image_url, 800)}')"` : ''}>
+                        <div class="item-info">
+                            <div class="item-name">${itemNameHtml(item)}</div>
+                            <div class="item-price num">฿${escapeHtml(item.price)}</div>
+                            ${heatHtml(item.spice)}
+                        </div>
+                        ${item.image_url ? `<img src="${optImg(item.image_url, 128)}" alt="" class="item-thumb" loading="lazy" width="64" height="64">` : ''}
+                    </div>`).join('')}
+                </div>`).join('')}
+            </div>
+        </section>` : ''}
+
+        ${reviewItem ? `<!-- A guest's own words, with the dish they are about -->
+        <figure class="said">
+            <img class="said-photo" src="${optImg(reviewItem.image_url, 900)}" alt="${escapeHtml(reviewItem.name)}" width="560" height="350" loading="lazy" decoding="async">
+            <figcaption class="said-body">
+                <blockquote class="said-text">${tt(...REVIEW.text.map((t, i) => '“' + (i === 1 || i === 2 ? escapeHtml(t.replace(/\s*\|\s*/g, i === 1 ? ' ' : '')) : phrasesHtml(t, '|', ' ')) + '”'))}</blockquote>
+                <div class="said-by">${tt(...REVIEW.by)}</div>
+                <div class="said-dish"><span>${tt(escapeHtml(reviewItem.name), escapeHtml(reviewItem.name_en || reviewItem.name), escapeHtml(reviewItem.name_zh || ''), escapeHtml(reviewItem.name_lo || ''))}</span><span class="num">฿${escapeHtml(reviewItem.price)}</span></div>
+            </figcaption>
+        </figure>` : ''}
 
         ${setGroups.length > 0 ? `
         <!-- First-time set chooser: every set, grouped by party size; walk-in first, booking optional -->
@@ -1429,7 +1571,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 ${setGroups.map(g => g.rows.map((r, i) => {
                     const on = g.key === initialGroup && i === 0
                     return r.feature
-                        ? `<img class="set-stage-img" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} src="${r.feature}" srcset="${r.featureSm} 480w, ${r.feature} 720w" sizes="${SET_FEATURE_SIZES}" alt="${escapeHtml(r.title)}" width="720" height="450" loading="${on ? 'eager' : 'lazy'}"${on ? ' fetchpriority="high"' : ''} decoding="async" onclick="openLightbox('${r.bigImg}')">`
+                        ? `<img class="set-stage-img" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} src="${r.feature}" srcset="${r.featureSm} 480w, ${r.feature} 720w" sizes="${SET_FEATURE_SIZES}" alt="${escapeHtml(r.title)}" width="720" height="450" loading="${on && !showStory ? 'eager' : 'lazy'}"${on && !showStory ? ' fetchpriority="high"' : ''} decoding="async" onclick="openLightbox('${r.bigImg}')">`
                         : `<span class="set-stage-img set-stage-empty" data-group="${g.key}" data-set="${i}"${on ? ' data-on' : ''} aria-hidden="true"></span>`
                 }).join('')).join('')}
                 <span class="set-stage-count num" aria-hidden="true"><span class="set-stage-n">1</span> / <span class="set-stage-total">${((setGroups.find(g => g.key === initialGroup) || { rows: [] }).rows.length) || 1}</span></span>
@@ -1441,7 +1583,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             <div class="set-panel" role="tabpanel" id="set-panel-${g.min}" aria-labelledby="set-tab-${g.min}" data-group="${g.key}" data-sel="0"${g.key === initialGroup ? ' data-on' : ' inert'}>
                 ${g.rows.map((r, i) => `
                 <div class="set-row" role="button" tabindex="0" aria-pressed="${i === 0}" data-set="${i}" onclick="selectSet('${g.key}', ${i})" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSet('${g.key}', ${i}); }">
-                    ${r.thumb ? `<img class="set-thumb" src="${r.thumb}" alt="" width="64" height="64" loading="${g.key === initialGroup ? 'eager' : 'lazy'}" decoding="async">` : '<span class="set-thumb-empty" aria-hidden="true"></span>'}
+                    ${r.thumb ? `<img class="set-thumb" src="${r.thumb}" alt="" width="64" height="64" loading="${g.key === initialGroup && !showStory ? 'eager' : 'lazy'}" decoding="async">` : '<span class="set-thumb-empty" aria-hidden="true"></span>'}
                     <div class="set-name">${tt(setTitleHtml(r.title), setTitleHtml(r.titleEn), r.titleZh && setTitleHtml(r.titleZh), r.titleLo && setTitleHtml(r.titleLo))}${r.starter ? `<span class="set-tag">${tt('เริ่มที่ชุดนี้', 'Start here')}</span>` : ''}</div>
                     <div class="set-price">
                         <span class="num">฿${r.price}</span>
@@ -1667,7 +1809,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             <div class="sticky-inner">
                 <a href="${mapUrl}" id="cta-sticky-map" target="_blank" rel="noopener noreferrer" class="sticky-btn map" onclick="handleDirectionsClick(event)">
                     <span>${tt('นำทาง', 'Directions')}</span>
-                    <span class="sticky-sub">${tt(lastPhraseHtml(settings.link_directions_sub || DEFAULT_SETTINGS.link_directions_sub), lastPhraseHtml(settings.link_directions_sub_en || DEFAULT_SETTINGS.link_directions_sub_en), lastPhraseHtml(settings.link_directions_sub_zh || DEFAULT_SETTINGS.link_directions_sub_zh), lastPhraseHtml(settings.link_directions_sub_lo || DEFAULT_SETTINGS.link_directions_sub_lo))}</span>
+                    <span class="sticky-sub">${tt(lastPhraseHtml(settings.link_directions_sub || DEFAULT_SETTINGS.link_directions_sub), phrasesHtml(settings.link_directions_sub_en || DEFAULT_SETTINGS.link_directions_sub_en, / (?=from )/, ' '), lastPhraseHtml(settings.link_directions_sub_zh || DEFAULT_SETTINGS.link_directions_sub_zh), lastPhraseHtml(settings.link_directions_sub_lo || DEFAULT_SETTINGS.link_directions_sub_lo))}</span>
                 </a>
                 <a href="${lineUrl}" id="cta-sticky-line" target="_blank" rel="noopener noreferrer" class="sticky-btn line" onclick="handleLineClick(event)">${tt('แชท LINE', 'LINE chat')}</a>
                 <a href="tel:+66985284217" id="cta-sticky-call" class="sticky-btn" onclick="handleCallClick(event)">${tt('โทร', 'Call')}</a>
@@ -1871,6 +2013,19 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 if (target && shown && shown.group !== target) selectSetGroup(target, true);
             } catch(e) {}
         })();
+
+        // ─── MOOD DOORS ───
+        function selectMood(key) {
+            const door = document.getElementById('mood-' + key);
+            if (!door || door.getAttribute('aria-selected') === 'true') return;
+            document.querySelectorAll('.mood').forEach(function(b) { b.setAttribute('aria-selected', String(b === door)); });
+            document.querySelectorAll('.mood-list').forEach(function(l) {
+                const on = l.id === 'mood-list-' + key;
+                l.toggleAttribute('data-on', on);
+                l.inert = !on;
+            });
+            logAdEvent('select_mood_' + key);
+        }
 
         // ─── TAB SWITCHING ───
         // All three sections stay on the page; the strip is a sticky index that scrolls to them
