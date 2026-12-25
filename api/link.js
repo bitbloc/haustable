@@ -1103,8 +1103,9 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .said-photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--color-paper-3); }
         .said-body { padding: var(--space-5) var(--space-4) var(--space-6); }
         .said-text { font-family: var(--font-display); font-size: 26px; line-height: 1.5; }
-        .said-by { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--color-muted); }
-        .said-dish { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-rule); font-weight: 600; }
+        .said-by { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-4); margin-top: var(--space-1); font-size: var(--text-sm); color: var(--color-muted); }
+        .said-more { display: inline-flex; align-items: center; min-height: 48px; font-size: var(--text-md); font-weight: 600; color: var(--color-ink); text-decoration: underline; text-underline-offset: 4px; }
+        .said-dish { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--color-rule); font-weight: 600; }
 
         .sets { background: var(--color-field); color: var(--color-paper); padding-bottom: var(--space-2); }
         .sets-head { padding: var(--space-6) var(--space-4) var(--space-5); }
@@ -1556,7 +1557,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             <img class="said-photo" src="${optImg(reviewItem.image_url, 900)}" alt="${escapeHtml(reviewItem.name)}" width="560" height="350" loading="lazy" decoding="async">
             <figcaption class="said-body">
                 <blockquote class="said-text">${tt(...REVIEW.text.map((t, i) => '“' + (i === 1 || i === 2 ? escapeHtml(t.replace(/\s*\|\s*/g, i === 1 ? ' ' : '')) : phrasesHtml(t, '|', ' ')) + '”'))}</blockquote>
-                <div class="said-by">${tt(...REVIEW.by)}</div>
+                <div class="said-by"><span>${tt(...REVIEW.by)}</span><a class="said-more" href="${mapUrl}" target="_blank" rel="noopener noreferrer" onclick="logAdEvent('view_reviews')">${tt('อ่านรีวิวทั้งหมด', 'Read all reviews', '查看全部评价', 'ອ່ານລີວິວທັງໝົດ')}</a></div>
                 <div class="said-dish"><span>${tt(escapeHtml(reviewItem.name), escapeHtml(reviewItem.name_en || reviewItem.name), escapeHtml(reviewItem.name_zh || ''), escapeHtml(reviewItem.name_lo || ''))}</span><span class="num">฿${escapeHtml(reviewItem.price)}</span></div>
             </figcaption>
         </figure>` : ''}
