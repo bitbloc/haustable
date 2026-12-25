@@ -295,7 +295,7 @@ export default function AdLandingAnalyticsTab() {
                 } else if (['click_booking_link', 'click_pickup_link', 'click_booking', 'click_pickup', 'booking', 'pickup', 'booking_complete', 'pickup_complete'].includes(ev)) {
                     sourceMap[s].orders++
                     sourceMap[s].conversions++
-                } else if (['view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'view_food_photo', 'lightbox_open', 'view_vibe', 'explore_menu', 'click_starter_set', 'select_starter_set'].includes(ev) || ev.startsWith('select_mood_')) {
+                } else if (['view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'view_food_photo', 'lightbox_open', 'view_vibe', 'explore_menu', 'click_starter_set', 'select_starter_set', 'view_reviews'].includes(ev) || ev.startsWith('select_mood_')) {
                     sourceMap[s].explores++
                     sourceMap[s].conversions++
                 }
