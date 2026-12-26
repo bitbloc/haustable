@@ -11,36 +11,29 @@ export const BOOKING_SLOTS_FROM_EFFECTIVE_DATE = [
     '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'
 ]
 
-// Weekly closed days (0 = Sunday, as in Date#getDay). Closed every Monday (owner, 2026-12-12).
-// api/link.js keeps its own copy (link_closed_days) for the same reason as the date above.
+// Weekly closed days (0 = Sunday, as in Date#getDay). Closed every Monday (owner, 2026-12-12)
+// until the shop opens every day again in 2027 (owner, 2026-12-26). The last closed Monday is
+// 28 Dec 2026, so the closing rule ends the day after it.
+// api/link.js keeps its own copy (link_closed_days, OPEN_DAILY_FROM) for the same reason as the date above.
 export const CLOSED_WEEKDAYS = [1]
+export const OPEN_DAILY_FROM = '2026-12-29'
+const LAST_CLOSED_DAY_LABEL = { th: 'หยุดจันทร์ 28 ธ.ค.', en: 'Closed on Monday 28 December' }
 
-const WEEKDAY_NAMES = {
-    th: ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'],
-    en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-}
-
-export const isClosedWeekday = (weekday) => CLOSED_WEEKDAYS.includes(weekday)
-
-/** 'YYYY-MM-DD' (a calendar date, no time zone involved): is the shop closed on that weekday? */
+/** 'YYYY-MM-DD' (a calendar date, no time zone involved): is the shop closed that day? */
 export const isClosedDate = (dateStr) => {
     const d = new Date(`${dateStr}T00:00:00Z`)
-    return !Number.isNaN(d.getTime()) && isClosedWeekday(d.getUTCDay())
-}
-
-/** "หยุดทุกวันจันทร์" / "Closed on Mondays"; empty when the shop opens every day. */
-export const getClosedDaysLabel = (lang = 'th') => {
-    if (CLOSED_WEEKDAYS.length === 0) return ''
-    return lang === 'th'
-        ? 'หยุดทุกวัน' + CLOSED_WEEKDAYS.map(d => WEEKDAY_NAMES.th[d]).join('และ')
-        : 'Closed on ' + CLOSED_WEEKDAYS.map(d => WEEKDAY_NAMES.en[d] + 's').join(' & ')
+    return !Number.isNaN(d.getTime()) && dateStr < OPEN_DAILY_FROM && CLOSED_WEEKDAYS.includes(d.getUTCDay())
 }
 
 const bangkokDate = (now) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now)
 
+/** Names the closed day still ahead; empty once the shop opens every day. */
+export const getClosedDaysLabel = (lang = 'th', now = new Date()) =>
+    bangkokDate(now) < OPEN_DAILY_FROM ? LAST_CLOSED_DAY_LABEL[lang === 'th' ? 'th' : 'en'] : ''
+
 export const getStoreHours = (now = new Date()) => {
     const hours = bangkokDate(now) >= HOURS_EFFECTIVE_DATE ? CURRENT_HOURS : PREVIOUS_HOURS
-    const closed = getClosedDaysLabel('th')
+    const closed = getClosedDaysLabel('th', now)
     const times = `${hours.open} - ${hours.close} น.`
     return { ...hours, label: `${closed ? `เปิด ${times} ${closed}` : `เปิดทุกวัน ${times}`} (ปิดรับออเดอร์ ${hours.lastOrder} น.)` }
 }

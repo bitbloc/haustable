@@ -22,6 +22,13 @@ const getStoreHoursLabel = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'A
     ? 'เปิดทุกวัน 11:00 - 21:30 น. (ปิดรับออเดอร์ 20:45 น.)'
     : 'เปิดทุกวัน 11:30 - 23:30 น. (ครัวปิด 22:00 น.)'
 
+// Closed on Mondays until the shop opens every day again in 2027 (owner, 2026-12-26). The last closed
+// Monday is 28 Dec 2026. Same date as OPEN_DAILY_FROM in src/utils/storeHours.js: change both together.
+const OPEN_DAILY_FROM = '2026-12-29'
+export const getDefaultClosedDays = (now = new Date()) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now) < OPEN_DAILY_FROM ? 'mon' : 'none'
+const LAST_CLOSED_DAY_LABEL = { th: 'หยุดจันทร์ 28 ธ.ค.', en: 'Closed Mon 28 Dec', zh: '12月28日（周一）休息', lo: 'ປິດວັນຈັນ 28 ທ.ວ.' }
+
 const DEFAULT_SETTINGS = {
     link_shop_name: "In the haus | ร้านในบ้าน นครพนม",
     link_shop_name_th: "ในบ้าน",
@@ -96,9 +103,9 @@ const DEFAULT_SETTINGS = {
     link_starter_xl_item: "143",
     // Solo set is pre-selected during this window (Asia/Bangkok)
     link_lunch_window: "11:30-15:00",
-    // Weekly closed days: comma list of mon..sun, "none" = open every day. Closed every Monday (owner, 2026-12-12).
+    // Weekly closed days: comma list of mon..sun, "none" = open every day.
     // Booking and pickup read CLOSED_WEEKDAYS in src/utils/storeHours.js: change both together.
-    link_closed_days: "mon",
+    get link_closed_days() { return getDefaultClosedDays() },
     // "part of menu name=level" (0 = not spicy … 3 = very spicy); "#<menu id>=level" overrides a whole item
     // (used for sets whose dishes are cooked mild). Unmatched items get no meter.
     link_spice_map: "#141=0, #143=0, แกงไตปลา=3, คั่วกลิ้ง=3, (เผ็ด)=2, สะตอ=2, หมูตกเตา=2, (ไม่เผ็ด)=0, ใบเหลียง=0, ต้มจิ๋ว=0, คอหมูย่าง=0, หมูย่างในบ้าน=0, ซอสญี่ปุ่น=0",
@@ -783,10 +790,12 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const locationTextLo = escapeHtml(settings.link_location_text_lo || DEFAULT_SETTINGS.link_location_text_lo)
     // Weekly closed days: one line in the hours card, and the live status reads the same list
     const closedDays = parseClosedDays(settings.link_closed_days || DEFAULT_SETTINGS.link_closed_days)
-    const closedTh = closedDays.length ? 'หยุดทุกวัน' + closedDays.map(d => WEEKDAY_NAMES.th[d]).join('และ') : ''
-    const closedEn = closedDays.length ? 'Closed on ' + closedDays.map(d => WEEKDAY_NAMES.en[d] + 's').join(' & ') : ''
-    const closedZh = closedDays.length ? '每' + closedDays.map(d => WEEKDAY_NAMES.zh[d]).join('、') + '休息' : ''
-    const closedLo = closedDays.length ? 'ປິດທຸກ' + closedDays.map(d => WEEKDAY_NAMES.lo[d]).join(', ') : ''
+    // The default rule has one closed day left, so it is named by its date; a list set in app_settings reads as weekly
+    const weeklyLabel = (lang, make) => !closedDays.length ? '' : settings.link_closed_days ? make(closedDays.map(d => WEEKDAY_NAMES[lang][d])) : LAST_CLOSED_DAY_LABEL[lang]
+    const closedTh = weeklyLabel('th', days => 'หยุดทุกวัน' + days.join('และ'))
+    const closedEn = weeklyLabel('en', days => 'Closed on ' + days.map(d => d + 's').join(' & '))
+    const closedZh = weeklyLabel('zh', days => '每' + days.join('、') + '休息')
+    const closedLo = weeklyLabel('lo', days => 'ປິດທຸກ' + days.join(', '))
     // "11:00 - 21:30 น." → open and close times for the two-column hours grid
     const hoursSplit = hoursMain.match(/(\d{1,2}[:.]\d{2})\s*[-–]\s*(\d{1,2}[:.]\d{2})/)
 

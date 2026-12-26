@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react'
+import { format } from 'date-fns'
 import { ArrowRight } from 'lucide-react'
 import { useLanguage } from '../../context/LanguageContext'
 import { useBooking } from '../../hooks/useBooking'
 import BookingHeader from './BookingHeader'
 import CustomCalendar from './CustomCalendar'
-import { getBookingSlotsForDate, getClosedDaysLabel, isClosedDate, isClosedWeekday } from '../../utils/storeHours'
+import { getBookingSlotsForDate, getClosedDaysLabel, isClosedDate } from '../../utils/storeHours'
 import { bangkokNow, toMinutes, getLastOrderTime } from '../../utils/bangkokTime'
 
 // Renders before the booking data arrives (defaults from the reducer), so the first paint
@@ -75,7 +76,7 @@ export default function StepDateSelection() {
                         <label className="text-sm font-bold text-[var(--color-muted)]">{t('date')}</label>
                         {closedDaysLabel && <span className="text-sm text-[var(--color-muted)] leading-normal">{closedDaysLabel}</span>}
                     </div>
-                    <CustomCalendar value={date} onChange={handleDateChange} blockedDates={blockedDates} isDateBlocked={(day) => isClosedWeekday(day.getDay())} />
+                    <CustomCalendar value={date} onChange={handleDateChange} blockedDates={blockedDates} isDateBlocked={(day) => isClosedDate(format(day, 'yyyy-MM-dd'))} />
                     <p role="status" aria-live="polite" className={`text-sm font-bold text-error mt-2 leading-normal ${dateNotice ? '' : 'sr-only'}`}>
                         {dateNotice}
                     </p>
