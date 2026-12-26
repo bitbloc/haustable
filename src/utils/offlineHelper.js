@@ -625,22 +625,28 @@ async function runOfflineSync(isManual) {
             }
 
             else if (action.type === 'drink_stamp_update') {
-                const { profileId, eligibleDrinkCount, useFreeDrinkQuota } = action.payload;
-                try {
-                    const { error: rpcErr } = await supabase.rpc('process_drink_stamps', {
-                        p_user_id: profileId,
-                        p_stamp_count: eligibleDrinkCount || 0,
-                        p_quota_used: useFreeDrinkQuota ? 1 : 0
-                    });
-                    if (rpcErr) throw rpcErr;
-                } catch (err) {
-                    console.warn('Failed to sync drink stamp update:', err);
-                    throw err; // throw to let offline queue retry later
+                let { bookingId, profileId, eligibleDrinkCount, useFreeDrinkQuota } = action.payload;
+                if (idMapping[bookingId]) {
+                    bookingId = idMapping[bookingId];
                 }
+                if (typeof bookingId === 'string' && bookingId.startsWith('local_')) {
+                    throw new Error(`Cannot find database ID mapping for local booking: ${bookingId}`);
+                }
+                const stamps = {
+                    p_user_id: profileId,
+                    p_stamp_count: eligibleDrinkCount || 0,
+                    p_quota_used: useFreeDrinkQuota ? 1 : 0
+                };
+                // Counted once per bill, so sending it again after a lost answer is safe. Actions queued
+                // by an older version carry no bill and can only go through the old function.
+                const { error } = bookingId
+                    ? await supabase.rpc('award_booking_drink_stamps', { p_booking_id: bookingId, ...stamps })
+                    : await supabase.rpc('process_drink_stamps', stamps);
+                if (error) throw error;
             }
 
             else if (action.type === 'split_payment') {
-                let { bookingId, splitMode, paymentMethod, totalAmount, isFullySettled, bookingMetadata } = action.payload;
+                let { bookingId, splitMode, paymentMethod, totalAmount, isFullySettled, bookingMetadata, pointsMemberId, requestedPoints } = action.payload;
                 if (idMapping[bookingId]) {
                     bookingId = idMapping[bookingId];
                 }
@@ -667,6 +673,18 @@ async function runOfflineSync(isManual) {
                         })
                         .eq('id', bookingId);
                     if (error) throw error;
+
+                    // Paid once per bill by the database, so a retry of this action cannot pay twice
+                    if (pointsMemberId) {
+                        const { error: pointsErr } = await supabase.rpc('process_checkout_xhaus', {
+                            p_booking_id: bookingId,
+                            p_xhaus_earned: requestedPoints || 0,
+                            p_xhaus_redeemed: 0,
+                            p_xhaus_discount: 0,
+                            p_user_id: pointsMemberId
+                        });
+                        if (pointsErr) throw pointsErr;
+                    }
                 } else {
                     const { error } = await supabase
                         .from('bookings')
