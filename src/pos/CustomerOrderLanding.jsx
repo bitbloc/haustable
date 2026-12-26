@@ -20,6 +20,7 @@ import { getShortBookingId } from '../utils/printerHelper';
 import { sendPOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeNotifier';
 import { recordTableStaffCall } from '../utils/tableStaffCalls';
 import { isValidUuid, safeUuid } from '../utils/urlHelper';
+import { MEMBER_CARD_SELECT, saveMemberCard } from '../utils/memberCardFields';
 import { resolveTableIdentifier } from '../utils/tableResolver';
 import CustomerGoogleReviewCard from '../components/pos/CustomerGoogleReviewCard';
 import { detectDeviceLanguage } from '../utils/languageHelper';
@@ -405,7 +406,7 @@ export default function CustomerOrderLanding() {
             }, (payload) => {
                 if (payload.new) {
                     setMemberProfile(prev => ({ ...prev, ...payload.new }));
-                    localStorage.setItem('customer_member_profile', JSON.stringify(payload.new));
+                    saveMemberCard(payload.new);
                 }
             })
             .subscribe();
@@ -444,14 +445,14 @@ export default function CustomerOrderLanding() {
         try {
             const { data, error } = await supabase
                 .from('profiles')
-                .select('*')
+                .select(MEMBER_CARD_SELECT)
                 .eq('id', userId)
                 .maybeSingle();
 
             if (!error && data) {
                 setMemberProfile(data);
                 currentMemberIdRef.current = data.id;
-                localStorage.setItem('customer_member_profile', JSON.stringify(data));
+                saveMemberCard(data);
                 return data;
             }
         } catch (err) {
@@ -823,7 +824,7 @@ export default function CustomerOrderLanding() {
         try {
             const { data, error } = await supabase
                 .from('profiles')
-                .select('*')
+                .select(MEMBER_CARD_SELECT)
                 .eq('phone_number', cleanPhone)
                 .limit(1)
                 .maybeSingle();
@@ -832,7 +833,7 @@ export default function CustomerOrderLanding() {
 
             if (data) {
                 setMemberProfile(data);
-                localStorage.setItem('customer_member_profile', JSON.stringify(data));
+                saveMemberCard(data);
                 window.dispatchEvent(new Event('customer_profile_updated'));
                 if (activeBooking && !activeBooking.user_id) {
                     const { error: linkErr } = await supabase.from('bookings').update({ user_id: data.id }).eq('id', activeBooking.id).is('user_id', null);
@@ -871,13 +872,11 @@ export default function CustomerOrderLanding() {
         setMemberLookupLoading(true);
         try {
             const defaultEmail = `${cleanPhone}@inthehaus.com`;
-            const defaultPassword = 'inthehaus';
 
             const { data: resData, error: fnError } = await supabase.functions.invoke('manage-booking', {
                 body: {
                     action: 'register_account',
                     email: defaultEmail,
-                    password: defaultPassword,
                     profileData: {
                         display_name: nameTrim,
                         phone_number: cleanPhone
@@ -895,7 +894,7 @@ export default function CustomerOrderLanding() {
             if (newUserId) {
                 const { data: createdProf } = await supabase
                     .from('profiles')
-                    .select('*')
+                    .select(MEMBER_CARD_SELECT)
                     .eq('id', newUserId)
                     .maybeSingle();
                 savedProfile = createdProf;
@@ -914,7 +913,7 @@ export default function CustomerOrderLanding() {
             }
 
             setMemberProfile(savedProfile);
-            localStorage.setItem('customer_member_profile', JSON.stringify(savedProfile));
+            saveMemberCard(savedProfile);
             window.dispatchEvent(new Event('customer_profile_updated'));
             if (activeBooking && !activeBooking.user_id) {
                 try {

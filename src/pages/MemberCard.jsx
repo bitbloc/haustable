@@ -12,11 +12,15 @@ import { LogOut, QrCode, Coins, Award, Clock, ChevronRight, User, Phone, LogIn, 
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { isValidUuid } from '../utils/urlHelper'
+import { MEMBER_CARD_SELECT, saveMemberCard } from '../utils/memberCardFields'
 import { DEFAULT_CRM_SETTINGS, DEFAULT_CRM_TIERS, parseTiersConfig, getTierVisualTheme, calculateMemberTier } from '../utils/crmHelper'
 
 export default function MemberCard() {
     const [user, setUser] = useState(null)
     const [profile, setProfile] = useState(null)
+    // True only for the signed-in member's own card. A card opened by typing a phone number stays
+    // false: it shows coins, stamps and rewards, never history, spending or personal details.
+    const [isVerified, setIsVerified] = useState(false)
     const [crmSettings, setCrmSettings] = useState(DEFAULT_CRM_SETTINGS)
     const [configuredTiers, setConfiguredTiers] = useState(DEFAULT_CRM_TIERS)
     const [tierDetails, setTierDetails] = useState({
@@ -153,14 +157,16 @@ export default function MemberCard() {
                 fetchMemberData(session.user.id, false)
             } else if (event === 'SIGNED_OUT') {
                 const saved = localStorage.getItem('customer_member_profile')
+                setIsVerified(false)
+                setIsEditing(false)
+                setHistory([])
+                setServiceHistory([])
                 if (!saved) {
                     setUser(null)
                     setProfile(null)
                     currentUserIdRef.current = null
                     setQrUrl('')
-                    setHistory([])
                     setLoading(false)
-                    setIsEditing(false)
                 }
             }
         })
@@ -218,7 +224,7 @@ export default function MemberCard() {
         try {
             const { data, error } = await supabase
                 .from('profiles')
-                .select('*')
+                .select(MEMBER_CARD_SELECT)
                 .eq('phone_number', cleanPhone)
                 .limit(1)
                 .maybeSingle()
@@ -228,7 +234,7 @@ export default function MemberCard() {
                 setUser({ id: data.id, is_guest_member: true })
                 setProfile(data)
                 currentUserIdRef.current = data.id
-                localStorage.setItem('customer_member_profile', JSON.stringify(data))
+                saveMemberCard(data)
                 fetchMemberData(data.id, false)
                 toast.success(`ยินดีต้อนรับคุณ ${data.display_name || 'สมาชิก In The Haus'}`)
             } else {
@@ -251,17 +257,21 @@ export default function MemberCard() {
             setLoading(true)
         }
         try {
+            const { data: { session } } = await supabase.auth.getSession()
+            const verified = session?.user?.id === userId
+            setIsVerified(verified)
+
             // 1. Fetch Profile info
             const { data: prof, error: profErr } = await supabase
                 .from('profiles')
-                .select('*')
+                .select(verified ? '*' : MEMBER_CARD_SELECT)
                 .eq('id', userId)
                 .single()
 
             if (profErr) throw profErr
             setProfile(prof)
             currentUserIdRef.current = prof.id
-            localStorage.setItem('customer_member_profile', JSON.stringify(prof))
+            saveMemberCard(prof)
             setEditForm({
                 display_name: prof.display_name || '',
                 nickname: prof.nickname || '',
@@ -276,13 +286,21 @@ export default function MemberCard() {
                 .rpc('get_member_tier_details', { p_user_id: userId })
 
             if (!tierErr && tierData && tierData.length > 0) {
-                setTierDetails(tierData[0])
+                setTierDetails(verified
+                    ? tierData[0]
+                    : { ...tierData[0], accumulated_spent_12m: 0, accumulated_spent_13m: 0 })
             }
 
             // 3. Generate member card QR code (Value is phone number or ID)
             const qrValue = prof.phone_number || prof.id
             const qrDataUrl = await QRCode.toDataURL(qrValue, { width: 250, margin: 1 })
             setQrUrl(qrDataUrl)
+
+            if (!verified) {
+                setHistory([])
+                setServiceHistory([])
+                return
+            }
 
             // 4. Fetch point transaction & service history via clean RPC function with client fallback
             let rpcData = null;
@@ -514,7 +532,7 @@ export default function MemberCard() {
 
     const handleSaveProfile = async (e) => {
         e.preventDefault()
-        if (!user) return
+        if (!user || !isVerified) return
 
         if (!editForm.display_name.trim()) {
             return toast.error("กรุณากรอกชื่อจริง")
@@ -581,8 +599,10 @@ export default function MemberCard() {
             await supabase.auth.signOut()
             setUser(null)
             setProfile(null)
+            setIsVerified(false)
             setQrUrl('')
             setHistory([])
+            setServiceHistory([])
             localStorage.removeItem('customer_member_profile')
             window.dispatchEvent(new Event('customer_profile_updated'))
             toast.success("ออกจากระบบเรียบร้อยแล้ว")
@@ -598,6 +618,25 @@ export default function MemberCard() {
     }
 
     const card = getCardStyle(tierDetails.current_tier)
+
+    const privateDetailsNote = (
+        <section className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] space-y-3">
+            <h3 className="text-lg font-bold leading-[1.5] text-[var(--color-hallmark-ink)]">ประวัติและข้อมูลส่วนตัว</h3>
+            <p className="text-base leading-[1.6] text-[var(--color-hallmark-ink)]">
+                บัตรที่เปิดด้วยเบอร์โทรจะไม่แสดงประวัติ เพื่อไม่ให้คนอื่นที่รู้เบอร์เปิดดูได้
+            </p>
+            <p className="text-base leading-[1.6] text-[var(--color-hallmark-ink)]">
+                ถ้าสมัครด้วยเบอร์โทร ขอดูได้ที่พนักงาน ถ้าสมัครผ่าน LINE เข้าสู่ระบบเพื่อดูได้เลย
+            </p>
+            <button
+                type="button"
+                onClick={loginWithLine}
+                className="w-full min-h-12 px-4 rounded-[4px] bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--cream)] text-base font-bold leading-[1.5] cursor-pointer transition-colors"
+            >
+                เข้าสู่ระบบด้วย LINE
+            </button>
+        </section>
+    )
 
     if (loading) {
         return (
@@ -736,7 +775,7 @@ export default function MemberCard() {
                                     onClick={() => setShowAuthModal(true)}
                                     className="w-full bg-white hover:bg-neutral-50 border border-[var(--color-hallmark-rule)] text-[var(--color-hallmark-ink)] py-3 rounded-[4px] font-bold text-xs transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                                 >
-                                    <Phone size={14} /> เข้าสู่ระบบด้วยเบอร์โทรศัพท์ / อีเมล
+                                    <Phone size={14} /> เข้าสู่ระบบด้วยอีเมล
                                 </button>
                             </div>
                         </motion.div>
@@ -843,7 +882,7 @@ export default function MemberCard() {
                                     )}
 
                                     {/* PROFILE DETAILS & EDITING SYSTEM (MY PROFILE) */}
-                                    <div className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] shadow-sm space-y-4">
+                                    {isVerified && <div className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] shadow-sm space-y-4">
                                         <div className="flex justify-between items-center border-b border-[var(--color-hallmark-rule)] pb-2.5">
                                             <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--color-hallmark-ink)] flex items-center gap-1.5">
                                                 <UserCheck size={14} className="text-[var(--color-hallmark-ink-muted)]" /> ข้อมูลโปรไฟล์ส่วนตัว (My Profile)
@@ -994,7 +1033,7 @@ export default function MemberCard() {
                                                 </div>
                                             </div>
                                         )}
-                                    </div>
+                                    </div>}
 
                                     {/* Membership QR Code Section */}
                                     <div className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] shadow-sm flex flex-col items-center gap-3">
@@ -1110,7 +1149,7 @@ export default function MemberCard() {
                                         </div>
 
                                         {/* Next tier progress preview */}
-                                        {(() => {
+                                        {isVerified && (() => {
                                             const memberCalc = calculateMemberTier(
                                                 tierDetails.accumulated_spent_12m || 0,
                                                 tierDetails.accumulated_spent_13m || 0,
@@ -1138,13 +1177,15 @@ export default function MemberCard() {
                                         })()}
 
                                         <div className="text-[9px] text-[var(--color-hallmark-ink-muted)] space-y-1 border-t border-[var(--color-hallmark-rule)] pt-2.5 text-center">
-                                            <p>ยอดใช้จ่ายสะสมย้อนหลัง {crmSettings.crm_tier_eval_months || 12} เดือนของคุณ: <strong className="text-[var(--color-hallmark-ink)] font-mono">{parseFloat(tierDetails.accumulated_spent_12m || 0).toLocaleString()} บาท</strong></p>
+                                            {isVerified && <p>ยอดใช้จ่ายสะสมย้อนหลัง {crmSettings.crm_tier_eval_months || 12} เดือนของคุณ: <strong className="text-[var(--color-hallmark-ink)] font-mono">{parseFloat(tierDetails.accumulated_spent_12m || 0).toLocaleString()} บาท</strong></p>}
                                             <p className="text-[8px] font-mono text-zinc-500 uppercase tracking-tight">* ทุก {parseFloat(crmSettings.crm_base_spend_amount || 100).toFixed(0)} บาท รับ xhaus ตามระดับสมาชิก (1 xhaus = {parseFloat(crmSettings.crm_redeem_rate_xhaus || 1).toFixed(2).replace(/\.00$/, '')} บาท)</p>
                                         </div>
                                     </div>
 
+                                    {!isVerified && privateDetailsNote}
+
                                     {/* Transaction History Log */}
-                                    <div className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] shadow-sm space-y-3.5">
+                                    {isVerified && <div className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] shadow-sm space-y-3.5">
                                         <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--color-hallmark-ink)] flex items-center gap-1.5 border-b border-[var(--color-hallmark-rule)] pb-2.5">
                                             <Clock size={14} /> ประวัติธุรกรรมสะสมเหรียญ
                                         </h3>
@@ -1174,9 +1215,9 @@ export default function MemberCard() {
                                                 ))
                                             )}
                                         </div>
-                                    </div>
+                                    </div>}
                                 </div>
-                            ) : (
+                            ) : activeSubTab === 'rewards' ? (
                                 <div className="space-y-4 animate-fade-in">
                                     {/* Tab 2: Redeem Rewards */}
                                     <div className="bg-white border border-[var(--color-hallmark-rule)] p-5 rounded-[8px] shadow-sm space-y-3">
@@ -1293,9 +1334,11 @@ export default function MemberCard() {
                                         </div>
                                     )}
                                 </div>
-                            )}
+                            ) : null}
 
-                            {activeSubTab === 'history' && (
+                            {activeSubTab === 'history' && !isVerified && privateDetailsNote}
+
+                            {activeSubTab === 'history' && isVerified && (
                                 <div className="space-y-4 animate-fade-in">
                                     <div className="bg-white border border-[var(--color-hallmark-rule)] rounded-[8px] overflow-hidden shadow-sm">
                                         <div className="bg-[#F5F5F2] border-b border-[var(--color-hallmark-rule)] px-4 py-3 font-mono text-[9px] font-bold uppercase tracking-wider text-[var(--color-hallmark-ink-muted)] grid grid-cols-12 select-none">
