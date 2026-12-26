@@ -446,6 +446,166 @@ describe('the answer is lost after the database saved something sent from the or
     });
 });
 
+describe('a member picked before the bill exists', () => {
+    const MEMBER = '11111111-1111-4111-8111-111111111111';
+    const openings = [
+        ['walk-in', (order) => order.createWalkIn({ id: 't1', capacity: 2 }, null, MEMBER)],
+        ['take-away', (order) => order.createWalkInPickup('take-away', MEMBER)]
+    ];
+
+    it.each(openings)('stays on a %s opened offline', async (_, open) => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        const booking = await open(order);
+        expect(booking.user_id).toBe(MEMBER);
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST').map(w => w.row.user_id)).toEqual([MEMBER]);
+        expect(app.posCache.getBookings().map(b => b.user_id)).toEqual([MEMBER]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it.each(openings)('stays on a %s when the connection drops while it is sent', async (_, open) => {
+        const { app, order } = await openOrderScreen();
+        net.onWrite = () => dropConnection();
+        const booking = await open(order);
+        expect(booking.user_id).toBe(MEMBER);
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST').map(w => w.row.user_id)).toEqual([MEMBER]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    // Quick sign-up falls back to a made-up id. The database refuses it, and with it the whole bill
+    it.each(openings.map(([name]) => name))('does not hold back a %s when the member id is not a database id', async (name) => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        if (name === 'walk-in') await order.createWalkIn({ id: 't1', capacity: 2 }, null, '1798268982752');
+        else await order.createWalkInPickup('take-away', '1798268982752');
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST').map(w => w.row.user_id)).toEqual([null]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it('is taken off again when staff remove them before the sync', async () => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        const booking = await order.createWalkIn({ id: 't1', capacity: 2 }, null, MEMBER);
+        await order.attachCustomerToBooking(booking.id, null);
+
+        await reconnectAndSync(app);
+        const [created] = savedTo('bookings', 'POST');
+        expect(savedTo('bookings', 'PATCH')).toMatchObject([{ id: created.row.id, body: { user_id: null } }]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it.each([
+        ['opened offline', (app) => app.setNetworkStatus(false)],
+        ['dropped while it is sent', () => { net.onWrite = () => dropConnection(); }]
+    ])('is never put on a LINE MAN bill %s', async (_, loseConnection) => {
+        const { app, order } = await openOrderScreen();
+        loseConnection(app);
+        const booking = await order.createWalkInPickup('x', MEMBER, { lineman: { code: 'LM-1' } });
+        expect(booking.user_id ?? null).toBeNull();
+        // Even if an entry in the queue carries one
+        app.saveOfflineQueue(app.getOfflineQueue().map(a => ({ ...a, payload: { ...a.payload, userId: MEMBER } })));
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST').map(w => [w.row.source, w.row.user_id ?? null])).toEqual([['lineman', null]]);
+    });
+});
+
+describe('a bill the open screen still knows by its local id after the sync', () => {
+    const order1 = [{ id: 'custom_1', name: 'a', price: 1, quantity: 1 }];
+    const order2 = [{ id: 'custom_2', name: 'b', price: 2, quantity: 2 }];
+    const MEMBER = '11111111-1111-4111-8111-111111111111';
+
+    // Opened and ordered offline, synced, then the connection is gone again
+    async function syncedThenOffline(open = (order) => order.createWalkIn({ id: 't1', capacity: 2 })) {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        const { id: localId } = await open(order);
+        await order.submitOrderItems(localId, order1);
+        await reconnectAndSync(app);
+        const realId = savedTo('bookings', 'POST')[0].row.id;
+        expect(app.posCache.getBookings().map(b => b.id)).toEqual([realId]);
+        app.setNetworkStatus(false);
+        return { app, order, localId, realId, bill: () => app.posCache.getBookings()[0] };
+    }
+
+    it('shows an order keyed offline, and saves it once on that bill', async () => {
+        const { app, order, localId, realId, bill } = await syncedThenOffline();
+        await order.submitOrderItems(localId, order2);
+        expect(bill().order_items.map(i => i.name)).toEqual(['a', 'b']);
+        expect((await order.getActiveBooking('t1')).order_items).toHaveLength(2);
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST')).toHaveLength(1);
+        expect(savedTo('order_items', 'POST').map(w => w.body.map(r => [r.booking_id, r.custom_name]))).toEqual([
+            [[realId, 'a']], [[realId, 'b']]
+        ]);
+    });
+
+    it('shows an order keyed after the connection dropped halfway through the sync', async () => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        const { id: localId } = await order.createWalkIn({ id: 't1', capacity: 2 });
+        await order.submitOrderItems(localId, order1);
+        app.setNetworkStatus(true);
+        net.onWrite = (w) => { if (w.target === 'order_items') dropConnection(); };
+        await app.syncOfflineQueue();
+        expect(types(app.getOfflineQueue())).toEqual(['submit_items']);
+
+        await order.submitOrderItems(localId, order2);
+        expect(app.posCache.getBookings()[0].order_items.map(i => i.name)).toEqual(['a', 'b']);
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST')).toHaveLength(1);
+        expect(savedTo('order_items', 'POST').map(w => w.body[0].custom_name)).toEqual(['a', 'b']);
+    });
+
+    it('keeps an order keyed online in line behind what the bill still has in the queue', async () => {
+        const { app, order, localId, realId } = await syncedThenOffline();
+        await order.submitOrderItems(localId, order2);
+        net.down = false;
+        app.setNetworkStatus(true);
+        await order.submitOrderItems(localId, order1);
+        await order.completeCheckout(localId, 100, 'cash');
+        expect(types(app.getOfflineQueue())).toEqual(['submit_items', 'submit_items', 'complete_checkout']);
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST')).toHaveLength(1);
+        expect(savedTo('order_items', 'POST').map(w => w.body[0].custom_name)).toEqual(['a', 'b', 'a']);
+        expect(savedTo('bookings', 'PATCH').map(w => [w.id, w.body.status])).toEqual([[realId, 'completed']]);
+    });
+
+    it.each([
+        ['guest count', (order, id) => order.updateGuestCount(id, 7), { pax: 7 }],
+        ['member', (order, id) => order.attachCustomerToBooking(id, MEMBER), { user_id: MEMBER }],
+        ['payment', (order, id) => order.completeCheckout(id, 100, 'cash'), { status: 'completed', total_amount: 100 }]
+    ])('takes a new %s', async (_, change, expected) => {
+        const { app, order, localId, realId, bill } = await syncedThenOffline();
+        await change(order, localId);
+        expect(bill()).toMatchObject({ id: realId, ...expected });
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'PATCH')).toMatchObject([{ id: realId, body: expected }]);
+    });
+
+    it('is still known as a LINE MAN bill: no prices, and it closes', async () => {
+        const { app, order, localId, bill } = await syncedThenOffline(
+            (o) => o.createWalkInPickup('x', null, { lineman: { code: 'LM-1' } })
+        );
+        await order.submitOrderItems(localId, order2);
+        expect(app.getOfflineQueue().at(-1).payload.items.map(i => i.price)).toEqual([0]);
+        expect(bill().order_items.map(i => i.price_at_time)).toEqual([0, 0]);
+
+        await order.completeLinemanCheckout(localId);
+        expect(bill()).toMatchObject({ status: 'completed', payment_method: 'lineman', total_amount: 0 });
+    });
+});
+
 describe('failed actions', () => {
     it('are tried 5 times, then moved to the dead letter queue', async () => {
         const app = await openApp();
