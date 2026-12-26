@@ -11,6 +11,7 @@ import { buildStockClosingCardPayload, buildStockClosingMessage } from './stockC
 import { buildStockLiveAlertMessage, buildStockLiveSummaryMessage, decideStockLiveAlerts } from './stockLive.ts'
 import type { StockLiveAlert, StockLiveSummary } from './stockLive.ts'
 import { formatAlignedItemsPre } from './textFormat.ts'
+import { billPageLine, buildGuestFeedbackMessage, countBillPage } from './guestFeedback.ts'
 import {
   renderDailySummaryCardSvg,
   renderOnlineOrderCardSvg,
@@ -628,6 +629,28 @@ function latestScheduledEnd(timeStr: string, now = new Date()) {
   return new Date(end)
 }
 
+// ลูกค้าโต๊ะ H9 บอกร้าน: typed on the customer bill page
+async function onCustomerFeedback(s: Settings, p: any) {
+  if (!flag(s, 'telegram_notify_feedback')) return 'skipped'
+  const { data: f } = await supabase
+    .from('customer_feedback')
+    .select('message, table_name, lang, created_at')
+    .eq('id', p.feedback_id)
+    .maybeSingle()
+  if (!f) return 'skipped'
+  await sendTelegram(s.telegram_chat_id, buildGuestFeedbackMessage(f, fmtTime(f.created_at)))
+  return 'sent'
+}
+
+// One line for the daily summary. Empty (and never an error) when the tables have nothing to say.
+async function loadBillPageLine(startIso: string, endIso: string): Promise<string> {
+  const [events, feedback] = await Promise.all([
+    supabase.from('bill_page_events').select('event').gte('created_at', startIso).lt('created_at', endIso),
+    supabase.from('customer_feedback').select('id', { count: 'exact', head: true }).gte('created_at', startIso).lt('created_at', endIso),
+  ])
+  return billPageLine(countBillPage(events.data || [], feedback.count || 0))
+}
+
 async function buildDailySummary(start: Date, end: Date, title: string) {
   const startIso = start.toISOString()
   const endIso = end.toISOString()
@@ -707,6 +730,8 @@ async function buildDailySummary(start: Date, end: Date, title: string) {
     .gte('closed_at', startIso)
     .lt('closed_at', endIso)
 
+  const guestLineText = await loadBillPageLine(startIso, endIso)
+
   const row = (label: string, v: { n: number; amt: number }) => `${esc(label)}  <code>${baht(v.amt)}</code>  ${v.n} บิล`
 
   // Everything a manager should act on is collected into one "ต้องตรวจ" block
@@ -748,6 +773,7 @@ async function buildDailySummary(start: Date, end: Date, title: string) {
       dot(`เปิดโต๊ะ ${tablesOpened}`, `ออนไลน์ ${online.length}`),
       cancelled || noShow ? dot(`ยกเลิกบิล ${cancelled}`, `No-show ${noShow}`) : null,
       linemanText ? esc(linemanText) : null,
+      guestLineText || null,
     )),
     `\n<i>${periodText}</i>`,
   )
@@ -772,6 +798,7 @@ async function buildDailySummary(start: Date, end: Date, title: string) {
     `<b>${esc(title)} · ${baht(revenue)}</b>`,
     dot(`${paid.length} บิล`, `${pax} ท่าน`, gp, attentionPlain.length ? `ต้องตรวจ ${attentionPlain.length}` : ''),
     linemanText ? esc(linemanText) : null,
+    guestLineText || null,
   )
 
   return { svg, caption, fallbackHtml }
@@ -996,7 +1023,7 @@ async function isAdminCaller(req: Request) {
   return ['admin', 'owner'].includes(String(profile?.role || ''))
 }
 
-const HOOK_EVENTS = new Set(['table_opened', 'items_added', 'bill_paid', 'online_order', 'shift_closed', 'daily_tick', 'stock_closing'])
+const HOOK_EVENTS = new Set(['table_opened', 'items_added', 'bill_paid', 'online_order', 'shift_closed', 'daily_tick', 'stock_closing', 'customer_feedback'])
 const ADMIN_EVENTS = new Set(['test', 'daily_summary_now', 'stock_summary_now', 'stock_live_summary_now', 'discover_chats', 'preview_card'])
 
 serve(async (req) => {
@@ -1050,6 +1077,7 @@ serve(async (req) => {
       case 'bill_paid': result = await onBillPaid(s, payload); break
       case 'online_order': result = await onOnlineOrder(s, payload); break
       case 'shift_closed': result = await onShiftClosed(s, payload); break
+      case 'customer_feedback': result = await onCustomerFeedback(s, payload); break
       case 'daily_tick': result = await onTick(s); break
       case 'daily_summary_now': result = await onDailySummaryNow(s); break
       case 'stock_closing': result = await onStockClosing(s, payload); break

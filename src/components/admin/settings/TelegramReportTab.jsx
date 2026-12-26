@@ -8,6 +8,7 @@ const EVENT_TOGGLES = [
     { key: 'telegram_notify_items', label: 'ลูกค้าสั่งอาหาร', desc: 'ทุกครั้งที่มีรายการเพิ่มเข้าบิล' },
     { key: 'telegram_notify_bill', label: 'เช็คบิล', desc: 'ยอดชำระ ส่วนลด และช่องทางจ่าย' },
     { key: 'telegram_notify_online', label: 'ออเดอร์ออนไลน์', desc: 'จองโต๊ะ, รับที่ร้าน, HAUSMADE' },
+    { key: 'telegram_notify_feedback', label: 'ลูกค้าบอกร้าน', desc: 'ข้อความจากหน้าเช็คบิลของลูกค้า พร้อมเลขโต๊ะและเวลา' },
     { key: 'telegram_notify_shift', label: 'ปิดรอบเงินสด', desc: 'ยอดรอบและส่วนต่างเงินสด' },
     { key: 'telegram_notify_stock', label: 'นับปิดร้าน (สต๊อก)', desc: 'รายการผิดปกติ มูลค่าที่ขาด และของที่ต้องสั่ง' },
     { key: 'telegram_notify_stock_live', label: 'สรุปและแจ้งเตือนตัดสต๊อกจริง', desc: 'สรุปรายวัน แจ้งทันทีเมื่อติดลบหรือระบบค้าง' },
