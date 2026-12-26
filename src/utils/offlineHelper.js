@@ -5,8 +5,10 @@ import { saveMemberProfile } from './memberProfileSave';
 import { extractCarryOverTags, getBookingSplitRounds } from './splitPaymentHelper';
 import { addLocallyPrintedIds, markItemsPrinted } from './printClaim';
 import { LINEMAN_PAYMENT_METHOD, linemanCloseRemark } from './linemanHelper';
+import { isNetworkError } from './networkError';
 
 const OFFLINE_QUEUE_KEY = 'pos_offline_queue';
+const ID_MAPPING_KEY = 'pos_offline_id_mapping';
 const CACHE_MENU_ITEMS = 'pos_cache_menu_items';
 const CACHE_MENU_CATS = 'pos_cache_menu_categories';
 const CACHE_TABLES = 'pos_cache_tables_layout';
@@ -63,6 +65,24 @@ export function saveOfflineQueue(queue) {
         }
     }
 }
+
+// Changes the stored queue as it is right now, so an action added while a sync is running is never
+// overwritten by an older copy. Unlike saveOfflineQueue it never prunes: if the write fails, the
+// stored queue simply stays as it was.
+function updateStoredQueue(change) {
+    try {
+        localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(change(getOfflineQueue())));
+        window.dispatchEvent(new Event('offline-queue-changed'));
+    } catch (e) {
+        console.error('[Offline Storage Error] Failed to update offline queue:', e);
+    }
+}
+
+const removeFromOfflineQueue = (actionId) => updateStoredQueue(queue => queue.filter(a => a.id !== actionId));
+
+const saveRetryCount = (actionId, retryCount) => updateStoredQueue(
+    queue => queue.map(a => (a.id === actionId ? { ...a, retryCount } : a))
+);
 
 export function addToOfflineQueue(actionType, payload) {
     const queue = getOfflineQueue();
@@ -238,49 +258,82 @@ export async function checkRealConnectivity() {
     return ok;
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+const isCreateAction = (action) => action.type === 'create_walkin' || action.type === 'create_pickup';
+
+// The next stored action this sync has not tried yet. Walk-in / takeaway creation always goes
+// before the actions that belong to it.
+function nextQueuedAction(triedIds) {
+    const waiting = getOfflineQueue().filter(a => !triedIds.has(a.id));
+    return waiting.find(isCreateAction) || waiting[0];
+}
+
+function readIdMapping() {
+    try {
+        return JSON.parse(localStorage.getItem(ID_MAPPING_KEY)) || {};
+    } catch {
+        return {};
+    }
+}
+
+// An error code means the database answered, so the connection is fine (e.g. a statement timeout)
+function isConnectionLost(err) {
+    if (!isOnline()) return true;
+    if (err?.code) return false;
+    return isNetworkError(err) || /network/i.test(err?.message || '');
+}
+
 export async function syncOfflineQueue(isManual = false) {
     if (isSyncing) return;
     if (!isOnline()) return;
-    
-    const queue = getOfflineQueue();
-    if (queue.length === 0) return;
-    
-    isSyncing = true;
+    if (getOfflineQueue().length === 0) return;
 
+    isSyncing = true;
+    try {
+        await runOfflineSync(isManual);
+    } finally {
+        isSyncing = false;
+    }
+}
+
+async function runOfflineSync(isManual) {
     // Verify actual server connectivity before triggering toasts or sync queries
     const connected = await verifyConnection();
     if (!connected) {
         console.log('[Offline Sync] Supabase server is unreachable. Postponing sync.');
-        isSyncing = false;
         return;
     }
     
+    const queue = getOfflineQueue();
     console.log(`[Offline Sync] Starting sync for ${queue.length} actions...`);
     if (isManual) {
         toast.info(`🔄 ตรวจพบข้อมูลค้างในเครื่อง ${queue.length} รายการ กำลังเชื่อมโยงข้อมูลกับเซิร์ฟเวอร์...`);
     }
 
-    let idMapping = {}; // Maps local temp IDs to database real IDs
-    try {
-        idMapping = JSON.parse(localStorage.getItem('pos_offline_id_mapping')) || {};
-    } catch (e) {}
-    
-    // Topological sort: ensure walk-in / takeaway creation always processes before child actions
-    const sortedQueue = [...queue].sort((a, b) => {
-        const isCreateA = a.type === 'create_walkin' || a.type === 'create_pickup';
-        const isCreateB = b.type === 'create_walkin' || b.type === 'create_pickup';
-        if (isCreateA && !isCreateB) return -1;
-        if (!isCreateA && isCreateB) return 1;
-        return 0;
-    });
+    const idMapping = {}; // Maps local temp IDs to database real IDs
+    const rememberId = (tempId, realId) => {
+        // The order screen saves ids here too, so add to what is stored now
+        Object.assign(idMapping, readIdMapping(), { [tempId]: realId });
+        try { localStorage.setItem(ID_MAPPING_KEY, JSON.stringify(idMapping)); } catch { /* still known for this sync */ }
+    };
 
-    const remainingQueue = [];
+    // Each action leaves the stored queue as soon as the database has it, and the queue is read again
+    // before the next one. Whenever a sync stops, what is stored is exactly what was not confirmed yet.
+    const triedIds = new Set();
+    let action;
 
-    for (const action of sortedQueue) {
+    while ((action = nextQueuedAction(triedIds))) {
+        triedIds.add(action.id);
+        Object.assign(idMapping, readIdMapping());
         try {
             console.log(`[Offline Sync] Processing: ${action.type}`, action.payload);
             
-            if (action.type === 'create_walkin') {
+            if (isCreateAction(action) && idMapping[action.payload.tempBookingId]) {
+                console.log('[Offline Sync] Booking already created:', action.payload.tempBookingId);
+            }
+
+            else if (action.type === 'create_walkin') {
                 const { tableId, tempBookingId, pax, status, bookingTime, endTime, staffRemark } = action.payload;
                 
                 const { data, error } = await supabase
@@ -301,8 +354,7 @@ export async function syncOfflineQueue(isManual = false) {
                 if (error) throw error;
                 
                 // Save mapping
-                idMapping[tempBookingId] = data.id;
-                try { localStorage.setItem('pos_offline_id_mapping', JSON.stringify(idMapping)); } catch(e) {}
+                rememberId(tempBookingId, data.id);
                 console.log(`[Offline Sync] Mapped booking local ID ${tempBookingId} -> remote ID ${data.id}`);
                 
                 // Replace in posCache
@@ -337,8 +389,7 @@ export async function syncOfflineQueue(isManual = false) {
 
                 if (error) throw error;
 
-                idMapping[tempBookingId] = data.id;
-                try { localStorage.setItem('pos_offline_id_mapping', JSON.stringify(idMapping)); } catch(e) {}
+                rememberId(tempBookingId, data.id);
                 console.log(`[Offline Sync] Mapped pickup local ID ${tempBookingId} -> remote ID ${data.id}`);
                 
                 // Replace in posCache
@@ -391,6 +442,9 @@ export async function syncOfflineQueue(isManual = false) {
                     throw new Error(`Cannot find database ID mapping for local booking: ${bookingId}`);
                 }
 
+                // Saved on every row, so rows whose answer was lost can be found again (the column is a uuid)
+                const requestId = UUID_PATTERN.test(action.id) ? action.id : null;
+
                 const itemsToInsert = items.map(item => {
                     const finalOpts = [...(item.selected_options || [])];
                     if (item.item_note) {
@@ -410,15 +464,33 @@ export async function syncOfflineQueue(isManual = false) {
                         selected_options: finalOpts,
                         custom_name: isCustom ? customName : null,
                         is_custom: isCustom,
-                        destination: resolvedDest
+                        destination: resolvedDest,
+                        ...(requestId ? { client_request_id: requestId } : {})
                     };
                 });
+
+                // An earlier try may have reached the database without its answer reaching this device.
+                // One insert is all or nothing, so finding any row means the whole order is there.
+                let syncedRows = null;
+                if (requestId) {
+                    const { data: earlierRows, error: findErr } = await supabase
+                        .from('order_items')
+                        .select('id')
+                        .eq('client_request_id', requestId);
+                    if (findErr) throw findErr;
+                    if (earlierRows?.length > 0) syncedRows = earlierRows;
+                }
+                if (!syncedRows) {
+                    const { data, error } = await supabase.from('order_items').insert(itemsToInsert).select('id');
+                    if (error) throw error;
+                    syncedRows = data;
+                }
+                // Off the queue before anything else is awaited: sending it again would add the items twice
+                removeFromOfflineQueue(action.id);
 
                 // Their kitchen/bar slips were printed at the moment the staff sent the order offline.
                 // The rows only now receive real database ids, so register those ids as printed
                 // BEFORE any realtime listener or safety heartbeat can treat them as new and reprint.
-                const { data: syncedRows, error } = await supabase.from('order_items').insert(itemsToInsert).select('id');
-                if (error) throw error;
                 const syncedIds = (syncedRows || []).map(r => r.id).filter(Boolean);
                 if (syncedIds.length > 0) {
                     addLocallyPrintedIds(bookingId, syncedIds);
@@ -544,13 +616,14 @@ export async function syncOfflineQueue(isManual = false) {
                 if (idMapping[bookingId]) {
                     bookingId = idMapping[bookingId];
                 }
-                if (typeof bookingId !== 'string' || !bookingId.startsWith('local_')) {
-                    const { error } = await supabase
-                        .from('bookings')
-                        .update({ status: 'void', staff_remark: 'Voided by Staff (Offline Sync)' })
-                        .eq('id', bookingId);
-                    if (error) console.warn('[Offline Sync] Failed to void booking:', error);
+                if (typeof bookingId === 'string' && bookingId.startsWith('local_')) {
+                    throw new Error(`Cannot find database ID mapping for local booking: ${bookingId}`);
                 }
+                const { error } = await supabase
+                    .from('bookings')
+                    .update({ status: 'void', staff_remark: 'Voided by Staff (Offline Sync)' })
+                    .eq('id', bookingId);
+                if (error) throw error;
             }
 
             else if (action.type === 'drink_stamp_update') {
@@ -688,10 +761,11 @@ export async function syncOfflineQueue(isManual = false) {
                     if (dom.phone_number) targetUpdate.pickup_contact_phone = dom.phone_number;
                 }
                 if (Object.keys(targetUpdate).length > 0) {
-                    await supabase
+                    const { error: targetErr } = await supabase
                         .from('bookings')
                         .update(targetUpdate)
                         .eq('id', targetBookingId);
+                    if (targetErr) throw targetErr;
                 }
             }
 
@@ -763,47 +837,43 @@ export async function syncOfflineQueue(isManual = false) {
                 if (error) throw error;
                 console.log('[Offline Sync] Shift synced successfully to cloud:', shift.id);
             }
-            
+
+            removeFromOfflineQueue(action.id);
         } catch (err) {
             console.error(`[Offline Sync] Failed to sync action (${action.type}):`, action, err);
             toast.error(`Sync Error (${action.type}): ${err.message || 'Unknown error'}`);
             
-            const isNetworkErr = !isOnline() || 
-                (err.message && (err.message.includes('Failed to fetch') || err.message.includes('NetworkError') || err.message.includes('network')));
-            
-            if (isNetworkErr) {
+            if (isConnectionLost(err)) {
                 setNetworkStatus(false, 'SYNC_NETWORK_ERROR');
                 console.warn('[Offline Sync] Connection lost mid-sync. Aborting sync loop and preserving remaining queue items.');
                 toast.warning('⚠️ การเชื่อมต่อสัญญาณหลุดขณะ Sync ข้อมูล ถูกบันทึกไว้ในเครื่องรอเชื่อมต่ออีกครั้ง');
-                // Push current action and all un-processed actions back to remainingQueue
-                remainingQueue.push(action);
-                const currentIdx = queue.indexOf(action);
-                if (currentIdx !== -1 && currentIdx < queue.length - 1) {
-                    remainingQueue.push(...queue.slice(currentIdx + 1));
-                }
                 break;
             }
 
             toast.error(`Sync error (${action.type}): ${err.message || JSON.stringify(err)}`);
             action.retryCount = (action.retryCount || 0) + 1;
             if (action.retryCount < 5) {
-                remainingQueue.push(action);
+                saveRetryCount(action.id, action.retryCount);
             } else {
                 console.warn(`[Offline Sync] Action (${action.type}) reached retry limit. Moving to Dead Letter Queue (Zero Data Loss):`, action);
                 addToDeadLetterQueue(action, err.message || 'Exceeded retry limit');
+                // Storage can be full: only let go of the action once the dead letter queue really has it
+                if (!getDeadLetterQueue().some(a => a.id === action.id)) {
+                    saveRetryCount(action.id, action.retryCount);
+                    continue;
+                }
+                removeFromOfflineQueue(action.id);
                 toast.error(`⚠️ รายการ (${action.type}) ถูกย้ายเข้าคิวตรวจสอบ (DLQ) กรุณาตรวจสอบในเมนูคิว`);
             }
         }
     }
 
-    saveOfflineQueue(remainingQueue);
-    isSyncing = false;
-    
+    const remaining = getOfflineQueue().length;
     if (isManual) {
-        if (remainingQueue.length === 0) {
+        if (remaining === 0) {
             toast.success(`✅ เชื่อมโยงข้อมูลออฟไลน์เรียบร้อยแล้ว!`);
         } else {
-            toast.error(`⚠️ การเชื่อมต่อไม่สมบูรณ์: เหลือ ${remainingQueue.length} รายการที่กำลังลองใหม่`);
+            toast.error(`⚠️ การเชื่อมต่อไม่สมบูรณ์: เหลือ ${remaining} รายการที่กำลังลองใหม่`);
         }
     }
     
