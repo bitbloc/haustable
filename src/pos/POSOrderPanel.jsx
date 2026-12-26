@@ -235,15 +235,13 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 return;
             }
 
-            // 2. Register account via Edge Function with default pass: inthehaus
+            // 2. Register account via Edge Function (the server sets a random password nobody uses)
             const defaultEmail = `${cleanPhone}@inthehaus.com`;
-            const defaultPassword = 'inthehaus';
 
             const { data: resData, error: fnError } = await supabase.functions.invoke('manage-booking', {
                 body: {
                     action: 'register_account',
                     email: defaultEmail,
-                    password: defaultPassword,
                     profileData: {
                         display_name: nameTrim,
                         phone_number: cleanPhone
@@ -275,7 +273,9 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 };
             }
 
-            toast.success(`สมัครสมาชิกสำเร็จ! เบอร์: ${cleanPhone} (รหัสผ่านเข้าดูคะแนน: inthehaus)`);
+            toast.success(resData?.alreadyMember
+                ? `เบอร์ ${cleanPhone} เป็นสมาชิกอยู่แล้ว เชื่อมต่อบิลเรียบร้อย`
+                : `สมัครสมาชิกสำเร็จ! เบอร์: ${cleanPhone}`);
             
             await onAttachCustomer?.(newMember);
 

@@ -36,7 +36,6 @@ export default function AuthModal({ isOpen, onClose }) {
 
     // Contact Data
     const [phone, setPhone] = useState('')
-    const [lineUid, setLineUid] = useState('') // New
     const [pdpaConsent, setPdpaConsent] = useState(false) // New
 
     // Bot Protection
@@ -124,7 +123,6 @@ export default function AuthModal({ isOpen, onClose }) {
                         setName(result.profile?.displayName || '')
                     }
 
-                    setLineUid(result.profile?.userId)
                     setView('register-line-completion')
             }
         } catch (err) { 
@@ -193,23 +191,22 @@ export default function AuthModal({ isOpen, onClose }) {
 
     const handleEmailLogin = async (e) => {
         e.preventDefault()
-        setLoading(true)
         setError(null)
+        const targetEmail = email.trim();
+        if (!targetEmail.includes('@')) {
+            // Members who joined with a phone number have no password: their card opens by number.
+            setError("สมาชิกที่สมัครด้วยเบอร์โทรไม่ต้องใช้รหัสผ่าน เปิดบัตรด้วยเบอร์ได้ที่หน้าบัตรสมาชิก")
+            return
+        }
+        setLoading(true)
         try {
-            let targetEmail = email.trim();
-            if (!targetEmail.includes('@')) {
-                const cleanPhone = targetEmail.replace(/\D/g, '');
-                if (cleanPhone) {
-                    targetEmail = `${cleanPhone}@inthehaus.com`;
-                }
-            }
             const { error } = await supabase.auth.signInWithPassword({ email: targetEmail, password })
             if (error) throw error
             onClose()
         } catch (err) {
             console.error("Login Error:", err)
             if (err.message.includes("Invalid login credentials") || err.message.includes("Email not confirmed")) {
-                setError("ชื่อผู้ใช้/เบอร์โทร หรือ รหัสผ่านไม่ถูกต้อง (Invalid credentials)")
+                setError("อีเมลหรือรหัสผ่านไม่ถูกต้อง (Invalid credentials)")
             } else {
                 setError(err.message)
             }
@@ -257,8 +254,7 @@ export default function AuthModal({ isOpen, onClose }) {
                         phone_number: phone,
                         birth_day: birthDay ? parseInt(birthDay) : null,
                         birth_month: birthMonth ? parseInt(birthMonth) : null,
-                        gender: gender,
-                        line_user_id: lineUid || null
+                        gender: gender
                     }
                 }
             })
@@ -371,11 +367,11 @@ export default function AuthModal({ isOpen, onClose }) {
 
                         <div className="relative flex items-center justify-center my-6">
                             <div className="h-px bg-white/10 w-full absolute" />
-                            <span className="bg-[#1A1A1A] px-2 relative text-xs text-gray-500">OR PHONE / EMAIL</span>
+                            <span className="bg-[#1A1A1A] px-2 relative text-xs text-gray-500">OR EMAIL</span>
                         </div>
 
                         <form onSubmit={handleEmailLogin} className="space-y-4">
-                            <input type="text" placeholder="Phone Number or Email (เบอร์โทร หรือ อีเมล)" value={email} onChange={e => setEmail(e.target.value)} className="w-full bg-[#111] border border-white/10 rounded-xl py-3 px-4 text-white focus:border-[var(--on-plum-2)] outline-none font-sans" required />
+                            <input type="text" placeholder="Email (อีเมล)" value={email} onChange={e => setEmail(e.target.value)} className="w-full bg-[#111] border border-white/10 rounded-xl py-3 px-4 text-white focus:border-[var(--on-plum-2)] outline-none font-sans" required />
                             <div className="relative">
                                 <input
                                     type={showPassword ? 'text' : 'password'}
@@ -497,16 +493,12 @@ export default function AuthModal({ isOpen, onClose }) {
                                     </motion.div>
                                 )}
 
-                                {/* Step 3: Contact (Phone & Line) */}
+                                {/* Step 3: Contact (Phone) */}
                                 {step === 3 && (
                                     <motion.div key="s3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-4">
                                         <div className="relative">
                                             <Phone size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" />
                                             <input type="tel" placeholder="Mobile Number (08xxxxxxxx)" value={phone} onChange={e => setPhone(e.target.value)} className="w-full bg-[#111] border border-white/10 rounded-xl py-3 pl-11 text-white focus:border-[var(--on-plum-2)] outline-none" required />
-                                        </div>
-                                        <div className="relative">
-                                            <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-bold text-xs">LINE</div>
-                                            <input type="text" placeholder="Line ID (Optional)" value={lineUid} onChange={e => setLineUid(e.target.value)} className="w-full bg-[#111] border border-white/10 rounded-xl py-3 pl-14 text-white focus:border-[var(--on-plum-2)] outline-none" />
                                         </div>
                                     </motion.div>
                                 )}

@@ -1,5 +1,6 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { registerAccount } from "./registerAccount.ts"
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -17,128 +18,14 @@ Deno.serve(async (req) => {
     const body = await req.json()
     const { action } = body
 
-    // 0. Register Account (Email/Password) - Auto Confirm
+    // 0. Sign-up without LINE. Only ever creates a member, see registerAccount.ts
     if (action === 'register_account') {
-        const { email, password, profileData } = body
-        if (!email || !password || !profileData) throw new Error("Missing Parameters")
-
         const adminClient = createClient(
             Deno.env.get('SUPABASE_URL') ?? '',
             Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
         )
-
-        let userId = null
-        let isNewlyCreated = false
-
-        // 1. Create User (Auto Confirm)
-        const { data: userData, error: createError } = await adminClient.auth.admin.createUser({
-            email,
-            password,
-            email_confirm: true, // Bypass Email Verification
-            user_metadata: { full_name: profileData.display_name }
-        })
-
-        if (!createError && userData?.user) {
-            userId = userData.user.id
-            isNewlyCreated = true
-        } else {
-            // Check if profile or user already exists
-            const { data: existingProfile } = await adminClient
-                .from('profiles')
-                .select('id')
-                .eq('phone_number', profileData.phone_number)
-                .maybeSingle()
-
-            if (existingProfile?.id) {
-                userId = existingProfile.id
-            } else {
-                try {
-                    const { data: usersList } = await adminClient.auth.admin.listUsers({ perPage: 1000 })
-                    const matchedUser = usersList?.users?.find((u: any) => u.email?.toLowerCase() === email.toLowerCase())
-                    if (matchedUser?.id) {
-                        userId = matchedUser.id
-                    } else {
-                        throw createError || new Error("Failed to create user object")
-                    }
-                } catch {
-                    throw createError || new Error("Failed to create user object")
-                }
-            }
-        }
-
-        if (!userId) throw new Error("Failed to determine user ID")
-
-        // 2. Upsert Profile
-        // Only a brand-new profile starts as 'customer'. A profile that already exists keeps
-        // the role the owner gave it: re-submitting this form must never demote staff.
-        const { data: currentProfile } = await adminClient
-            .from('profiles').select('id').eq('id', userId).maybeSingle()
-        const accountRow: Record<string, unknown> = {
-            id: userId,
-            display_name: profileData.display_name,
-            nickname: profileData.nickname || null,
-            phone_number: profileData.phone_number,
-            birth_day: profileData.birth_day || null,
-            birth_month: profileData.birth_month || null,
-            gender: profileData.gender || null
-        }
-        // Never blank an existing LINE link either: that would lock the person out of LINE login.
-        if (profileData.line_user_id || !currentProfile) accountRow.line_user_id = profileData.line_user_id || null
-        if (!currentProfile) accountRow.role = 'customer'
-        const { error: upsertError } = await adminClient.from('profiles').upsert(accountRow)
-
-        if (upsertError) {
-            if (isNewlyCreated) {
-                await adminClient.auth.admin.deleteUser(userId)
-            }
-            throw upsertError
-        }
-
-        return new Response(JSON.stringify({ success: true, userId }), { 
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
-        })
-    }
-
-    // 0.1 Special Logic for Email Registration... (Legacy/Manual)
-    if (action === 'register_email_profile') {
-        const adminClient = createClient(
-            Deno.env.get('SUPABASE_URL') ?? '',
-            Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-        )
-
-        const { userId, profileData } = body
-        if (!userId || !profileData) throw new Error("Missing Parameters")
-
-        // Check for duplicate phone number
-        if (profileData.phone_number) {
-            const { data: conflict } = await adminClient
-                .from('profiles')
-                .select('id')
-                .eq('phone_number', profileData.phone_number)
-                .neq('id', userId) 
-                .maybeSingle()
-            
-            if (conflict) {
-                throw new Error(`Phone number ${profileData.phone_number} is already registered.`)
-            }
-        }
-
-        // Use Admin Client to Bypass RLS
-        const { error: upsertError } = await adminClient.from('profiles').upsert({
-            id: userId,
-            display_name: profileData.display_name,
-            nickname: profileData.nickname,
-            phone_number: profileData.phone_number,
-            birth_day: profileData.birth_day,
-            birth_month: profileData.birth_month,
-            gender: profileData.gender,
-            line_user_id: profileData.line_user_id || null, 
-            role: 'customer'
-        })
-
-        if (upsertError) throw upsertError
-
-        return new Response(JSON.stringify({ success: true }), { 
+        const result = await registerAccount(adminClient, body)
+        return new Response(JSON.stringify(result), { 
             headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
         })
     }
@@ -329,8 +216,6 @@ Deno.serve(async (req) => {
          
          result = { success: true, booking }
     }
-    
-    // NOTE: 'register_email_profile' is handled above early.
     
     else {
         throw new Error("Invalid Action")
