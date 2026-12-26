@@ -78,9 +78,14 @@ export function addLocallyPrintedIds(bookingId, ids = []) {
     }
 }
 
+/**
+ * An order whose reply was lost has no row ids on this device yet. Its request id is tracked
+ * instead, and every row of that order carries it as client_request_id.
+ */
 export function filterLocallyUnprinted(bookingId, items = []) {
     const printed = getLocallyPrintedIds(bookingId);
-    return (items || []).filter(item => item && item.id && !printed.some(id => sameId(id, item.id)));
+    const isTracked = (id) => Boolean(id) && printed.some(printedId => sameId(printedId, id));
+    return (items || []).filter(item => item && item.id && !isTracked(item.id) && !isTracked(item.client_request_id));
 }
 
 /** Carries the printed ids of a merged-away bill over to the bill that received its items. */
