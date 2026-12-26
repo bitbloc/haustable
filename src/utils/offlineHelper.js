@@ -285,6 +285,13 @@ function readIdMapping() {
     }
 }
 
+// Finds a bill in posCache. A bill opened offline gets its database id there when it is synced, while
+// the open screen may still hold the local one, so both ids mean the same bill.
+export function isSameBooking(bookingId) {
+    const databaseId = readIdMapping()[bookingId];
+    return (booking) => booking.id === bookingId || Boolean(databaseId && booking.id === databaseId);
+}
+
 // An error code means the database answered, so the connection is fine (e.g. a statement timeout)
 function isConnectionLost(err) {
     if (!isOnline()) return true;
@@ -342,7 +349,7 @@ async function runOfflineSync(isManual) {
             }
 
             else if (action.type === 'create_walkin') {
-                const { tableId, tempBookingId, pax, status, bookingTime, endTime, staffRemark } = action.payload;
+                const { tableId, tempBookingId, pax, user_id: userId, status, bookingTime, endTime, staffRemark } = action.payload;
                 
                 const data = await insertBookingOnce({
                     id: bookingIdFor(action),
@@ -353,6 +360,7 @@ async function runOfflineSync(isManual) {
                     booking_time: bookingTime || new Date().toISOString(),
                     end_time: endTime || null,
                     pax: pax || 2,
+                    user_id: userId || null,
                     staff_remark: staffRemark || 'Offline Walk-in'
                 });
                 
@@ -370,7 +378,7 @@ async function runOfflineSync(isManual) {
             }
 
             else if (action.type === 'create_pickup') {
-                const { tempBookingId, customerNote, status, bookingTime, source, staffRemark } = action.payload;
+                const { tempBookingId, customerNote, userId, status, bookingTime, source, staffRemark } = action.payload;
                 // A LINE MAN bill keeps source 'lineman' and its remark (code + POS tag); take-away stays as before
                 const isLinemanSync = source === 'lineman';
 
@@ -382,6 +390,7 @@ async function runOfflineSync(isManual) {
                     source: isLinemanSync ? 'lineman' : 'pos',
                     booking_time: bookingTime || new Date().toISOString(),
                     pax: 1,
+                    user_id: isLinemanSync ? null : (userId || null), // no points or visits on a LINE MAN bill
                     customer_note: customerNote,
                     pickup_contact_name: customerNote,
                     staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'

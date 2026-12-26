@@ -2,7 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { logOrderItemRemoval, cancelOrderItemRemoval } from '../utils/orderItemRemoval';
 import { supabase } from '../lib/supabaseClient';
 import { toast } from 'sonner';
-import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, getQueuedBookingId, saveOfflineQueue, checkRealConnectivity } from '../utils/offlineHelper';
+import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, getQueuedBookingId, isSameBooking, saveOfflineQueue, checkRealConnectivity } from '../utils/offlineHelper';
 import { insertBookingOnce, newRequestId } from '../utils/sendOnce';
 import { recordShiftTransaction } from '../utils/shiftHelper';
 import { resolveMenuItemId } from '../utils/menuHelper';
@@ -246,6 +246,7 @@ export function usePOSOrder() {
                     booking_time: nowIso,
                     end_time: endIso,
                     pax: capacity,
+                    user_id: userId || null,
                     staff_remark: `${staffRemark} (Offline Fallback)`,
                     tables_layout: table || null
                 };
@@ -287,7 +288,7 @@ export function usePOSOrder() {
         const paxNum = parseInt(newPax) || 1;
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             const bookings = posCache.getBookings();
-            const idx = bookings.findIndex(b => b.id === bookingId);
+            const idx = bookings.findIndex(isSameBooking(bookingId));
             if (idx !== -1) {
                 bookings[idx].pax = paxNum;
                 posCache.setBookings(bookings);
@@ -398,7 +399,8 @@ export function usePOSOrder() {
                 pax: 1,
                 customer_note: contact,
                 pickup_contact_name: contact,
-                staff_remark: `${baseRemark} (Offline Fallback)`
+                staff_remark: `${baseRemark} (Offline Fallback)`,
+                user_id: memberId
             };
 
             const bookings = posCache.getBookings();
@@ -410,6 +412,7 @@ export function usePOSOrder() {
                 customerNote: contact,
                 status: 'seated',
                 bookingTime: mockBooking.booking_time,
+                userId: memberId,
                 source,
                 staffRemark: lineman ? mockBooking.staff_remark : undefined
             }, requestId);
@@ -423,7 +426,7 @@ export function usePOSOrder() {
     // The cached booking is checked as well, so a caller that forgets the flag cannot put money on it.
     const submitOrderItems = async (bookingId, rawItems, opts = {}) => {
         if (!rawItems || rawItems.length === 0) return true;
-        const cachedForPricing = (posCache.getBookings() || []).find(b => b && b.id === bookingId);
+        const cachedForPricing = (posCache.getBookings() || []).filter(Boolean).find(isSameBooking(bookingId));
         const isLinemanBill = Boolean(opts?.lineman) || isLinemanBooking(cachedForPricing);
         const items = priceLinesForBill(rawItems, isLinemanBill);
 
@@ -519,7 +522,7 @@ export function usePOSOrder() {
             });
 
             const bookings = posCache.getBookings();
-            const idx = bookings.findIndex(b => b.id === bookingId);
+            const idx = bookings.findIndex(isSameBooking(bookingId));
             if (idx !== -1) {
                 const existingOrderItems = bookings[idx].order_items || [];
                 bookings[idx].order_items = [...existingOrderItems, ...newOrderItems];
@@ -704,8 +707,9 @@ export function usePOSOrder() {
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             console.log('[Offline Mode] Checking out table offline');
             const bookings = posCache.getBookings();
+            const isThisBill = isSameBooking(bookingId);
             const updatedBookings = bookings.map(b => {
-                if (b.id === bookingId) {
+                if (isThisBill(b)) {
                     const transferTags = extractCarryOverTags(b.staff_remark);
                     const baseRemark = rewardCode 
                         ? `Paid by ${paymentMethod.toUpperCase()} | Reward: ${rewardCode}${cashTag}`
@@ -971,7 +975,8 @@ export function usePOSOrder() {
 
         const queueOffline = () => {
             const bookings = posCache.getBookings();
-            posCache.setBookings(bookings.map(b => (b.id === bookingId
+            const isThisBill = isSameBooking(bookingId);
+            posCache.setBookings(bookings.map(b => (isThisBill(b)
                 ? { ...b, ...zeroPayload, staff_remark: linemanCloseRemark(b, extractCarryOverTags(b.staff_remark)) }
                 : b)));
             addToOfflineQueue('complete_checkout', {
@@ -1165,7 +1170,8 @@ export function usePOSOrder() {
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             console.log('[Offline Mode] Attaching customer profile to local booking cache');
             const bookings = posCache.getBookings();
-            const updated = bookings.map(b => b.id === bookingId ? { ...b, user_id: userId } : b);
+            const isThisBill = isSameBooking(bookingId);
+            const updated = bookings.map(b => isThisBill(b) ? { ...b, user_id: userId } : b);
             posCache.setBookings(updated);
 
             addToOfflineQueue('attach_customer', { bookingId, userId });
