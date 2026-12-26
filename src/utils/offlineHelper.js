@@ -454,6 +454,9 @@ async function runOfflineSync(isManual) {
 
                 // Saved on every row, so rows whose answer was lost can be found again (the column is a uuid)
                 const requestId = isUuid(action.id) ? action.id : null;
+                // The slip came out when the staff sent the order. The rows can be in the database before
+                // their ids reach this device, and the safety check must not print them in between.
+                addLocallyPrintedIds(bookingId, [requestId]);
 
                 const itemsToInsert = items.map(item => {
                     const finalOpts = [...(item.selected_options || [])];
