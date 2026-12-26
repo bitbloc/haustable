@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 
 // The real supabase-js client on a fake network, so errors have the shape the POS really gets.
@@ -18,6 +21,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'content-type': 'application/json' }
 });
 const refuse = (code, message) => json({ code, message, details: null, hint: null }, 400);
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const dropConnection = (message = 'Failed to fetch') => { net.down = true; throw new TypeError(message); };
 
 async function fakeFetch(input, init = {}) {
@@ -27,6 +31,10 @@ async function fakeFetch(input, init = {}) {
     if (method === 'HEAD') return new Response(null, { status: 200 });
 
     const target = url.pathname.replace('/rest/v1/', '');
+    if (method === 'GET' && target === 'bookings') {
+        const id = (url.searchParams.get('id') || '').replace('eq.', '');
+        return json(savedTo('bookings', 'POST').map(w => w.row).filter(r => r.id === id));
+    }
     if (method === 'GET') {
         const requestId = (url.searchParams.get('client_request_id') || '').replace('eq.', '');
         const rows = requestId ? savedTo('order_items', 'POST').flatMap(w => w.body) : [];
@@ -41,10 +49,16 @@ async function fakeFetch(input, init = {}) {
     const answer = await net.onWrite?.(write);
     if (answer && answer !== REPLY_LOST) return answer;
 
+    if (target === 'bookings' && method === 'POST') {
+        if (savedTo('bookings', 'POST').some(w => w.row.id === write.body.id)) {
+            return refuse('23505', 'duplicate key value violates unique constraint "bookings_pkey"');
+        }
+        write.row = { ...write.body, id: write.body.id || `db-${net.saved.length + 1}` };
+    }
     net.saved.push(write);
     if (answer === REPLY_LOST) dropConnection();
     if (method === 'PATCH') return new Response(null, { status: 204 });
-    if (target === 'bookings') return json({ id: `db-${net.saved.length}` }, 201);
+    if (target === 'bookings') return json(write.row, 201);
     if (target === 'order_items') return json(write.body.map((_, i) => ({ id: net.saved.length * 100 + i })), 201);
     return json(null);
 }
@@ -55,6 +69,16 @@ async function openApp() {
     const app = await import('../offlineHelper');
     app.setNetworkStatus(true);
     return app;
+}
+
+// The order screen's own functions, on the same queue as `openApp`
+async function openOrderScreen() {
+    const app = await openApp();
+    const { usePOSOrder } = await import('../../hooks/usePOSOrder');
+    const rendered = vi.fn();
+    function Screen() { rendered(usePOSOrder()); return null; }
+    act(() => { createRoot(document.createElement('div')).render(createElement(Screen)); });
+    return { app, order: rendered.mock.lastCall[0] };
 }
 
 const reconnectAndSync = async (app) => {
@@ -70,6 +94,7 @@ const checkout = (bookingId) => ({ bookingId, totalAmount: 100, paymentMethod: '
 const walkIn = (tempBookingId) => ({ tableId: 't1', tempBookingId, pax: 2 });
 
 beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     vi.restoreAllMocks();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -156,7 +181,7 @@ describe('the connection drops mid-sync with a create queued after other actions
         await reconnectAndSync(app);
         const [created] = savedTo('bookings', 'POST');
         expect(savedTo('bookings', 'POST')).toHaveLength(1);
-        expect(savedTo('bookings', 'PATCH').map(w => w.id)).toEqual(['b1', `db-${net.saved.indexOf(created) + 1}`]);
+        expect(savedTo('bookings', 'PATCH').map(w => w.id)).toEqual(['b1', created.row.id]);
         expect(app.getOfflineQueue()).toEqual([]);
     });
 });
@@ -179,7 +204,7 @@ describe('the app is closed after some actions were sent', () => {
         await reconnectAndSync(reopened);
         expect(savedTo('bookings', 'POST')).toHaveLength(1);
         expect(net.saved.filter(w => w.id === 'b1')).toHaveLength(1);
-        expect(net.saved.filter(w => w.body.status === 'completed').map(w => w.id)).toEqual(['db-1']);
+        expect(net.saved.filter(w => w.body.status === 'completed').map(w => w.id)).toEqual([savedTo('bookings', 'POST')[0].row.id]);
         expect(reopened.getOfflineQueue()).toEqual([]);
     });
 
@@ -252,6 +277,175 @@ describe('the answer is lost after the database saved the items', () => {
     });
 });
 
+describe('the answer is lost after the database saved a queued booking', () => {
+    const creates = [
+        ['create_walkin', walkIn('local_1')],
+        ['create_pickup', { tempBookingId: 'local_1', customerNote: 'take-away', status: 'seated' }]
+    ];
+
+    it.each(creates)('%s is not saved a second time, and its bill is still closed', async (type, payload) => {
+        const app = await openApp();
+        app.addToOfflineQueue(type, payload);
+        app.addToOfflineQueue('complete_checkout', checkout('local_1'));
+        net.onWrite = () => REPLY_LOST;
+
+        await app.syncOfflineQueue();
+        expect(types(app.getOfflineQueue())).toEqual([type, 'complete_checkout']);
+
+        await reconnectAndSync(app);
+        const created = savedTo('bookings', 'POST');
+        expect(created).toHaveLength(1);
+        expect(created[0].row.id).toMatch(UUID);
+        expect(savedTo('bookings', 'PATCH').map(w => w.id)).toEqual([created[0].row.id]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it.each(creates)('%s stays in the queue when the refused duplicate is something else', async (type, payload) => {
+        const app = await openApp();
+        app.addToOfflineQueue(type, payload);
+        net.onWrite = () => refuse('23505', 'duplicate key value violates unique constraint "bookings_tracking_token_key"');
+
+        await app.syncOfflineQueue();
+        expect(app.getOfflineQueue().map(a => [a.type, a.retryCount])).toEqual([[type, 1]]);
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST')).toHaveLength(1);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it.each(creates)('%s queued with an id that is not a uuid lets the database choose the id', async (type, payload) => {
+        const app = await openApp();
+        app.saveOfflineQueue([{ id: 'queue_1', type, payload }]);
+
+        await app.syncOfflineQueue();
+        expect(savedTo('bookings', 'POST').map(w => w.body.id)).toEqual([undefined]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+});
+
+describe('the answer is lost after the database saved something sent from the order screen', () => {
+    const items = [
+        { id: 'custom_1', name: 'a', price: 1, quantity: 1 },
+        { id: 'custom_2', name: 'b', price: 2, quantity: 2 }
+    ];
+    const table = { id: 't1', capacity: 2 };
+    const loseReplyTo = (target) => (w) => (w.target === target && w.method === 'POST' ? REPLY_LOST : undefined);
+
+    it('items are not added to the bill a second time', async () => {
+        const { app, order } = await openOrderScreen();
+        net.onWrite = loseReplyTo('order_items');
+
+        await order.submitOrderItems('b1', items);
+        expect(types(app.getOfflineQueue())).toEqual(['submit_items']);
+
+        await reconnectAndSync(app);
+        const inserts = savedTo('order_items', 'POST');
+        expect(inserts).toHaveLength(1);
+        expect(inserts[0].body.map(r => r.booking_id)).toEqual(['b1', 'b1']);
+        expect(app.getOfflineQueue()).toEqual([]);
+        // The rows found again still get their "slip printed" mark
+        expect(net.saved.at(-1)).toMatchObject({ target: 'rpc/mark_order_items_printed', body: { p_item_ids: [1, 2] } });
+    });
+
+    it('items that never reached the database are sent once', async () => {
+        const { app, order } = await openOrderScreen();
+        net.onWrite = (w) => { if (w.target === 'order_items') dropConnection(); };
+
+        await order.submitOrderItems('b1', items);
+        expect(savedTo('order_items', 'POST')).toEqual([]);
+
+        await reconnectAndSync(app);
+        expect(savedTo('order_items', 'POST')).toHaveLength(1);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it('the same order keyed twice on purpose is still saved twice', async () => {
+        const { app, order } = await openOrderScreen();
+        await order.submitOrderItems('b1', items);
+        await order.submitOrderItems('b1', items);
+        expect(savedTo('order_items', 'POST')).toHaveLength(2);
+
+        // Also when the answer to the first is lost and the second is keyed offline
+        net.onWrite = loseReplyTo('order_items');
+        await order.submitOrderItems('b2', items);
+        app.setNetworkStatus(false);
+        await order.submitOrderItems('b2', items);
+        await reconnectAndSync(app);
+
+        const inserts = savedTo('order_items', 'POST');
+        expect(inserts.map(w => w.body[0].booking_id)).toEqual(['b1', 'b1', 'b2', 'b2']);
+        const requestIds = inserts.map(w => w.body[0].client_request_id);
+        expect(new Set(requestIds).size).toBe(4);
+        requestIds.forEach(id => expect(id).toMatch(UUID));
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it('items still get a uuid of their own where crypto.randomUUID is missing', async () => {
+        const { order } = await openOrderScreen();
+        vi.stubGlobal('crypto', { getRandomValues: (bytes) => webcrypto.getRandomValues(bytes) });
+        await order.submitOrderItems('b1', items);
+        await order.submitOrderItems('b1', items);
+        vi.unstubAllGlobals();
+
+        const [first, second] = savedTo('order_items', 'POST').map(w => w.body[0].client_request_id);
+        expect(first).toMatch(UUID);
+        expect(second).toMatch(UUID);
+        expect(first).not.toBe(second);
+    });
+
+    it.each([
+        ['walk-in', (order) => order.createWalkIn(table)],
+        ['take-away', (order) => order.createWalkInPickup('take-away')],
+        ['LINE MAN bill', (order) => order.createWalkInPickup('x', null, { lineman: { code: 'LM-1' } })]
+    ])('a %s is opened once and gets the items keyed on it', async (_, open) => {
+        const { app, order } = await openOrderScreen();
+        net.onWrite = loseReplyTo('bookings');
+
+        const booking = await open(order);
+        expect(booking.id).toMatch(/^local_/);
+        app.setNetworkStatus(false);
+        await order.submitOrderItems(booking.id, items);
+
+        await reconnectAndSync(app);
+        const created = savedTo('bookings', 'POST');
+        expect(created).toHaveLength(1);
+        expect(savedTo('order_items', 'POST').map(w => w.body[0].booking_id)).toEqual([created[0].row.id]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it('a bill opened offline is saved once when its first order puts it online', async () => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        const booking = await order.createWalkIn(table);
+        app.setNetworkStatus(true);
+        net.onWrite = loseReplyTo('bookings');
+
+        await order.submitOrderItems(booking.id, items);
+        expect(types(app.getOfflineQueue())).toEqual(['create_walkin', 'submit_items']);
+
+        await reconnectAndSync(app);
+        const created = savedTo('bookings', 'POST');
+        expect(created).toHaveLength(1);
+        expect(savedTo('order_items', 'POST').map(w => w.body[0].booking_id)).toEqual([created[0].row.id]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
+    it('a bill whose first answer was lost is found again by its next order', async () => {
+        const { app, order } = await openOrderScreen();
+        net.onWrite = loseReplyTo('bookings');
+        const booking = await order.createWalkIn(table);
+        net.down = false;
+        net.onWrite = null;
+
+        const { bookingId } = await order.submitOrderItems(booking.id, items);
+        const created = savedTo('bookings', 'POST');
+        expect(created).toHaveLength(1);
+        expect(bookingId).toBe(created[0].row.id);
+        expect(savedTo('order_items', 'POST').map(w => w.body[0].booking_id)).toEqual([bookingId]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+});
+
 describe('failed actions', () => {
     it('are tried 5 times, then moved to the dead letter queue', async () => {
         const app = await openApp();
@@ -316,7 +510,7 @@ describe('failed actions', () => {
         expect(types(app.getOfflineQueue())).toEqual(['create_walkin', 'void_booking']);
 
         await reconnectAndSync(app);
-        expect(savedTo('bookings', 'PATCH').map(w => [w.id, w.body.status])).toEqual([['db-1', 'void']]);
+        expect(savedTo('bookings', 'PATCH').map(w => [w.id, w.body.status])).toEqual([[savedTo('bookings', 'POST')[0].row.id, 'void']]);
         expect(app.getOfflineQueue()).toEqual([]);
     });
 });
@@ -367,7 +561,7 @@ describe('local booking ids', () => {
 
         await app.syncOfflineQueue();
         expect(savedTo('bookings', 'PATCH').map(w => w.id)).toEqual(['db-screen']);
-        expect(JSON.parse(localStorage.getItem('pos_offline_id_mapping'))).toEqual({ local_1: 'db-1', local_2: 'db-screen' });
+        expect(JSON.parse(localStorage.getItem('pos_offline_id_mapping'))).toEqual({ local_1: savedTo('bookings', 'POST')[0].row.id, local_2: 'db-screen' });
         expect(app.getOfflineQueue()).toEqual([]);
     });
 });
