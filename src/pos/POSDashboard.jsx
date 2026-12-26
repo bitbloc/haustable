@@ -45,7 +45,7 @@ import { guardReservationCheckIn } from '../utils/reservationCheckIn';
 import { getBookingHoldMinutes, isHoldExpired, isAdvanceUnseatedReservation, isPayAtStoreOrder, isCallConfirmOrder, refundBookingLoyaltyIfNeeded, formatPosDateTime } from '../utils/availabilityUtils';
 import { resolveDominantCrmMember } from '../utils/crmHelper';
 import { resolveMenuItemId } from '../utils/menuHelper';
-import { saveMemberProfile } from '../utils/memberProfileSave';
+import { settleDrinkStamps } from '../utils/drinkStamps';
 import { sendTrackingBroadcast, sendPOSBroadcast, subscribePOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeNotifier';
 import { 
     playOrderAlert, 
@@ -4116,131 +4116,16 @@ export default function POSDashboard() {
 
     // Drink stamps (10 free 1) for a closed bill: shared by normal checkout and split payment
     const awardDrinkStampsForBooking = async (profileId, bookingId, useFreeDrinkQuota = false, fallbackItems = []) => {
-        if (!profileId) return;
-            try {
-                // Fetch dbOrderItems for accurate eligibility check
-                const { data: dbOrderItems } = await supabase
-                    .from('order_items')
-                    .select('quantity, menu_items(id, name, is_drink_stamp_eligible, category_id, menu_categories(name, is_drink_stamp_eligible))')
-                    .eq('booking_id', bookingId);
+        const { status, drinks, stampCount } = await settleDrinkStamps({ profileId, bookingId, items: fallbackItems, useFreeDrinkQuota });
 
-                const itemsToCheck = dbOrderItems && dbOrderItems.length > 0 ? dbOrderItems : fallbackItems;
-
-                let eligibleDrinkCount = itemsToCheck.reduce((sum, item) => {
-                    // Reward items (free items) do not earn stamps
-                    if (!item || item.is_reward) return sum;
-
-                    const menuItem = item.menu_items || item;
-                    let isEligible = false;
-
-                    // Priority 1: Direct item-level eligibility from DB
-                    if (typeof menuItem.is_drink_stamp_eligible === 'boolean') {
-                        isEligible = menuItem.is_drink_stamp_eligible;
-                    } else if (typeof item.is_drink_stamp_eligible === 'boolean') {
-                        isEligible = item.is_drink_stamp_eligible;
-                    }
-                    // Priority 2: Category-level eligibility from DB
-                    else if (typeof menuItem.menu_categories?.is_drink_stamp_eligible === 'boolean') {
-                        isEligible = menuItem.menu_categories.is_drink_stamp_eligible;
-                    } else if (typeof item.menu_categories?.is_drink_stamp_eligible === 'boolean') {
-                        isEligible = item.menu_categories.is_drink_stamp_eligible;
-                    }
-
-                    return isEligible ? sum + (parseInt(item.quantity) || 1) : sum;
-                }, 0);
-
-                if (useFreeDrinkQuota && eligibleDrinkCount > 0) {
-                    eligibleDrinkCount = Math.max(0, eligibleDrinkCount - 1);
-                }
-
-                if (eligibleDrinkCount > 0 || useFreeDrinkQuota) {
-                    // Execute SECURITY DEFINER RPC process_drink_stamps
-                    const { data: rpcRes, error: rpcErr } = await supabase.rpc('process_drink_stamps', {
-                        p_user_id: profileId,
-                        p_stamp_count: eligibleDrinkCount,
-                        p_quota_used: useFreeDrinkQuota ? 1 : 0
-                    });
-
-                    if (!rpcErr && rpcRes && rpcRes.length > 0) {
-                        if (eligibleDrinkCount > 0) {
-                            toast.success(`☕ อัปเดต Drink Stamp +${eligibleDrinkCount} แก้ว (รวม ${rpcRes[0].new_stamp_count}/10)`);
-                        }
-                        if (useFreeDrinkQuota) {
-                            toast.success(`🎉 ใช้สิทธิ์เครื่องดื่มฟรี 1 แก้วเรียบร้อยแล้ว`);
-                        }
-                    } else {
-                        // Fallback direct profile update if RPC fails. A PIN-only POS may not write
-                        // profiles, so only claim the stamps when the row really changed.
-                        let stampsSaved = false;
-                        const { data: profile } = await supabase
-                            .from('profiles')
-                            .select('drink_stamp_count, free_drink_quota, total_drinks_purchased')
-                            .eq('id', profileId)
-                            .maybeSingle();
-
-                        if (profile) {
-                            const currentStamps = profile.drink_stamp_count || 0;
-                            const currentQuota = profile.free_drink_quota || 0;
-                            const currentTotal = profile.total_drinks_purchased || 0;
-
-                            const totalStamps = currentStamps + eligibleDrinkCount;
-                            const earnedNewQuota = Math.floor(totalStamps / 10);
-                            const newStampCount = totalStamps % 10;
-                            const newQuota = Math.max(0, currentQuota - (useFreeDrinkQuota ? 1 : 0) + earnedNewQuota);
-                            const newTotalPurchased = currentTotal + eligibleDrinkCount;
-
-                            try {
-                                await saveMemberProfile(supabase, profileId, {
-                                    drink_stamp_count: newStampCount,
-                                    free_drink_quota: newQuota,
-                                    total_drinks_purchased: newTotalPurchased
-                                });
-                                stampsSaved = true;
-                            } catch (saveErr) {
-                                console.error('Drink stamp fallback not saved:', saveErr);
-                            }
-                        }
-
-                        if (!stampsSaved) {
-                            toast.error('ปิดบิลแล้ว แต่บันทึกสแตมป์เครื่องดื่มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
-                        } else if (eligibleDrinkCount > 0) {
-                            toast.success(`☕ อัปเดต Drink Stamp +${eligibleDrinkCount} แก้ว`);
-                        }
-                    }
-                }
-            } catch (err) {
-                console.error("Error updating drink stamps on checkout:", err);
-                // Queue stamp update for offline sync
-                try {
-                    let offlineEligibleCount = fallbackItems.reduce((sum, item) => {
-                        if (!item || item.is_reward) return sum;
-                        const menuItem = item.menu_items || item;
-                        let isEligible = false;
-                        if (typeof menuItem.is_drink_stamp_eligible === 'boolean') {
-                            isEligible = menuItem.is_drink_stamp_eligible;
-                        } else if (typeof item.is_drink_stamp_eligible === 'boolean') {
-                            isEligible = item.is_drink_stamp_eligible;
-                        } else if (typeof menuItem.menu_categories?.is_drink_stamp_eligible === 'boolean') {
-                            isEligible = menuItem.menu_categories.is_drink_stamp_eligible;
-                        } else if (typeof item.menu_categories?.is_drink_stamp_eligible === 'boolean') {
-                            isEligible = item.menu_categories.is_drink_stamp_eligible;
-                        }
-                        return isEligible ? sum + (parseInt(item.quantity) || 1) : sum;
-                    }, 0);
-                    if (useFreeDrinkQuota && offlineEligibleCount > 0) {
-                        offlineEligibleCount = Math.max(0, offlineEligibleCount - 1);
-                    }
-                    if (offlineEligibleCount > 0 || useFreeDrinkQuota) {
-                        addToOfflineQueue('drink_stamp_update', {
-                            profileId,
-                            eligibleDrinkCount: offlineEligibleCount,
-                            useFreeDrinkQuota
-                        });
-                    }
-                } catch (queueErr) {
-                    console.error("Failed to queue drink stamp update:", queueErr);
-                }
-            }
+        if (status === 'awarded') {
+            if (drinks > 0) toast.success(`☕ อัปเดต Drink Stamp +${drinks} แก้ว (รวม ${stampCount}/10)`);
+            if (useFreeDrinkQuota) toast.success(`🎉 ใช้สิทธิ์เครื่องดื่มฟรี 1 แก้วเรียบร้อยแล้ว`);
+        } else if (status === 'queued') {
+            toast.info('เก็บสแตมป์เครื่องดื่มของบิลนี้ไว้ในเครื่องแล้ว จะส่งให้เองเมื่อเน็ตกลับมา');
+        } else if (status === 'refused') {
+            toast.error('ปิดบิลแล้ว แต่บันทึกสแตมป์เครื่องดื่มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
+        }
     };
 
     // ปิดบิล LINE MAN: no payment modal, no receipt, no shift money. Lines must be sent to the kitchen first.
@@ -5095,6 +4980,13 @@ export default function POSDashboard() {
             ? Math.max(Number(splitMeta.fullOrderTotal), paidPlusRemaining)
             : Math.max(Number(activeBooking?.total_amount) || 0, paidPlusRemaining);
 
+        // XHAUS points + drink stamps of the settled bill go to the bill's member, else the last payer
+        // attached. The database pays a bill's points only once and caps them by the member's tier.
+        const splitMemberId = activeBooking.user_id || activeBooking.profiles?.id || attachedMemberCrm?.id || attachedMember?.id || null;
+        const requestedPoints = splitPointsEstimate > 0
+            ? splitPointsEstimate
+            : (resolvedFullBillTotal > 0 ? resolvedFullBillTotal : (Number(activeBooking.total_amount) || 0));
+
         // 1. OFFLINE HANDLING
         if (!isOnline()) {
             const cachedBookings = posCache.getBookings() || [];
@@ -5118,6 +5010,8 @@ export default function POSDashboard() {
                 totalAmount: splitTotal,
                 fullOrderTotal: resolvedFullBillTotal,
                 isFullySettled,
+                pointsMemberId: isFullySettled ? splitMemberId : null,
+                requestedPoints,
                 bookingMetadata: {
                     table_id: activeBooking.table_id || selectedTable?.id || null,
                     booking_type: activeBooking.booking_type || 'walk_in',
@@ -5134,6 +5028,9 @@ export default function POSDashboard() {
             printPartialCashReceipt();
             
             if (isFullySettled) {
+                // After split_payment in the queue, so the bill is closed in the database first
+                if (splitMemberId) await awardDrinkStampsForBooking(splitMemberId, activeBooking.id, false, currentOrder.items);
+
                 const cleanedParentRemark = updatedParentRemark
                     .replace(/\[CALL_BILL\]/gi, '')
                     .replace(/\[CALL_STAFF\]/gi, '')
@@ -5201,12 +5098,8 @@ export default function POSDashboard() {
                 if (completeErr) throw completeErr;
                 recordShiftTransaction(activeBooking.id, splitTotal, paymentMethod);
 
-                // XHAUS points + drink stamps, once per bill (the RPC pays a bill only once and caps the
-                // amount by the member's tier). Goes to the bill's member, else the last payer attached.
-                const splitMemberId = activeBooking.user_id || activeBooking.profiles?.id || attachedMemberCrm?.id || attachedMember?.id || null;
+                // Both are counted once per bill by the database
                 if (splitMemberId) {
-                    const billTotalForPoints = resolvedFullBillTotal > 0 ? resolvedFullBillTotal : (Number(activeBooking.total_amount) || 0);
-                    const requestedPoints = splitPointsEstimate > 0 ? splitPointsEstimate : billTotalForPoints;
                     const settledBookingId = activeBooking.id;
                     const itemsForStamps = currentOrder.items;
                     (async () => {

@@ -2,14 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // The real supabase-js client on a made-up network, so a lost connection has the exact shape the POS
 // sees. `net.database` keeps one entry per counted bill, like drink_stamp_log.
-const net = vi.hoisted(() => ({ mode: 'up', orderItems: [], database: new Map(), awardCalls: 0 }));
+const net = vi.hoisted(() => ({ mode: 'up', orderItems: [], database: new Map(), awardCalls: 0, calls: [] }));
 
 vi.mock('../../lib/supabaseClient', async () => {
     const { createClient } = await import('@supabase/supabase-js');
     const answer = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     const fetch = async (input, init = {}) => {
         const url = String(input?.url || input);
+        const method = init.method || 'GET';
         if (net.mode === 'down') throw new TypeError('Failed to fetch');
+        if (method !== 'GET' && method !== 'HEAD') net.calls.push({ to: url.split('/rest/v1/')[1].split('?')[0], body: JSON.parse(init.body) });
         if (url.includes('/rpc/award_booking_drink_stamps')) {
             net.awardCalls++;
             if (net.mode === 'refuse') return answer(403, { code: '42501', message: 'permission denied' });
@@ -21,6 +23,7 @@ vi.mock('../../lib/supabaseClient', async () => {
             return answer(200, [{ awarded, new_stamp_count: total % 10, new_free_quota: 0 }]);
         }
         if (url.includes('/order_items')) return answer(200, net.orderItems);
+        if (url.includes('/bookings') && method === 'POST') return answer(201, { id: 'real-7' });
         return answer(200, []);
     };
     return {
@@ -32,7 +35,8 @@ vi.mock('sonner', () => ({
     toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }),
 }));
 
-import { getOfflineQueue, setNetworkStatus } from '../offlineHelper';
+import { supabase } from '../../lib/supabaseClient';
+import { addToOfflineQueue, getDeadLetterQueue, getOfflineQueue, setNetworkStatus, syncOfflineQueue } from '../offlineHelper';
 import { countStampDrinks, settleDrinkStamps } from '../drinkStamps';
 
 const LATTE = { quantity: 2, is_drink_stamp_eligible: true };
@@ -43,7 +47,8 @@ const queued = () => getOfflineQueue().map(({ type, payload }) => ({ type, ...pa
 beforeEach(() => {
     localStorage.clear();
     setNetworkStatus(true);
-    Object.assign(net, { mode: 'up', orderItems: [], database: new Map(), awardCalls: 0 });
+    Object.assign(net, { mode: 'up', orderItems: [], database: new Map(), awardCalls: 0, calls: [] });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -121,5 +126,92 @@ describe('settleDrinkStamps', () => {
         expect((await settleDrinkStamps(bill({ items: [RICE] }))).status).toBe('none');
         expect(net.awardCalls).toBe(0);
         expect(queued()).toEqual([]);
+    });
+
+    it('never throws: an unexpected failure after the bill is paid is queued', async () => {
+        vi.spyOn(supabase, 'rpc').mockImplementation(() => { throw new Error('unexpected'); });
+        expect((await settleDrinkStamps(bill())).status).toBe('queued');
+    });
+});
+
+describe('sending the queue when the network returns', () => {
+    const reconnectAndSync = async () => {
+        net.mode = 'up';
+        setNetworkStatus(true);
+        await syncOfflineQueue();
+    };
+
+    it('a bill closed offline gets its stamps and its free cup taken exactly once', async () => {
+        net.mode = 'down';
+        await settleDrinkStamps(bill({ useFreeDrinkQuota: true }));
+        await reconnectAndSync();
+        await reconnectAndSync();
+        expect([...net.database]).toEqual([['bill-1', { member: 'member-1', stamps: 1, used: 1 }]]);
+        expect(net.awardCalls).toBe(1);
+        expect(queued()).toEqual([]);
+    });
+
+    it('answer lost during the sync: kept, sent again, still counted once', async () => {
+        net.mode = 'down';
+        await settleDrinkStamps(bill());
+        net.mode = 'answer-lost';
+        setNetworkStatus(true);
+        await syncOfflineQueue();
+        expect(queued()).toHaveLength(1);
+
+        await reconnectAndSync();
+        expect(net.awardCalls).toBe(2);
+        expect([...net.database.values()]).toEqual([{ member: 'member-1', stamps: 2, used: 0 }]);
+        expect(queued()).toEqual([]);
+    });
+
+    it('refused during the sync: ends in the list staff can check, never counted', async () => {
+        setNetworkStatus(false);
+        await settleDrinkStamps(bill());
+        net.mode = 'refuse';
+        setNetworkStatus(true);
+        for (let i = 0; i < 5; i++) await syncOfflineQueue();
+        expect(net.database.size).toBe(0);
+        expect(queued()).toEqual([]);
+        expect(getDeadLetterQueue()).toMatchObject([{ type: 'drink_stamp_update', payload: { bookingId: 'bill-1' } }]);
+    });
+
+    it('a bill opened offline is counted under its real id', async () => {
+        setNetworkStatus(false);
+        addToOfflineQueue('create_walkin', { tableId: 1, tempBookingId: 'local_7' });
+        await settleDrinkStamps(bill({ bookingId: 'local_7' }));
+        await reconnectAndSync();
+        expect([...net.database.keys()]).toEqual(['real-7']);
+        expect(queued()).toEqual([]);
+    });
+
+    it('an action queued by an older version, without a bill, goes through the old function', async () => {
+        addToOfflineQueue('drink_stamp_update', { profileId: 'member-1', eligibleDrinkCount: 2, useFreeDrinkQuota: false });
+        await reconnectAndSync();
+        expect(net.calls).toEqual([{ to: 'rpc/process_drink_stamps', body: { p_user_id: 'member-1', p_stamp_count: 2, p_quota_used: 0 } }]);
+        expect(queued()).toEqual([]);
+    });
+
+    it('split payment finished offline: closes the bill, then pays its points and stamps', async () => {
+        setNetworkStatus(false);
+        addToOfflineQueue('split_payment', {
+            bookingId: 'bill-1', paymentMethod: 'cash', fullOrderTotal: 200, isFullySettled: true,
+            pointsMemberId: 'member-1', requestedPoints: 2, bookingMetadata: { staff_remark: '' },
+        });
+        await settleDrinkStamps(bill());
+        await reconnectAndSync();
+        expect(net.calls.map((c) => c.to)).toEqual(['bookings', 'rpc/process_checkout_xhaus', 'rpc/award_booking_drink_stamps']);
+        expect(net.calls[0].body.status).toBe('completed');
+        expect(net.calls[1].body).toMatchObject({ p_booking_id: 'bill-1', p_user_id: 'member-1', p_xhaus_earned: 2 });
+        expect(queued()).toEqual([]);
+    });
+
+    it('a split round that does not finish the bill pays no points', async () => {
+        addToOfflineQueue('split_payment', {
+            bookingId: 'bill-1', paymentMethod: 'cash', fullOrderTotal: 200, isFullySettled: false,
+            pointsMemberId: null, requestedPoints: 2, bookingMetadata: { staff_remark: '' },
+        });
+        await reconnectAndSync();
+        expect(net.calls.map((c) => c.to)).toEqual(['bookings']);
     });
 });
