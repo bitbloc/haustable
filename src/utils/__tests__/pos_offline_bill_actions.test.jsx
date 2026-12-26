@@ -72,7 +72,8 @@ async function fakeFetch(input, init = {}) {
     if (target === 'bookings' && id.startsWith('local_')) {
         return json({ code: '22P02', message: `invalid input syntax for type uuid: "${id}"`, details: null, hint: null }, 400);
     }
-    if (target === 'bookings' && method === 'GET') return json(db.bookings.filter(b => b.id === id));
+    if (net.tables && target === 'tables_layout') return json(net.tables);
+    if (target === 'bookings' && method === 'GET') return json(db.bookings.filter(b => b.id === id || (net.tables && !id)));
     if (target === 'bookings' && method === 'POST') {
         db.bookings.push({ ...body });
         return json(body, 201);
@@ -295,5 +296,45 @@ describe('a bill opened offline, sent, and paid while the screen still holds the
 
         await vi.waitFor(() => expect(billWhenFreed).toEqual(['completed']));
         window.removeEventListener('pos_table_cleared', onCleared);
+    });
+});
+
+describe('the move and merge windows, opened online before the queue is sent', () => {
+    const T3 = { id: 'table-3', table_name: 'A3', capacity: 2 };
+    const PAID_ID = '33333333-3333-4333-8333-333333333333';
+    const open = (id, table, items) => ({ id, table_id: table.id, status: 'seated', booking_type: 'walk_in', booking_time: new Date().toISOString(), pax: 2, total_amount: 100, staff_remark: '', order_items: items });
+    const offered = () => [...document.querySelectorAll('button')].map(b => b.textContent).filter(t => t.includes('โต๊ะ A'));
+
+    // A1 is open on screen. A2 was opened offline and is not saved yet. A3 is paid here, still open in the database.
+    beforeEach(async () => {
+        const here = open(OTHER_ID, T1, [line('Tea', 100)]);
+        net.tables = [T1, T2, T3];
+        db.bookings = [here, open(PAID_ID, T3, [line('Cake', 100)])];
+        app.posCache.setTables(net.tables);
+        app.posCache.setBookings([here, open(LOCAL_ID, T2, [line('Soup', 100)])]);
+        root = createRoot(document.body.appendChild(document.createElement('div')));
+        await act(async () => { root.render(createElement(POSDashboard)); });
+        await settle();
+        await tapTable(T1);
+        app.addToOfflineQueue('create_walkin', { tableId: T2.id, tempBookingId: LOCAL_ID, pax: 2 }, DB_ID);
+        app.addToOfflineQueue('complete_checkout', { bookingId: PAID_ID });
+    });
+
+    it('offers to move to the table that was paid, not to the one with an unsent bill', async () => {
+        await act(async () => { await h.panel.onMoveTable(); });
+        await settle();
+
+        expect(offered().join()).toContain('A3');
+        expect(offered().join()).not.toContain('A2');
+    });
+
+    it('offers to merge with the unsent bill, not with the paid one', async () => {
+        await act(async () => { await h.panel.onMergeBill(); });
+        await settle();
+
+        expect(offered().join()).toContain('A2');
+        expect(offered().join()).not.toContain('A3');
+        expect(openBillOn(T2).map(b => b.order_items.map(i => i.name))).toEqual([['Soup']]);
+        expect(openBillOn(T3)).toEqual([]);
     });
 });

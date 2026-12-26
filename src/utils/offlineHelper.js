@@ -295,6 +295,89 @@ export function isSameBooking(bookingId) {
     return (booking) => booking.id === bookingId || Boolean(databaseId && booking.id === databaseId);
 }
 
+// What a waiting action changed on its bill. The rest of the bill still comes from the database.
+const CHANGED_FIELDS = {
+    update_pax: ['pax'],
+    attach_customer: ['user_id'],
+    move_table: ['table_id', 'tables_layout', 'staff_remark'],
+    update_discount: ['discount_amount', 'staff_remark'],
+    split_payment: ['total_amount', 'staff_remark'],
+    merge_bills: ['total_amount', 'staff_remark']
+};
+const MEMBER_FIELDS = ['user_id', 'profiles', 'pickup_contact_name', 'pickup_contact_phone'];
+
+// Items keyed on this device keep a local id in posCache, and the id of the order they were sent with.
+// Once the database has that order, its rows replace the local ones, so no item is shown twice.
+function mergeOrderItems(deviceItems = [], databaseItems = []) {
+    const rows = new Map(databaseItems.map(i => [i.id, i]));
+    const savedOrders = new Set(databaseItems.map(i => i.client_request_id).filter(Boolean));
+    const onDevice = deviceItems
+        .filter(i => rows.has(i.id) || !savedOrders.has(i.client_request_id))
+        .map(i => {
+            const row = rows.get(i.id);
+            rows.delete(i.id);
+            return { ...i, ...row, ...(i.menu_items ? { menu_items: { ...i.menu_items, ...row?.menu_items } } : {}) };
+        });
+    return [...onDevice, ...rows.values()];
+}
+
+/**
+ * Puts what is still waiting in the queue back on open bills that were just loaded. The database does
+ * not know it yet, so without this a refresh hides an unsent bill and shows a paid one as unpaid.
+ *
+ * queueBefore is the queue from before the bills were asked for: an action can be sent while the answer
+ * is on its way, and the answer can be older than that action.
+ */
+export function withUnsentChanges(databaseBills, queueBefore = []) {
+    const waiting = [...new Map([...queueBefore, ...getOfflineQueue()].map(a => [a.id, a])).values()];
+    if (waiting.length === 0) return databaseBills;
+
+    const idMapping = readIdMapping();
+    const databaseId = (id) => idMapping[id]
+        || bookingIdFor(waiting.find(a => isCreateAction(a) && a.payload.tempBookingId === id))
+        || id;
+
+    const closed = new Set();
+    const changes = new Map(); // bill id -> its waiting actions
+    waiting.forEach(action => {
+        const { bookingId, tempBookingId, sourceBookingId, targetBookingId, isFullySettled } = action.payload || {};
+        if (action.type === 'complete_checkout' || action.type === 'void_booking' || (action.type === 'split_payment' && isFullySettled)) {
+            closed.add(databaseId(bookingId));
+        }
+        if (action.type === 'merge_bills') closed.add(databaseId(sourceBookingId));
+        const billId = databaseId(targetBookingId || tempBookingId || bookingId);
+        changes.set(billId, [...(changes.get(billId) || []), action]);
+    });
+
+    const deviceBills = new Map(posCache.getBookings().map(b => [databaseId(b.id), b]));
+    const applyChanges = (billId, row) => {
+        const device = deviceBills.get(billId);
+        const actions = changes.get(billId);
+        if (!device || !actions) return row;
+        const isUnsent = !row || actions.some(isCreateAction);
+        const bill = isUnsent ? { ...row, ...device } : { ...row };
+        actions.forEach(({ type, payload }) => {
+            const fields = [...(CHANGED_FIELDS[type] || []), ...(type === 'merge_bills' && payload.dominantMember ? MEMBER_FIELDS : [])];
+            fields.filter(field => field in device).forEach(field => { bill[field] = device[field]; });
+        });
+        if (isUnsent || actions.some(a => a.type === 'submit_items' || a.type === 'merge_bills')) {
+            bill.order_items = mergeOrderItems(device.order_items, row?.order_items);
+        }
+        return bill;
+    };
+
+    // Not in the answer because it is not saved yet, or because the database still has it on its old table.
+    // Any other bill that is missing was closed on another device.
+    const answered = new Set(databaseBills.map(b => b.id));
+    const missing = [...changes.keys()].filter(billId => !answered.has(billId) && deviceBills.has(billId)
+        && changes.get(billId).some(a => isCreateAction(a) || a.type === 'move_table'));
+
+    return [
+        ...missing.filter(billId => !closed.has(billId)).map(billId => applyChanges(billId)),
+        ...databaseBills.filter(b => !closed.has(b.id)).map(b => applyChanges(b.id, b))
+    ];
+}
+
 // An error code means the database answered, so the connection is fine (e.g. a statement timeout)
 function isConnectionLost(err) {
     if (!isOnline()) return true;
