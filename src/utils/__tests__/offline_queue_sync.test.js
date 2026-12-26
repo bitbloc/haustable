@@ -476,6 +476,18 @@ describe('a member picked before the bill exists', () => {
         expect(app.getOfflineQueue()).toEqual([]);
     });
 
+    // Quick sign-up falls back to a made-up id. The database refuses it, and with it the whole bill
+    it.each(openings.map(([name]) => name))('does not hold back a %s when the member id is not a database id', async (name) => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        if (name === 'walk-in') await order.createWalkIn({ id: 't1', capacity: 2 }, null, '1798268982752');
+        else await order.createWalkInPickup('take-away', '1798268982752');
+
+        await reconnectAndSync(app);
+        expect(savedTo('bookings', 'POST').map(w => w.row.user_id)).toEqual([null]);
+        expect(app.getOfflineQueue()).toEqual([]);
+    });
+
     it('is taken off again when staff remove them before the sync', async () => {
         const { app, order } = await openOrderScreen();
         app.setNetworkStatus(false);

@@ -266,6 +266,9 @@ const isCreateAction = (action) => action.type === 'create_walkin' || action.typ
 // older version queued it without a uuid, and the database then chooses the id.
 const bookingIdFor = (createAction) => (isUuid(createAction?.id) ? createAction.id : undefined);
 
+// A made-up member id would make the database refuse the whole bill: save the bill without the member
+const memberIdFor = (userId) => (isUuid(userId) ? userId : null);
+
 export const getQueuedBookingId = (tempBookingId) => bookingIdFor(
     getOfflineQueue().find(a => isCreateAction(a) && a.payload.tempBookingId === tempBookingId)
 );
@@ -360,7 +363,7 @@ async function runOfflineSync(isManual) {
                     booking_time: bookingTime || new Date().toISOString(),
                     end_time: endTime || null,
                     pax: pax || 2,
-                    user_id: userId || null,
+                    user_id: memberIdFor(userId),
                     staff_remark: staffRemark || 'Offline Walk-in'
                 });
                 
@@ -390,7 +393,7 @@ async function runOfflineSync(isManual) {
                     source: isLinemanSync ? 'lineman' : 'pos',
                     booking_time: bookingTime || new Date().toISOString(),
                     pax: 1,
-                    user_id: isLinemanSync ? null : (userId || null), // no points or visits on a LINE MAN bill
+                    user_id: isLinemanSync ? null : memberIdFor(userId), // no points or visits on a LINE MAN bill
                     customer_note: customerNote,
                     pickup_contact_name: customerNote,
                     staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'
