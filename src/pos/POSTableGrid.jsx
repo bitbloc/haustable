@@ -23,7 +23,7 @@ import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { toast } from 'sonner';
 import { getShortBookingId } from '../utils/printerHelper';
 import { safeTimestampUrl, safeCssUrl } from '../utils/urlHelper';
-import { posCache } from '../utils/offlineHelper';
+import { posCache, getOfflineQueue, withUnsentChanges } from '../utils/offlineHelper';
 import { parseTableTransferInfo, isTableSessionActive, pickActiveTableSession } from '../utils/tableTransferHelper';
 export { isTableSessionActive };
 import { getBookingSplitRounds } from '../utils/splitPaymentHelper';
@@ -442,11 +442,13 @@ const POSTableGrid = memo(function POSTableGrid({ onSelectTable, onNewWalkInPick
                 const endOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999).toISOString();
                 const endOfTomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2, 23, 59, 59, 999).toISOString();
 
+                const queueBefore = getOfflineQueue();
+
                 // 10s Timeout Guard to protect against slow/hanging network connections
                 const queryPromise = Promise.all([
                     supabase.from('tables_layout').select('*').order('table_name'),
                     supabase.from('bookings')
-                        .select('id, table_id, status, booking_time, booking_type, pax, staff_remark, pickup_contact_name, customer_name, customer_note, payment_slip_url, tracking_token, total_amount, profiles(display_name, nickname, phone_number), order_items(id, status, is_checked, created_at)')
+                        .select('id, table_id, status, booking_time, booking_type, pax, staff_remark, pickup_contact_name, customer_name, customer_note, payment_slip_url, tracking_token, total_amount, profiles(display_name, nickname, phone_number), order_items(id, status, is_checked, created_at, client_request_id)')
                         .in('status', ['pending', 'seated', 'confirmed', 'ready'])
                         .gte('booking_time', startOfYesterday)
                         .lte('booking_time', endOfTomorrow)
@@ -462,7 +464,7 @@ const POSTableGrid = memo(function POSTableGrid({ onSelectTable, onNewWalkInPick
                 if (bookingsErr) throw bookingsErr;
 
                 const currentTables = tablesData || [];
-                const currentBookings = activeBookings || [];
+                const currentBookings = withUnsentChanges(activeBookings || [], queueBefore);
 
                 // Cache data into in-memory posCache and localStorage
                 // Preserve full order_items details if already populated in posCache with rich menu_items

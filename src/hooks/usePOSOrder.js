@@ -2,7 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { logOrderItemRemoval, cancelOrderItemRemoval } from '../utils/orderItemRemoval';
 import { supabase } from '../lib/supabaseClient';
 import { toast } from 'sonner';
-import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, getQueuedBookingId, isSameBooking, saveOfflineQueue, checkRealConnectivity } from '../utils/offlineHelper';
+import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, getQueuedBookingId, isSameBooking, saveOfflineQueue, checkRealConnectivity, withUnsentChanges } from '../utils/offlineHelper';
 import { insertBookingOnce, newRequestId } from '../utils/sendOnce';
 import { recordShiftTransaction } from '../utils/shiftHelper';
 import { resolveMenuItemId } from '../utils/menuHelper';
@@ -94,6 +94,7 @@ export function usePOSOrder() {
         }
 
         try {
+            const queueBefore = getOfflineQueue();
             const { data: candidates, error } = await supabase
                 .from('bookings')
                 .select('*, tables_layout(*), profiles(*), order_items(*, menu_items(name, category_id, is_drink_stamp_eligible, menu_categories(name, is_drink_stamp_eligible)))')
@@ -108,7 +109,8 @@ export function usePOSOrder() {
                 }
             }
 
-            const validCandidates = (candidates || []).filter(b => isBookingSessionActive(b, startOfToday, endOfToday, now));
+            const validCandidates = withUnsentChanges(candidates || [], queueBefore)
+                .filter(b => String(b.table_id) === String(tableId) && isBookingSessionActive(b, startOfToday, endOfToday, now));
             
             // A session already in progress beats one booked for later, then seated beats pending
             const data = pickActiveTableSession(validCandidates, now, () => true);
@@ -487,6 +489,7 @@ export function usePOSOrder() {
 
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             console.log('[Offline Mode] Submitting items to offline queue');
+            const requestId = newRequestId();
             // Save order items inside booking cache for local UI consistency
             const newOrderItems = items.map((item, i) => {
                 const finalOpts = [...(item.selected_options || [])];
@@ -500,6 +503,7 @@ export function usePOSOrder() {
                     || (item.selected_options?.some(o => (typeof o === 'string' ? o : o.name || '').includes('บาร์')) ? 'bar' : (item.category_id === '7524bb8a-4698-45c6-aa17-d8ccc296f667' ? 'bar' : 'kitchen'));
                 return {
                     id: `local_item_${Date.now()}_${i}`,
+                    client_request_id: requestId,
                     booking_id: bookingId,
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,
@@ -529,7 +533,7 @@ export function usePOSOrder() {
                 posCache.setBookings(bookings);
             }
 
-            addToOfflineQueue('submit_items', { bookingId, items });
+            addToOfflineQueue('submit_items', { bookingId, items }, requestId);
             toast.info('บันทึกรายการอาหารเข้าคิวเรียบร้อยแล้ว (โหมดออฟไลน์)');
             return { bookingId, insertedItems: newOrderItems };
         }
@@ -646,6 +650,7 @@ export function usePOSOrder() {
 
                 return {
                     id: `local_item_${Date.now()}_${i}`,
+                    client_request_id: requestId,
                     booking_id: bookingId,
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,

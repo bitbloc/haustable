@@ -26,7 +26,7 @@ const POSOnlineHub = React.lazy(() => import('./POSOnlineHub'));
 
 import { getCurrentShift, startShift, closeShift, addShiftAdjustment, checkAndRestoreActiveShift, voidShiftTransaction, cleanUpAllShifts, syncShiftToCloud, logPosAudit, calculateShiftMetrics, getBookingPaymentBreakdown, recordShiftTransaction, fetchShiftBookings } from '../utils/shiftHelper';
 import { isValidUuid } from '../utils/urlHelper';
-import { isOnline, addToOfflineQueue, posCache, isSameBooking, syncOfflineQueue } from '../utils/offlineHelper';
+import { isOnline, addToOfflineQueue, posCache, isSameBooking, syncOfflineQueue, getOfflineQueue, withUnsentChanges } from '../utils/offlineHelper';
 import { 
     verifyPinOffline, 
     saveOfflineStaffCredential, 
@@ -4429,6 +4429,7 @@ export default function POSDashboard() {
                     setTimeout(() => reject(new Error('Fetch timeout (5s)')), 5000)
                 );
 
+                const queueBefore = getOfflineQueue();
                 const queryPromise = Promise.all([
                     supabase.from('tables_layout').select('*').order('table_name'),
                     supabase.from('bookings')
@@ -4447,7 +4448,7 @@ export default function POSDashboard() {
                     posCache.setTables(allTables);
                 }
                 if (Array.isArray(activeBookings)) {
-                    const freshFree = computeFreeTables(allTables || cachedTables, activeBookings);
+                    const freshFree = computeFreeTables(allTables || cachedTables, withUnsentChanges(activeBookings, queueBefore));
                     setAvailableTables(freshFree);
                 }
             } catch (err) {
@@ -4625,10 +4626,11 @@ export default function POSDashboard() {
                     setTimeout(() => reject(new Error('Fetch timeout (5s)')), 5000)
                 );
 
+                const queueBefore = getOfflineQueue();
                 const queryPromise = Promise.all([
                     supabase.from('tables_layout').select('*').order('table_name'),
                     supabase.from('bookings')
-                        .select('id, table_id, status, booking_time, booking_type, pax, staff_remark, pickup_contact_name, customer_name, customer_note, total_amount, profiles(display_name, nickname, phone_number), order_items(id, status, is_checked, created_at, price_at_time, quantity, menu_items(name, price, is_available))')
+                        .select('id, table_id, status, booking_time, booking_type, pax, staff_remark, pickup_contact_name, customer_name, customer_note, total_amount, profiles(display_name, nickname, phone_number), order_items(id, status, is_checked, created_at, client_request_id, price_at_time, quantity, menu_items(name, price, is_available))')
                         .in('status', ['pending', 'confirmed', 'seated', 'ready'])
                         .gte('booking_time', startOfYesterday)
                         .lte('booking_time', endOfTomorrow)
@@ -4644,7 +4646,7 @@ export default function POSDashboard() {
                 }
                 if (Array.isArray(activeBookings)) {
                     const existingCached = posCache.getBookings() || [];
-                    const mergedBookings = activeBookings.map(nb => {
+                    const mergedBookings = withUnsentChanges(activeBookings, queueBefore).map(nb => {
                         const existing = existingCached.find(eb => eb.id === nb.id);
                         if (existing?.order_items && existing.order_items.length > 0 && existing.order_items[0].menu_items) {
                             const richMap = new Map(existing.order_items.map(oi => [oi.id, oi]));
