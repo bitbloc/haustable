@@ -21,8 +21,9 @@ import { sendPOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeN
 import { recordTableStaffCall } from '../utils/tableStaffCalls';
 import { isValidUuid, safeUuid } from '../utils/urlHelper';
 import { MEMBER_CARD_SELECT, saveMemberCard } from '../utils/memberCardFields';
+import { cleanPhone, findMemberByPhone, isPhoneComplete, linkMemberToBill, registerMember, rememberMember } from '../utils/memberJoin';
 import { resolveTableIdentifier } from '../utils/tableResolver';
-import CustomerGoogleReviewCard from '../components/pos/CustomerGoogleReviewCard';
+import { billClosedAt, isPaidBillVisible, savePaidBill } from './billPageState';
 import { detectDeviceLanguage } from '../utils/languageHelper';
 import { useTableStrings, translateTable, TABLE_LANGUAGES } from './customerOrderStrings';
 import { hideStaffOnly } from '../utils/menuHelper';
@@ -520,12 +521,35 @@ export default function CustomerOrderLanding() {
         }
     }, []);
 
+    // Total, review, messages and stamps live on the status page. Someone still picking food stays here:
+    // the cart is not saved and leaving would lose it.
+    const openBillPageRef = useRef(() => false);
+    openBillPageRef.current = () => {
+        if (cart.length > 0) return false;
+        navigate(`/table/${encodeURIComponent(table?.table_name || tableId)}/status`);
+        return true;
+    };
+
+    // Staff can close the bill while this phone is asleep or the page is gone, so no live update arrives
+    const openOwnPaidBill = useCallback(async (column, value) => {
+        const { data: bill } = await supabase
+            .from('bookings')
+            .select('id, table_id, status, booking_time, updated_at')
+            .eq(column, value)
+            .eq('status', 'completed')
+            .limit(1)
+            .maybeSingle();
+        if (!isPaidBillVisible(bill, billClosedAt(bill))) return false;
+        savePaidBill(bill);
+        return openBillPageRef.current();
+    }, []);
+
     // Refresh Table's Active Booking (and cleanup stale sessions)
     const refreshActiveBooking = useCallback(async (resolvedId) => {
         const targetId = resolvedId || table?.id || (tableId && /^\d+$/.test(tableId) ? parseInt(tableId) : null);
         if (!targetId) return;
         try {
-            const { data: bookingData } = await supabase
+            const { data: bookingData, error } = await supabase
                 .from('bookings')
                 .select('*, order_items(*, menu_items(*))')
                 .eq('table_id', targetId)
@@ -534,6 +558,8 @@ export default function CustomerOrderLanding() {
                 .order('booking_time', { ascending: false })
                 .limit(1)
                 .maybeSingle();
+
+            if (error) throw error; // a phone waking up without signal has not lost its bill
 
             if (bookingData && isBookingActiveAndFresh(bookingData)) {
                 setActiveBooking(bookingData);
@@ -550,6 +576,7 @@ export default function CustomerOrderLanding() {
                 }
             } else {
                 // Table session is free or was closed/completed in POS -> Clean stale tokens
+                if (activeBookingRef.current?.id) await openOwnPaidBill('id', activeBookingRef.current.id);
                 setActiveBooking(null);
                 if (tableId) localStorage.removeItem(`table_${tableId}_token`);
                 if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
@@ -557,7 +584,7 @@ export default function CustomerOrderLanding() {
         } catch (err) {
             console.error('Error refreshing active booking:', err);
         }
-    }, [table?.id, tableId]);
+    }, [table?.id, tableId, openOwnPaidBill]);
 
     // Realtime Postgres Listeners for Table Session & Catalog Changes
     useEffect(() => {
@@ -572,6 +599,11 @@ export default function CustomerOrderLanding() {
             }, 400);
         };
 
+        const handleWake = () => {
+            if (document.visibilityState === 'visible') debouncedRefreshBooking();
+        };
+        document.addEventListener('visibilitychange', handleWake);
+
         const tableChannel = supabase.channel(`realtime_landing_table_${table.id}`)
             .on('postgres_changes', {
                 event: '*',
@@ -581,11 +613,16 @@ export default function CustomerOrderLanding() {
             }, (payload) => {
                 const b = payload?.new;
                 if (b && ['void', 'cancelled', 'completed', 'no_show'].includes(b.status)) {
+                    const ownBillPaid = b.status === 'completed' && activeBookingRef.current?.id === b.id;
                     setActiveBooking(null);
                     if (tableId) localStorage.removeItem(`table_${tableId}_token`);
                     if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
                     if (b.status === 'void') {
                         toast.info(tt('toastBillVoided'));
+                    }
+                    if (ownBillPaid) {
+                        savePaidBill(b);
+                        openBillPageRef.current();
                     }
                 } else {
                     debouncedRefreshBooking();
@@ -667,6 +704,7 @@ export default function CustomerOrderLanding() {
             if (bookingDebounceTimer) clearTimeout(bookingDebounceTimer);
             if (menuDebounceTimer) clearTimeout(menuDebounceTimer);
             if (settingsDebounceTimer) clearTimeout(settingsDebounceTimer);
+            document.removeEventListener('visibilitychange', handleWake);
             supabase.removeChannel(tableChannel);
             supabase.removeChannel(catalogChannel);
         };
@@ -785,6 +823,10 @@ export default function CustomerOrderLanding() {
                     setGpsChecking(false);
                 }
             } else {
+                // This phone's bill was closed since its last visit here -> thank the guest first
+                const savedToken = localStorage.getItem(`table_${tableId}_token`) || localStorage.getItem(`table_${tableData.id}_token`);
+                if (isValidUuid(savedToken) && await openOwnPaidBill('tracking_token', savedToken)) return;
+
                 // Table is free or booking is stale -> Clear stale tracking token
                 setActiveBooking(null);
                 if (tableId) localStorage.removeItem(`table_${tableId}_token`);
@@ -815,29 +857,21 @@ export default function CustomerOrderLanding() {
     // Member lookup & Registration Handlers
     const handleMemberPhoneLookup = async (e) => {
         if (e) e.preventDefault();
-        const cleanPhone = memberPhoneInput.replace(/\D/g, '');
-        if (cleanPhone.length < 9) {
+        const phone = cleanPhone(memberPhoneInput);
+        if (!isPhoneComplete(phone)) {
             toast.error(tt('toastPhoneRequired'));
             return;
         }
         setMemberLookupLoading(true);
         try {
-            const { data, error } = await supabase
-                .from('profiles')
-                .select(MEMBER_CARD_SELECT)
-                .eq('phone_number', cleanPhone)
-                .limit(1)
-                .maybeSingle();
-
-            if (error) throw error;
+            const data = await findMemberByPhone(phone);
 
             if (data) {
                 setMemberProfile(data);
-                saveMemberCard(data);
-                window.dispatchEvent(new Event('customer_profile_updated'));
+                rememberMember(data);
                 if (activeBooking && !activeBooking.user_id) {
-                    const { error: linkErr } = await supabase.from('bookings').update({ user_id: data.id }).eq('id', activeBooking.id).is('user_id', null);
-                    if (!linkErr) setActiveBooking(prev => prev ? { ...prev, user_id: data.id } : null);
+                    const linked = await linkMemberToBill(activeBooking.id, data.id);
+                    if (linked) setActiveBooking(prev => prev ? { ...prev, user_id: data.id } : null);
                 }
                 toast.success(tt('toastMemberWelcome', { name: data.display_name || tt('toastMemberFallback') }));
                 setShowMemberModal(false);
@@ -845,7 +879,7 @@ export default function CustomerOrderLanding() {
             } else {
                 toast.info(tt('toastMemberNotFound'));
                 setIsNewMemberForm(true);
-                setNewMemberForm({ display_name: '', phone_number: cleanPhone });
+                setNewMemberForm({ display_name: '', phone_number: phone });
             }
         } catch (err) {
             console.error('Member lookup error:', err);
@@ -858,71 +892,26 @@ export default function CustomerOrderLanding() {
     const handleRegisterMember = async (e) => {
         if (e) e.preventDefault();
         const nameTrim = newMemberForm.display_name?.trim();
-        const cleanPhone = (newMemberForm.phone_number || '').trim().replace(/\D/g, '');
+        const phone = cleanPhone(newMemberForm.phone_number);
 
         if (!nameTrim) {
             toast.error(tt('toastNameRequired'));
             return;
         }
-        if (cleanPhone.length < 9) {
+        if (!isPhoneComplete(phone)) {
             toast.error(tt('toastPhoneRequired'));
             return;
         }
 
         setMemberLookupLoading(true);
         try {
-            const defaultEmail = `${cleanPhone}@inthehaus.com`;
-
-            const { data: resData, error: fnError } = await supabase.functions.invoke('manage-booking', {
-                body: {
-                    action: 'register_account',
-                    email: defaultEmail,
-                    profileData: {
-                        display_name: nameTrim,
-                        phone_number: cleanPhone
-                    }
-                }
-            });
-
-            if (fnError) throw fnError;
-            if (resData?.error || resData?.success === false) {
-                throw new Error(resData?.error || 'Failed to register member');
-            }
-
-            const newUserId = resData?.userId;
-            let savedProfile = null;
-            if (newUserId) {
-                const { data: createdProf } = await supabase
-                    .from('profiles')
-                    .select(MEMBER_CARD_SELECT)
-                    .eq('id', newUserId)
-                    .maybeSingle();
-                savedProfile = createdProf;
-            }
-
-            if (!savedProfile) {
-                savedProfile = {
-                    id: newUserId || Date.now().toString(),
-                    display_name: nameTrim,
-                    phone_number: cleanPhone,
-                    role: 'customer',
-                    xhaus_balance: 0,
-                    drink_stamp_count: 0,
-                    free_drink_quota: 0
-                };
-            }
+            const savedProfile = await registerMember(nameTrim, phone);
 
             setMemberProfile(savedProfile);
-            saveMemberCard(savedProfile);
-            window.dispatchEvent(new Event('customer_profile_updated'));
+            rememberMember(savedProfile);
             if (activeBooking && !activeBooking.user_id) {
-                try {
-                    const { error: linkErr } = await supabase.from('bookings').update({ user_id: savedProfile.id }).eq('id', activeBooking.id).is('user_id', null);
-                    if (linkErr) throw linkErr;
-                    setActiveBooking(prev => prev ? { ...prev, user_id: savedProfile.id } : null);
-                } catch (bErr) {
-                    console.warn('Booking user_id update warning:', bErr);
-                }
+                const linked = await linkMemberToBill(activeBooking.id, savedProfile.id);
+                if (linked) setActiveBooking(prev => prev ? { ...prev, user_id: savedProfile.id } : null);
             }
             toast.success(tt('toastMemberRegistered', { name: savedProfile.display_name }));
             setShowMemberModal(false);
@@ -1197,8 +1186,8 @@ export default function CustomerOrderLanding() {
                 new Promise((resolve) => setTimeout(resolve, 1500))
             ]);
 
-            toast.success(tt('toastBillRequested'));
             refreshActiveBooking();
+            if (!openBillPageRef.current()) toast.success(tt('toastBillRequested')); // the bill page says it too
         } catch (err) {
             console.error('Request bill failed:', err);
             toast.error(tt('toastFailed', { error: err.message }));
@@ -2793,12 +2782,6 @@ export default function CustomerOrderLanding() {
                                             </div>
                                         </div>
                                     </div>
-
-                                    {/* Google Review Prompt */}
-                                    <CustomerGoogleReviewCard
-                                        variant="compact"
-                                        googleReviewUrl={settings.google_review_url}
-                                    />
 
                                     {/* Bill Request Section */}
                                     <div className="bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-sm p-4 text-center">
