@@ -1,6 +1,6 @@
 -- Drink stamps are awarded once per bill (owner approved the approach, 2026-12-26)
 --
--- NOT APPLIED YET. Apply before the web or APK version that calls the new function is released.
+-- APPLIED to production 2026-12-26 with the owner's yes, before the web and APK versions that call it.
 --
 -- process_drink_stamps() does not know which bill it is counting. When the POS loses the network
 -- after the database has saved but before the answer arrives, sending the same bill again counts
