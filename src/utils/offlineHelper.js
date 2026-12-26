@@ -6,6 +6,7 @@ import { extractCarryOverTags, getBookingSplitRounds } from './splitPaymentHelpe
 import { addLocallyPrintedIds, markItemsPrinted } from './printClaim';
 import { LINEMAN_PAYMENT_METHOD, linemanCloseRemark } from './linemanHelper';
 import { isNetworkError } from './networkError';
+import { insertBookingOnce, isUuid, newRequestId } from './sendOnce';
 
 const OFFLINE_QUEUE_KEY = 'pos_offline_queue';
 const ID_MAPPING_KEY = 'pos_offline_id_mapping';
@@ -84,10 +85,11 @@ const saveRetryCount = (actionId, retryCount) => updateStoredQueue(
     queue => queue.map(a => (a.id === actionId ? { ...a, retryCount } : a))
 );
 
-export function addToOfflineQueue(actionType, payload) {
+// requestId: the id this was already sent under, when the answer to that try never came back
+export function addToOfflineQueue(actionType, payload, requestId = newRequestId()) {
     const queue = getOfflineQueue();
     const newAction = {
-        id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `queue_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        id: requestId,
         type: actionType,
         payload,
         timestamp: new Date().toISOString()
@@ -258,9 +260,15 @@ export async function checkRealConnectivity() {
     return ok;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
 const isCreateAction = (action) => action.type === 'create_walkin' || action.type === 'create_pickup';
+
+// The database id of a booking opened on this device: the id of its queued create. Undefined when an
+// older version queued it without a uuid, and the database then chooses the id.
+const bookingIdFor = (createAction) => (isUuid(createAction?.id) ? createAction.id : undefined);
+
+export const getQueuedBookingId = (tempBookingId) => bookingIdFor(
+    getOfflineQueue().find(a => isCreateAction(a) && a.payload.tempBookingId === tempBookingId)
+);
 
 // The next stored action this sync has not tried yet. Walk-in / takeaway creation always goes
 // before the actions that belong to it.
@@ -336,22 +344,17 @@ async function runOfflineSync(isManual) {
             else if (action.type === 'create_walkin') {
                 const { tableId, tempBookingId, pax, status, bookingTime, endTime, staffRemark } = action.payload;
                 
-                const { data, error } = await supabase
-                    .from('bookings')
-                    .insert({
-                        table_id: tableId,
-                        status: status || 'seated',
-                        booking_type: 'walk_in',
-                        source: 'pos',
-                        booking_time: bookingTime || new Date().toISOString(),
-                        end_time: endTime || null,
-                        pax: pax || 2,
-                        staff_remark: staffRemark || 'Offline Walk-in'
-                    })
-                    .select()
-                    .single();
-                
-                if (error) throw error;
+                const data = await insertBookingOnce({
+                    id: bookingIdFor(action),
+                    table_id: tableId,
+                    status: status || 'seated',
+                    booking_type: 'walk_in',
+                    source: 'pos',
+                    booking_time: bookingTime || new Date().toISOString(),
+                    end_time: endTime || null,
+                    pax: pax || 2,
+                    staff_remark: staffRemark || 'Offline Walk-in'
+                });
                 
                 // Save mapping
                 rememberId(tempBookingId, data.id);
@@ -371,23 +374,18 @@ async function runOfflineSync(isManual) {
                 // A LINE MAN bill keeps source 'lineman' and its remark (code + POS tag); take-away stays as before
                 const isLinemanSync = source === 'lineman';
 
-                const { data, error } = await supabase
-                    .from('bookings')
-                    .insert({
-                        table_id: null,
-                        status: status || 'pending',
-                        booking_type: 'pickup',
-                        source: isLinemanSync ? 'lineman' : 'pos',
-                        booking_time: bookingTime || new Date().toISOString(),
-                        pax: 1,
-                        customer_note: customerNote,
-                        pickup_contact_name: customerNote,
-                        staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'
-                    })
-                    .select()
-                    .single();
-
-                if (error) throw error;
+                const data = await insertBookingOnce({
+                    id: bookingIdFor(action),
+                    table_id: null,
+                    status: status || 'pending',
+                    booking_type: 'pickup',
+                    source: isLinemanSync ? 'lineman' : 'pos',
+                    booking_time: bookingTime || new Date().toISOString(),
+                    pax: 1,
+                    customer_note: customerNote,
+                    pickup_contact_name: customerNote,
+                    staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'
+                });
 
                 rememberId(tempBookingId, data.id);
                 console.log(`[Offline Sync] Mapped pickup local ID ${tempBookingId} -> remote ID ${data.id}`);
@@ -443,7 +441,7 @@ async function runOfflineSync(isManual) {
                 }
 
                 // Saved on every row, so rows whose answer was lost can be found again (the column is a uuid)
-                const requestId = UUID_PATTERN.test(action.id) ? action.id : null;
+                const requestId = isUuid(action.id) ? action.id : null;
 
                 const itemsToInsert = items.map(item => {
                     const finalOpts = [...(item.selected_options || [])];
