@@ -1,5 +1,21 @@
 import Phaser from 'phaser';
 import { pixelSound, getArcadeRank } from '../utils/pixelSoundEngine';
+import { WORLD_H, WORLD_W, WATER_Y, addFlapAnimation, addScenery, framesIn } from './world';
+
+const POPUP_STYLE = {
+  fontFamily: '"Pixelify Sans", monospace',
+  fontSize: '30px',
+  fontStyle: 'bold',
+  color: '#F6F2EA',
+  stroke: '#1A1A1A',
+  strokeThickness: 6
+};
+
+// How far and how fast pods sway once they start moving, fixed when each one appears
+function swayFor(score) {
+  const past = Math.max(0, score - 15);
+  return { moving: score >= 15, frequency: 0.0025 + past * 0.00015, amplitude: Math.min(65, 30 + past * 1.5) };
+}
 
 export default class PlayScene extends Phaser.Scene {
   constructor() {
@@ -7,6 +23,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   init() {
+    this.clock = 0; // run time in ms; stands still while paused
     this.score = 0;
     this.isGameOver = false;
     this.baseSpeed = -230;
@@ -26,63 +43,17 @@ export default class PlayScene extends Phaser.Scene {
     this.fxParticles = [];
   }
 
+  /** Plays a sample once it has loaded; the synth covers for it until then. */
+  sample(key, volume) {
+    if (pixelSound.isSoundEnabled() && this.cache.audio.exists(key)) this.sound.play(key, { volume });
+  }
+
   create() {
-    const width = this.cameras.main.width;
-    const height = this.cameras.main.height;
-
-    // 0. Ensure Background Music is playing (especially when restarting from GameOverScene)
-    const playBGM = () => {
-      try {
-        if (!pixelSound.isSoundEnabled()) return;
-        let bgm = this.sound.get('bgm');
-        if (bgm) {
-          if (!bgm.isPlaying) {
-            bgm.setLoop(true);
-            bgm.setVolume(0.25);
-            bgm.play();
-          }
-        } else {
-          bgm = this.sound.add('bgm', { loop: true, volume: 0.25 });
-          bgm.play();
-        }
-      } catch (e) {
-        console.warn('PlayScene BGM play failed:', e);
-      }
-    };
-
-    if (this.sound.locked) {
-      this.sound.once('unlocked', playBGM);
-    } else {
-      playBGM();
-    }
-
-    // 1. Scrolling background layers (Riverside sunset parallax)
-    this.bgWall = this.add.tileSprite(0, 0, width, height, 'bg_wall').setOrigin(0, 0).setDepth(0);
-    this.bgRiver = this.add.tileSprite(0, height - 160, width, 96, 'bg_river').setOrigin(0, 0).setDepth(1);
-    this.bgGround = this.add.tileSprite(0, height - 64, width, 64, 'bg_ground').setOrigin(0, 0).setDepth(10);
-
-    // 2. Logo in Top Left Corner (UX/UI brand placement)
-    if (this.textures.exists('logo_pixelated')) {
-      const cornerLogo = this.add.image(20, 20, 'logo_pixelated').setOrigin(0, 0).setDepth(20);
-      cornerLogo.setScale(1);
-      cornerLogo.setAlpha(0.65); // Semi-transparent
-    }
-
-    // 3. Minimal Monospace Scoreboard Pill (Top-Center)
-    this.scorePill = this.add.rectangle(width / 2, 48, 84, 40, 0x181615, 0.88)
-      .setOrigin(0.5)
-      .setDepth(99)
-      .setStrokeStyle(2, 0x5C544D);
-
-    this.scoreText = this.add.text(width / 2, 48, '0', {
-      fontFamily: '"Geist Mono", "Space Mono", monospace',
-      fontSize: '26px',
-      fill: '#FAF7F5',
-      fontStyle: 'bold'
-    }).setOrigin(0.5).setDepth(100);
+    this.scenery = addScenery(this);
+    this.cameras.main.setScroll(0, -(this.registry.get('menu')?.view ?? this.registry.get('view') ?? 0));
 
     // 4. Create Player (Cat - scaled up)
-    this.player = this.physics.add.sprite(100, height / 2, 'cat');
+    this.player = this.physics.add.sprite(100, WORLD_H / 2, 'cat');
     this.player.setOrigin(0.5);
     this.player.setDepth(5);
     this.player.body.setGravityY(920); // gentle responsive gravity
@@ -92,15 +63,7 @@ export default class PlayScene extends Phaser.Scene {
     this.player.body.setSize(22, 18);
     this.player.body.setOffset(13, 15);
 
-    // Cat flap animation
-    if (!this.anims.exists('flap')) {
-      this.anims.create({
-        key: 'flap',
-        frames: this.anims.generateFrameNumbers('cat', { frames: [0, 1, 2, 1] }),
-        frameRate: 10,
-        repeat: -1
-      });
-    }
+    addFlapAnimation(this);
     this.player.play('flap');
 
     // 5. Obstacles (Satow Pods) Group
@@ -157,46 +120,48 @@ export default class PlayScene extends Phaser.Scene {
 
     this.activeSensors = [];
 
-    // 9. Tap / Input Listener
-    this.input.on('pointerdown', this.flap, this);
+    // The tap that starts the run is also the first flap
+    this.flap();
   }
 
   update(time, delta) {
+    const frames = framesIn(delta);
+    this.updateFx(delta);
+
+    // Slide from the start screen's framing into the playing one
+    const camera = this.cameras.main;
+    const target = -(this.registry.get('view') ?? 0);
+    const gap = target - camera.scrollY;
+    camera.scrollY = Math.abs(gap) < 1 ? target : camera.scrollY + gap * (1 - Math.pow(0.82, frames));
+
     if (this.isGameOver) return;
+    this.clock += delta;
 
     // Scroll Backgrounds (faster when dashing)
-    const scrollMultiplier = this.isDashing ? 2.5 : 1.0;
-    this.bgWall.tilePositionX += 0.2 * scrollMultiplier;
-    this.bgRiver.tilePositionX += 1.0 * scrollMultiplier;
-    this.bgGround.tilePositionX += 2.5 * scrollMultiplier;
+    this.scenery.scroll(frames * (this.isDashing ? 2.5 : 1));
 
     // Smooth Cat Rotation/Angle slerp (Parabolic fluid Flappy flight arc)
     if (this.player.body.velocity.y < 0) {
       // Flapping up: smoothly ease angle towards -22 deg
-      this.player.angle = Phaser.Math.Linear(this.player.angle, -22, 0.22);
+      this.player.angle = Phaser.Math.Linear(this.player.angle, -22, 1 - Math.pow(1 - 0.22, frames));
     } else if (this.player.body.velocity.y > 0) {
       // Falling down: smoothly pitch towards +72 deg proportional to falling speed
       const targetDown = Math.min(72, (this.player.body.velocity.y / 480) * 72);
-      this.player.angle = Phaser.Math.Linear(this.player.angle, targetDown, 0.09);
+      this.player.angle = Phaser.Math.Linear(this.player.angle, targetDown, 1 - Math.pow(1 - 0.09, frames));
     }
 
-    // Boundary check (hit ground/river or fly too high)
-    const groundY = this.cameras.main.height - 160; // top of the river
-    if (this.player.y > groundY - 18) {
+    // Boundary check: the river ends the run, the top edge only holds the cat back
+    if (this.player.y > WATER_Y - 18) {
       if (this.isDashing) {
-        this.player.y = groundY - 18;
+        this.player.y = WATER_Y - 18;
         this.player.body.setVelocityY(-150); // bounce up slightly
       } else {
         this.hitObstacle();
       }
     }
     if (this.player.y < -30) {
-      if (this.isDashing) {
-        this.player.y = -30;
-        this.player.body.setVelocityY(150); // bounce down
-      } else {
-        this.hitObstacle();
-      }
+      this.player.y = -30;
+      this.player.body.setVelocityY(this.isDashing ? 150 : 0);
     }
 
     // Clean up offscreen obstacles safely
@@ -239,52 +204,22 @@ export default class PlayScene extends Phaser.Scene {
       });
     }
 
-    // Move obstacles vertically if score is >= 15
-    this.satowGroup.getChildren().forEach((child) => {
-      if (child && child.moving) {
-        const elapsed = this.time.now - child.spawnTime;
-        const scoreFactor = Math.max(0, this.score - 15);
-        const frequency = 0.0025 + scoreFactor * 0.00015;
-        const amplitude = Math.min(65, 30 + scoreFactor * 1.5);
-        
-        const offset = Math.sin(elapsed * frequency) * amplitude;
-        child.y = child.initialY + offset;
+    // Pods, their beans and score sensors sway together from 15 points on
+    const sway = (child) => {
+      if (child && child.active && child.sway?.moving) {
+        child.y = child.initialY + Math.sin((this.clock - child.spawnTime) * child.sway.frequency) * child.sway.amplitude;
       }
-    });
-
-    // Move active score sensors in sync
-    if (this.activeSensors) {
-      this.activeSensors = this.activeSensors.filter(s => s && s.active);
-      this.activeSensors.forEach((sensor) => {
-        if (sensor.moving) {
-          const elapsed = this.time.now - sensor.spawnTime;
-          const scoreFactor = Math.max(0, this.score - 15);
-          const frequency = 0.0025 + scoreFactor * 0.00015;
-          const amplitude = Math.min(65, 30 + scoreFactor * 1.5);
-          const offset = Math.sin(elapsed * frequency) * amplitude;
-          sensor.y = sensor.initialY + offset;
-        }
-      });
-    }
-
-    // Move active beans vertically if score is >= 15
-    if (this.beanGroup) {
-      this.beanGroup.getChildren().forEach((bean) => {
-        if (bean && bean.moving) {
-          const elapsed = this.time.now - bean.spawnTime;
-          const scoreFactor = Math.max(0, this.score - 15);
-          const frequency = 0.0025 + scoreFactor * 0.00015;
-          const amplitude = Math.min(65, 30 + scoreFactor * 1.5);
-          const offset = Math.sin(elapsed * frequency) * amplitude;
-          bean.y = bean.initialY + offset;
-        }
-      });
-    }
+    };
+    this.satowGroup.getChildren().forEach(sway);
+    this.beanGroup.getChildren().forEach(sway);
+    this.activeSensors = this.activeSensors.filter((sensor) => sensor && sensor.active);
+    this.activeSensors.forEach(sway);
 
     // Spawn and update Jetpack Flame Particles
     if (this.isDashing) {
-      // Spawn 3 flame particles per frame
-      for (let i = 0; i < 3; i++) {
+      // Three flames per 60 Hz frame
+      this.flameDebt = (this.flameDebt || 0) + 3 * frames;
+      for (; this.flameDebt >= 1; this.flameDebt--) {
         const pX = this.player.x - (20 * this.player.scaleX) + Phaser.Math.Between(-4, 4);
         const pY = this.player.y + (2 * this.player.scaleY) + Phaser.Math.Between(-8, 8);
         const size = Phaser.Math.Between(2, 5) * 2 * this.player.scaleX;
@@ -308,7 +243,10 @@ export default class PlayScene extends Phaser.Scene {
         });
       }
     }
+  }
 
+  /** Flames and debris; keeps going after a crash so the hit plays out. */
+  updateFx(delta) {
     // Update flame particles positions & shrink
     if (this.flameParticles && delta) {
       const dt = delta / 1000;
@@ -363,9 +301,7 @@ export default class PlayScene extends Phaser.Scene {
 
     // Play Pop-Pixel Chiptune flap sound + Phaser fallback + mobile tactile haptic
     pixelSound.play('flap');
-    if (pixelSound.isSoundEnabled()) {
-      try { this.sound.play('jump', { volume: 0.28 }); } catch (e) {}
-    }
+    this.sample('jump', 0.28);
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try { navigator.vibrate(12); } catch (e) {}
     }
@@ -395,20 +331,19 @@ export default class PlayScene extends Phaser.Scene {
   spawnSatow() {
     if (this.isGameOver) return;
 
-    const width = this.cameras.main.width;
-    const height = this.cameras.main.height;
-    
+    const sway = swayFor(this.score);
+
     // Spawning parameters - Narrows gap progressively based on score (starts at 170px, shrinks to 125px)
     const gap = Math.max(125, 170 - this.score * 2.5);
     const minHeight = 52;
-    const maxHeight = height - 64 - gap - minHeight;
+    const maxHeight = WORLD_H - 64 - gap - minHeight;
     const gapY = Phaser.Math.Between(minHeight, maxHeight);
 
-    const spawnX = width + 64;
+    const spawnX = WORLD_W + 64;
     const speed = this.baseSpeed * this.speedMultiplier;
 
-    // 1. Top Satow (hanging down, 1:1 pixel-crisp 64x480 texture with rim cap at bottom edge)
-    const topSatow = this.physics.add.sprite(spawnX, gapY, 'satow_pod');
+    // 1. Top Satow (hanging down, rim cap at the bottom edge; only its lowest 480px can be hit)
+    const topSatow = this.physics.add.sprite(spawnX, gapY, 'satow_pod_long');
     this.satowGroup.add(topSatow);
     topSatow.setOrigin(0.5, 1); // Align rim cap at bottom edge of top pipe
     topSatow.setFlipY(true);    // Rim cap faces downward into the gap
@@ -419,7 +354,7 @@ export default class PlayScene extends Phaser.Scene {
     
     // Forgiving 1:1 hitbox (avoids edge snagging)
     topSatow.body.setSize(38, 480);
-    topSatow.body.setOffset(13, 0);
+    topSatow.body.setOffset(13, topSatow.height - 480);
 
     // Set scoring metadata for 100% reliable crossing check
     topSatow.isTopPipe = true;
@@ -427,8 +362,8 @@ export default class PlayScene extends Phaser.Scene {
 
     // Set movement coordinates
     topSatow.initialY = gapY;
-    topSatow.moving = this.score >= 15;
-    topSatow.spawnTime = this.time.now;
+    topSatow.sway = sway;
+    topSatow.spawnTime = this.clock;
 
     // 2. Bottom Satow (pointing up, 1:1 pixel-crisp 64x480 texture with rim cap at top edge)
     const bottomSatow = this.physics.add.sprite(spawnX, gapY + gap, 'satow_pod');
@@ -445,8 +380,8 @@ export default class PlayScene extends Phaser.Scene {
 
     // Set movement coordinates
     bottomSatow.initialY = gapY + gap;
-    bottomSatow.moving = this.score >= 15;
-    bottomSatow.spawnTime = this.time.now;
+    bottomSatow.sway = sway;
+    bottomSatow.spawnTime = this.clock;
 
     // 3. Invisible score sensor zone (placed between pipes)
     const scoreSensor = this.add.rectangle(spawnX + 32, gapY + gap / 2, 10, gap);
@@ -455,8 +390,8 @@ export default class PlayScene extends Phaser.Scene {
     scoreSensor.body.setVelocityX(speed);
     
     scoreSensor.initialY = gapY + gap / 2;
-    scoreSensor.moving = this.score >= 15;
-    scoreSensor.spawnTime = this.time.now;
+    scoreSensor.sway = sway;
+    scoreSensor.spawnTime = this.clock;
     if (this.scoreSensors) {
       this.scoreSensors.add(scoreSensor);
     }
@@ -491,9 +426,8 @@ export default class PlayScene extends Phaser.Scene {
       bean.body.setVelocityX(speed);
       
       bean.initialY = gapY + gap / 2;
-      bean.moving = this.score >= 15;
-      bean.spawnTime = this.time.now;
-      
+      bean.sway = sway;
+      bean.spawnTime = this.clock;
 
       // Luminous pulsating reward animation (clearly shows it is a friendly collectible)
       this.tweens.add({
@@ -512,23 +446,9 @@ export default class PlayScene extends Phaser.Scene {
     if (this.isGameOver) return;
 
     this.score += 1;
-    const rankInfo = getArcadeRank(this.score, 'flappy');
+    const rankInfo = getArcadeRank(this.score);
 
-    if (this.scoreText) {
-      this.scoreText.setText(this.score.toString());
-      if (this.scorePill) {
-        const digits = this.score.toString().length;
-        this.scorePill.width = Math.max(88, 64 + digits * 18);
-      }
-      this.tweens.add({
-        targets: [this.scoreText, this.scorePill],
-        scaleX: 1.15,
-        scaleY: 1.15,
-        duration: 75,
-        yoyo: true,
-        ease: 'Quad.easeOut'
-      });
-    }
+    this.game.events.emit('arcade:score', this.score);
 
     const currentTier = rankInfo.rank || rankInfo.tier || 'C';
     if (currentTier !== this.currentRankTier) {
@@ -539,22 +459,12 @@ export default class PlayScene extends Phaser.Scene {
     }
 
     // Play Phaser point sound backup & mobile haptics
-    if (pixelSound.isSoundEnabled()) {
-      try { this.sound.play('point', { volume: 0.35 }); } catch (e) {}
-    }
+    this.sample('point', 0.35);
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try { navigator.vibrate(15); } catch (e) {}
     }
 
-    // Floating Score Popup Effect (+1) in Pop-Pixel Gold & Terracotta
-    const popup = this.add.text(this.player.x + 24, this.player.y - 14, '+1', {
-      fontFamily: '"Geist Mono", "Space Mono", monospace',
-      fontSize: '18px',
-      fill: '#D0B5C1',
-      stroke: '#181615',
-      strokeThickness: 4,
-      fontStyle: 'bold'
-    }).setOrigin(0.5).setDepth(110);
+    const popup = this.add.text(this.player.x + 24, this.player.y - 14, '+1', POPUP_STYLE).setOrigin(0.5).setDepth(110);
 
     this.tweens.add({
       targets: popup,
@@ -633,22 +543,19 @@ export default class PlayScene extends Phaser.Scene {
   triggerKnifeHazard() {
     if (this.isGameOver || this.score < 3) return;
     
-    const width = this.cameras.main.width;
-    const height = this.cameras.main.height;
-    
     // Choose a random height for the knife (aligned to where the cat flies)
     const minHeight = 80;
-    const maxHeight = height - 140;
+    const maxHeight = WORLD_H - 140;
     const targetY = Phaser.Math.Between(minHeight, maxHeight);
     
     // Play Pop-Pixel Warning Beep!
     pixelSound.play('warning');
 
     // Danger Telegraph Laser Guide Line (Crimson red)
-    const dangerLine = this.add.rectangle(width / 2, targetY, width, 2, 0xef4444, 0.45).setDepth(18);
+    const dangerLine = this.add.rectangle(WORLD_W / 2, targetY, WORLD_W, 2, 0xef4444, 0.45).setDepth(18);
 
     // Show Warning Icon flashing at the right edge
-    const warningX = width - 40;
+    const warningX = WORLD_W - 40;
     const warningIcon = this.add.image(warningX, targetY, 'warning_icon').setDepth(20);
     
     // Flashing warning sign (blinks 3 times)
@@ -669,8 +576,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   spawnKnife(targetY) {
-    const width = this.cameras.main.width;
-    const spawnX = width + 32;
+    const spawnX = WORLD_W + 32;
     const knife = this.physics.add.sprite(spawnX, targetY, 'kitchen_knife');
     this.knifeGroup.add(knife);
     
@@ -737,21 +643,12 @@ export default class PlayScene extends Phaser.Scene {
       this.flameParticles = [];
     }
 
-    // Stop BGM immediately on death so hit SFX & Game Over impact feel punchy
-    try {
-      const bgm = this.sound.get('bgm');
-      if (bgm && bgm.isPlaying) {
-        bgm.stop();
-      }
-    } catch (e) {}
+    this.game.events.emit('arcade:hit');
 
     // Play Pop-Pixel hit crunch + Phaser backup
     pixelSound.play('hit');
-    if (pixelSound.isSoundEnabled()) {
-      try { this.sound.play('hit', { volume: 0.4 }); } catch (e) {}
-    }
+    this.sample('hit', 0.4);
 
-    // Visual terracotta / red hit tint
     this.player.setTint(0xff5544);
 
     // Spawn impact debris particles (cat fur orange/white & satow pod green)
@@ -760,7 +657,7 @@ export default class PlayScene extends Phaser.Scene {
     for (let i = 0; i < 18; i++) {
       const size = Phaser.Math.Between(3, 7);
       const rect = this.add.rectangle(pX, pY, size, size).setDepth(20);
-      const colors = [0xff9f43, 0xd35400, 0xffffff, 0x39FF14, 0x006400, 0xBD4924];
+      const colors = [0xff9f43, 0xd35400, 0xffffff, 0x39FF14, 0x006400];
       rect.setFillStyle(Phaser.Utils.Array.GetRandom(colors), 1.0);
       
       const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
@@ -774,15 +671,27 @@ export default class PlayScene extends Phaser.Scene {
       });
     }
 
-    // Micro freeze-frame (60ms) before screen shake & flash for punchy weight
-    this.time.delayedCall(60, () => {
-      this.cameras.main.shake(220, 0.022);
-      this.cameras.main.flash(100, 189, 73, 36, true); // Warm terracotta flash
+    if (!this.registry.get('still')) {
+      this.time.delayedCall(60, () => {
+        this.cameras.main.shake(220, 0.022);
+        this.cameras.main.flash(100, 246, 242, 234, true);
+      });
+    }
+
+    // The cat drops into the river before the result shows
+    this.tweens.add({
+      targets: this.player,
+      y: WATER_Y + 40,
+      angle: 90,
+      delay: 160,
+      duration: Math.max(180, (WATER_Y + 40 - this.player.y) * 0.9),
+      ease: 'Quad.easeIn',
+      onComplete: () => this.player.setVisible(false)
     });
 
-    // Delay 1.1s before transitioning to Game Over Scene
-    this.time.delayedCall(1100, () => {
-      this.scene.start('GameOverScene', { score: this.score });
+    this.time.delayedCall(900, () => {
+      this.sample('gameover', 0.45);
+      this.game.events.emit('arcade:over', this.score);
     });
   }
 
@@ -794,22 +703,13 @@ export default class PlayScene extends Phaser.Scene {
     
     // Play Pop-Pixel Super Satow Bean fanfare + tactile haptic
     pixelSound.play('bean_powerup');
-    if (pixelSound.isSoundEnabled()) {
-      try { this.sound.play('point', { volume: 0.45 }); } catch (e) {}
-    }
+    this.sample('point', 0.45);
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try { navigator.vibrate([25, 35]); } catch (e) {}
     }
 
     // Floating Powerup Banner
-    const popup = this.add.text(this.player.x, this.player.y - 28, 'BOOST!', {
-      fontFamily: '"Geist Mono", "Space Mono", monospace',
-      fontSize: '14px',
-      fill: '#D0B5C1',
-      stroke: '#181615',
-      strokeThickness: 4,
-      fontStyle: 'bold'
-    }).setOrigin(0.5).setDepth(110);
+    const popup = this.add.text(this.player.x, this.player.y - 28, 'BOOST!', POPUP_STYLE).setOrigin(0.5).setDepth(110);
     this.tweens.add({
       targets: popup,
       y: popup.y - 36,
@@ -924,8 +824,7 @@ export default class PlayScene extends Phaser.Scene {
         obstacle.fxTriggered = true;
         pixelSound.play('smash');
         
-        // Visual impact screen shake
-        this.cameras.main.shake(100, 0.005);
+        if (!this.registry.get('still')) this.cameras.main.shake(100, 0.005);
         
         // Spawn 15 pixel debris particles (green, yellow, white)
         const fxX = player.x + 32;
@@ -963,7 +862,7 @@ export default class PlayScene extends Phaser.Scene {
         knife.fxTriggered = true;
         pixelSound.play('smash');
         
-        this.cameras.main.shake(100, 0.005);
+        if (!this.registry.get('still')) this.cameras.main.shake(100, 0.005);
         
         // Spawn 10 steel spark particles (white, silver, light-blue)
         const fxX = player.x + 32;

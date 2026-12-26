@@ -924,9 +924,10 @@ function buildRailing() {
   return p;
 }
 
+// Tall enough to reach the bottom edge of a long phone screen
 function buildPavement() {
   const W = 32;
-  const H = 75;
+  const H = 210;
   const p = new Pix(W, H);
   p.rect(0, 0, W, 1, CONTOUR);
   p.rect(0, 1, W, 2, '#E2DACB');
@@ -940,8 +941,6 @@ function buildPavement() {
       let c = hash01(brick) > 0.7 ? '#C9BEAA' : '#B8AC98';
       if ((y - 4) % 6 === 5 || bx === 15) c = '#A39986';
       else if ((y - 4) % 6 === 0) c = '#CFC5B2';
-      if (y > 52 && ((x + y) & 1) === 0) c = '#8E8474';
-      if (y > 66) c = '#8E8474';
       p.set(x, y, c);
     }
   }
@@ -1006,6 +1005,7 @@ export function buildTaiPlaTheme(key) {
     river: buildRiverStrip(theme),
     cloudA: buildCloud(theme.cloud, [[0, 6], [9, 9], [20, 7], [28, 5]]),
     cloudB: buildCloud(theme.cloud, [[0, 5], [7, 7], [15, 5]]),
-    tint: theme.tint
+    tint: theme.tint,
+    skyTop: theme.sky[0]
   };
 }

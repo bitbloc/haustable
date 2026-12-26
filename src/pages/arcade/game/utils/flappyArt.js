@@ -122,11 +122,10 @@ function buildCatSheet() {
 }
 
 // ---------------------------------------------------------------------------
-// Sataw pod pillar (32x240). Row 0 is the gap end.
+// Sataw pod pillar (32 wide). Row 0 is the gap end.
 // ---------------------------------------------------------------------------
-function buildPod() {
+function buildPod(H) {
   const W = 32;
-  const H = 240;
   const p = new Pix(W, H);
   const CAP_H = 11;
   const PERIOD = 24;
@@ -326,6 +325,34 @@ function buildBackground() {
   return p;
 }
 
+// More of the same sky, for screens taller than the world
+function buildHighSky() {
+  const p = new Pix(BG_W, 160);
+  p.wrapX = true;
+  p.rect(0, 0, BG_W, 160, PAL.sky[0]);
+  paintCloud(p, 70, 132, [[0, 5], [8, 8], [18, 6]]);
+  paintCloud(p, 176, 96, [[0, 7], [10, 10], [22, 8], [31, 5]]);
+  paintCloud(p, 24, 58, [[0, 4], [6, 6], [13, 4]]);
+  paintCloud(p, 122, 28, [[0, 6], [9, 9], [19, 6]]);
+  return p;
+}
+
+// Open water in front of the pier
+function buildDeepWater() {
+  const W = 64;
+  const H = 64;
+  const p = new Pix(W, H);
+  p.wrapX = true;
+  p.rect(0, 0, W, H, PAL.water[2]);
+  [
+    [6, 9, 12, 'd'], [38, 13, 9, 'l'], [18, 24, 15, 'd'], [50, 29, 10, 'd'],
+    [2, 38, 8, 'l'], [30, 43, 14, 'd'], [54, 52, 9, 'l'], [12, 57, 11, 'd']
+  ].forEach(([x, y, len, kind]) => {
+    for (let i = 0; i < len; i++) p.set(x + i, y, kind === 'l' ? PAL.water[1] : PAL.waterDark);
+  });
+  return p;
+}
+
 // ---------------------------------------------------------------------------
 // River tile (64x48) and pier tile (32x32)
 // ---------------------------------------------------------------------------
@@ -457,8 +484,11 @@ function buildBean() {
 export function buildFlappyArt() {
   return {
     cat_sheet: buildCatSheet(),
-    satow_pod: buildPod(),
+    satow_pod: buildPod(240),
+    satow_pod_long: buildPod(440), // hangs from beyond the top of a tall screen
     bg_wall: buildBackground(),
+    bg_sky_high: buildHighSky(),
+    bg_deep: buildDeepWater(),
     bg_river: buildRiver(),
     bg_ground: buildGround(),
     kitchen_knife: buildKnife(),
