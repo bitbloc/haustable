@@ -741,3 +741,61 @@ describe('a sync that breaks', () => {
         expect(app.getOfflineQueue()).toEqual([]);
     });
 });
+
+describe('the kitchen slip of an order whose reply was lost', () => {
+    const order1 = [{ id: 'custom_1', name: 'a', price: 1, quantity: 1 }];
+
+    // What the safety check on /pos would print: the bill's rows as the database has them, not flagged printed yet
+    async function stillToPrint(bookingId, extraRows = []) {
+        const { filterLocallyUnprinted } = await import('../printClaim');
+        const rows = savedTo('order_items', 'POST').flatMap(w => w.body).map((row, i) => ({ ...row, id: 900 + i }));
+        expect(rows).toHaveLength(1);
+        return filterLocallyUnprinted(bookingId, [...rows, ...extraRows]).map(r => r.id);
+    }
+
+    it('is not printed again before the queue is sent', async () => {
+        const { app, order } = await openOrderScreen();
+        net.onWrite = (w) => (w.target === 'order_items' ? REPLY_LOST : undefined);
+        const sent = await order.submitOrderItems('b1', order1);
+        expect(sent.insertedItems).toHaveLength(1); // the order screen prints these at once
+        expect(types(app.getOfflineQueue())).toEqual(['submit_items']);
+
+        expect(await stillToPrint('b1')).toEqual([]);
+    });
+
+    it('is not printed again when the reply to the queue is lost', async () => {
+        const { app, order } = await openOrderScreen();
+        app.setNetworkStatus(false);
+        const { id: localId } = await order.createWalkIn({ id: 't1', capacity: 2 });
+        await order.submitOrderItems(localId, order1);
+        net.onWrite = (w) => (w.target === 'order_items' ? REPLY_LOST : undefined);
+        app.setNetworkStatus(true);
+        await app.syncOfflineQueue();
+        expect(types(app.getOfflineQueue())).toEqual(['submit_items']);
+
+        expect(await stillToPrint(savedTo('bookings', 'POST')[0].row.id)).toEqual([]);
+    });
+
+    it('does not hide what a customer or the staff phone adds to the same bill', async () => {
+        const { order } = await openOrderScreen();
+        net.onWrite = (w) => (w.target === 'order_items' ? REPLY_LOST : undefined);
+        await order.submitOrderItems('b1', order1);
+
+        expect(await stillToPrint('b1', [
+            { id: 1, custom_name: 'a', client_request_id: null },
+            { id: 2, custom_name: 'a' },
+            { id: 3, custom_name: 'a', client_request_id: '22222222-2222-4222-8222-222222222222' }
+        ])).toEqual([1, 2, 3]);
+    });
+
+    it('still prints when the app is closed before the order screen knows the order was sent', async () => {
+        const { order } = await openOrderScreen();
+        let saved;
+        const reached = new Promise(resolve => { saved = resolve; });
+        net.onWrite = (w) => { net.saved.push(w); saved(); return NEVER; };
+        order.submitOrderItems('b1', order1);
+        await reached;
+
+        expect(await stillToPrint('b1')).toEqual([900]);
+    });
+});

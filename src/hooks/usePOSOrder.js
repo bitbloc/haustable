@@ -621,7 +621,10 @@ export function usePOSOrder() {
             return { bookingId, insertedItems: enrichedInserted };
         } catch (err) {
             console.error('Failed to submit items online, fallback to offline queue:', err);
-            
+            // The database may have the rows although the reply was lost. This terminal prints their slip
+            // now, so its safety check must not print them again before the queue is sent.
+            addLocallyPrintedIds(bookingId, [requestId]);
+
             const newOrderItems = items.map((item, i) => {
                 const finalOpts = [...(item.selected_options || [])];
                 if (item.item_note) {
