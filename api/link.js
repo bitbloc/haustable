@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import fs from 'fs'
 import path from 'path'
 import { LINK_CARDS } from './_link-cards.js'
+import { STORY_PHOTO_URL, BUILT_STORY_PHOTO } from './_link-photo.js'
 
 const supabaseUrl = 'https://lxfavbzmebqqsffgyyph.supabase.co'
 const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx4ZmF2YnptZWJxcXNmZmd5eXBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU0MjI5MTMsImV4cCI6MjA4MDk5ODkxM30.oMFT06OnUFzrmGjGpW12jizbxvwcwFeKV7r6HykrLfI'
@@ -84,7 +85,7 @@ const DEFAULT_SETTINGS = {
     link_set_category: "เซ็ต, Set",
     // Photo at the top of /link (shop front at dusk). Any public image URL; it is cut to 4:5 from the top
     // and the opening line sits on its lower part, so keep the sign in the top half.
-    link_story_image: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/checkins/scraped_1786427658411.jpg",
+    link_story_image: STORY_PHOTO_URL,
     // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
     // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
     // that link_spice_map rates 0.
@@ -115,10 +116,11 @@ const STORY = {
     zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '地道泰南菜，就在湄公河畔 · 距那伽广场车程 2 分钟' },
     lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ລົດຊາດປັກໃຕ້ແທ້ ຢູ່ແຄມຂອງນີ້ເອງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
 }
-// Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame)
-function storyPhoto(url) {
+// Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame).
+// `avif` = the light copies on our own address, only while they were made from this same photo
+export function storyPhoto(url, built = BUILT_STORY_PHOTO) {
     const at = w => `${optImg(url, w, 72)}&h=${Math.round(w * 5 / 4)}&fit=cover&a=top`
-    return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(max-width: 560px) 100vw, 560px' }
+    return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(max-width: 560px) 100vw, 560px', avif: built && built.source === url ? built.srcset : '' }
 }
 
 const MOODS = [
@@ -862,8 +864,10 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <meta name="twitter:image" content="${OG_IMAGE_URL}">
 
     <!-- Preconnect + LCP image preload (same srcset/sizes as the visible <img>, so it is never fetched twice) -->
-    <link rel="preconnect" href="https://wsrv.nl" crossorigin>
-    <link rel="preload" as="image" href="${lcpImage.href}" imagesrcset="${lcpImage.srcset}" imagesizes="${lcpImage.sizes}" fetchpriority="high">
+    <link rel="preconnect" href="https://wsrv.nl">
+    ${lcpImage.avif
+        ? `<link rel="preload" as="image" type="image/avif" imagesrcset="${lcpImage.avif}" imagesizes="${lcpImage.sizes}" fetchpriority="high">`
+        : `<link rel="preload" as="image" href="${lcpImage.href}" imagesrcset="${lcpImage.srcset}" imagesizes="${lcpImage.sizes}" fetchpriority="high">`}
     <meta name="rendered-at" content="${Date.now()}">
 
     <!-- Agentic Resource Discovery (ARD / WebMCP) for AI Agents -->
@@ -1522,7 +1526,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         ${showStory ? `<!-- Opening: shop front, then the shop's own line -->
         <section class="story" aria-labelledby="story-line">
-            <img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="1125" loading="eager" fetchpriority="high">
+            <picture>${storyImg.avif ? `<source type="image/avif" srcset="${storyImg.avif}" sizes="${storyImg.sizes}">` : ''}<img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="1125" loading="eager" fetchpriority="high"></picture>
             <div class="story-body">
                 <h2 class="story-line" id="story-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}</h2>
                 <p class="story-sub">${tt(...['th', 'en', 'zh', 'lo'].map(l => phrasesHtml(STORY[l].sub, '·', ' ')))}</p>
