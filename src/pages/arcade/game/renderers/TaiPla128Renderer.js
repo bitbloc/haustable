@@ -83,7 +83,7 @@ export class TaiPla128Renderer {
   getTheme(key) {
     if (!this.themes[key]) {
       const art = buildTaiPlaTheme(key);
-      const theme = { tint: art.tint, land: {} };
+      const theme = { tint: art.tint, skyTop: art.skyTop, land: {} };
       ['sky', 'ridgeFar', 'ridgeMid', 'river', 'cloudA', 'cloudB'].forEach((name) => {
         theme[name] = art[name].toCanvas(S);
       });
@@ -95,18 +95,35 @@ export class TaiPla128Renderer {
     return this.themes[key];
   }
 
-  drawBackground(ctx, width, height, groundY, distanceRun, frame, spicyTier, feverTimer) {
+  /**
+   * `height` is where the scene ends below the world's own y = 0. On a tall phone the scene also
+   * starts `above` pixels higher; that part is only more sky.
+   */
+  drawBackground(ctx, width, height, groundY, distanceRun, frame, spicyTier, feverTimer, above = 0) {
     const key = feverTimer > 0 ? 'fever' : Math.min(4, Math.max(1, spicyTier || 1));
     const t = this.getTheme(key);
     const isNight = key === 4;
     const riverY = groundY - RIVER_H;
 
     // 1. Sky with its sun or moon
+    if (above > 0) {
+      ctx.fillStyle = t.skyTop;
+      ctx.fillRect(0, -above, width, above);
+      if (isNight) {
+        ctx.fillStyle = '#C9D4EE';
+        for (let i = 0; i < above / 12; i++) {
+          ctx.fillRect(snap((i * 137 + 40) % width), -snap((i * 61 + 14) % above), S, S);
+        }
+      }
+    }
     ctx.drawImage(t.sky, 0, 0);
 
     // 2. Clouds drifting slower than everything else
     const span = width + 240;
-    [[t.cloudA, 0, 70], [t.cloudB, 320, 150], [t.cloudB, 560, 40]].forEach(([img, lead, y]) => {
+    const clouds = [[t.cloudA, 0, 70], [t.cloudB, 320, 150], [t.cloudB, 560, 40]];
+    if (above > 80) clouds.push([t.cloudA, 430, -62], [t.cloudB, 130, -26]);
+    if (above > 200) clouds.push([t.cloudB, 250, -150]);
+    clouds.forEach(([img, lead, y]) => {
       const x = width + 60 - ((distanceRun * 0.1 + lead) % span);
       ctx.drawImage(img, snap(x), y);
     });
@@ -225,9 +242,9 @@ export class TaiPla128Renderer {
     ctx.restore();
   }
 
-  drawEnemy(ctx, mon, frame, groundY) {
+  drawEnemy(ctx, mon, frame, groundY, above = 0) {
     if (mon.type === 'naga_thunder') {
-      this.drawNagaThunder(ctx, mon, frame, groundY);
+      this.drawNagaThunder(ctx, mon, frame, groundY, above);
       return;
     }
 
@@ -267,22 +284,22 @@ export class TaiPla128Renderer {
     }
   }
 
-  drawNagaThunder(ctx, mon, frame, groundY) {
+  drawNagaThunder(ctx, mon, frame, groundY, above) {
     const tx = snap(mon.x);
     if (mon.isTelegraph) {
       // Warning column blinks before the strike lands
       const on = Math.floor(frame / 4) % 2 === 0;
       ctx.fillStyle = on ? 'rgba(226, 75, 59, 0.38)' : 'rgba(226, 75, 59, 0.18)';
-      ctx.fillRect(tx - 14, 0, 28, groundY);
+      ctx.fillRect(tx - 14, -above, 28, groundY + above);
       ctx.fillStyle = '#E24B3B';
-      ctx.fillRect(tx - 14, 0, S, groundY);
-      ctx.fillRect(tx + 12, 0, S, groundY);
+      ctx.fillRect(tx - 14, -above, S, groundY + above);
+      ctx.fillRect(tx + 12, -above, S, groundY + above);
       const icon = this.sprites.warning;
       ctx.drawImage(icon, tx - icon.width / 2, groundY - 70 - (on ? S : 0));
     } else {
       const bolt = this.sprites.bolt;
       const jitter = Math.floor(frame / 2) % 2 === 0 ? 0 : S;
-      for (let y = groundY - bolt.height; y > -bolt.height; y -= bolt.height) {
+      for (let y = groundY - bolt.height; y > -bolt.height - above; y -= bolt.height) {
         ctx.drawImage(bolt, tx - bolt.width / 2 + jitter, y);
       }
       const spark = this.sprites.sparkle;

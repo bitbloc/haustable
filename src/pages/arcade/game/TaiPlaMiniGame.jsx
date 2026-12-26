@@ -1,16 +1,27 @@
-/* Hallmark · component: TaiPlaMiniGame · genre: modern-minimal · theme: Atelier (128-Bit Pixel Neo-Arcade)
- * pre-emit critique: P5 H5 E5 S5 R5 V5
- * contrast: pass (APCA / WCAG compliant)
+/**
+ * TaiPlaMiniGame.jsx
+ * Tai-Pla Run: jump along the Mekong promenade, collect the three ingredients, dodge the rest.
+ * Screens around the game come from ui/ArcadeScreens; art comes from TaiPla128Renderer.
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { taiPlaRenderer } from './renderers/TaiPla128Renderer';
-import { pixelSound, getArcadeRank, syncMonthlyArcadeStorage } from './utils/pixelSoundEngine';
-import { toggleBrowserFullscreen, isBrowserFullscreen, onFullscreenChange, exitBrowserFullscreen } from './utils/arcadeFullscreenHelper';
+import { pixelSound } from './utils/pixelSoundEngine';
+import { taiPlaMusic, BGM_TRACKS } from './utils/taiPlaMusic';
+import { STEP_MS, takeSteps } from './utils/stageFit';
+import { useStage } from './ui/useStage';
+import { useArcadeRun } from './ui/useArcadeRun';
+import { ArcadeButton, ArcadeOverlay, ArcadeShell, PixelSprite } from './ui/ArcadeScreens';
 
-function PixelCharAvatar({ charId, size = 36, animate = false, animated = false }) {
+const WORLD_W = 480;
+const WORLD_H = 700;
+const GROUND_Y = 550;
+const HERO_X = 75;
+const STEP_S = STEP_MS / 1000;
+const CRASH_S = 0.55; // the hit plays out before the result shows
+
+function PixelCharAvatar({ charId, size = 48, animate = false }) {
   const ref = useRef(null);
-  const shouldAnimate = animate || animated;
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
@@ -23,10 +34,10 @@ function PixelCharAvatar({ charId, size = 36, animate = false, animated = false 
       ctx.clearRect(0, 0, 48, 48);
       const sheet = taiPlaRenderer.sprites[charId] || taiPlaRenderer.sprites.tai_pla;
       if (sheet) {
-        const frameIdx = shouldAnimate ? Math.floor((tick / 8) % 4) : 0;
+        const frameIdx = animate ? Math.floor((tick / 8) % 4) : 0;
         ctx.drawImage(sheet, frameIdx * 48, 0, 48, 48, 0, 0, 48, 48);
       }
-      if (shouldAnimate) {
+      if (animate) {
         tick++;
         animId = requestAnimationFrame(draw);
       }
@@ -35,7 +46,7 @@ function PixelCharAvatar({ charId, size = 36, animate = false, animated = false 
     return () => {
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [charId, shouldAnimate]);
+  }, [charId, animate]);
 
   return (
     <canvas
@@ -52,12 +63,7 @@ const CHARACTERS = {
   tai_pla: {
     id: 'tai_pla',
     shortName: 'ไตปลามอน',
-    shortTrait: 'กระโดด 2 ชั้น',
-    name: 'น้องไตปลามอน (Tai-Plamon)',
-    title: 'WATER / SPICE CREATURE',
-    trait: 'DOUBLE JUMP (วารีกระโดด 2 จังหวะ)',
-    badgeColor: 'bg-sky-50 text-sky-900 border-sky-300',
-    color: '#0284c7',
+    trait: 'กระโดดได้ 2 ชั้น',
     maxJumps: 2,
     godModeBonus: 0,
     magnetRadius: 65,
@@ -67,12 +73,7 @@ const CHARACTERS = {
   som_satow: {
     id: 'som_satow',
     shortName: 'ส้มสะตอ',
-    shortTrait: 'ร่างทองนานขึ้น',
-    name: 'พี่ส้มสะตอกง (Satow-Beast)',
-    title: 'FIRE / FLORA BEAST',
-    trait: 'SOLAR GOD MODE (ร่างสะตอเพลิง 3.5 วิ)',
-    badgeColor: 'bg-amber-50 text-amber-900 border-amber-300',
-    color: '#ea580c',
+    trait: 'กินสะตอแล้วร่างทองอยู่นานขึ้น',
     maxJumps: 1,
     godModeBonus: 1.0,
     magnetRadius: 65,
@@ -81,12 +82,7 @@ const CHARACTERS = {
   khao_lam: {
     id: 'khao_lam',
     shortName: 'ข้าวหลาม',
-    shortTrait: 'ดูดของระยะไกล',
-    name: 'เจ้าตูบข้าวหลาม (Bamboopup)',
-    title: 'GRASS / EARTH PUPPY',
-    trait: 'SUPER MAGNET (กระพรวนดูดอาหารระยะไกล)',
-    badgeColor: 'bg-stone-50 text-stone-900 border-stone-300',
-    color: '#78716c',
+    trait: 'ดูดวัตถุดิบจากระยะไกล',
     maxJumps: 1,
     godModeBonus: 0,
     magnetRadius: 105,
@@ -95,12 +91,7 @@ const CHARACTERS = {
   barista_cat: {
     id: 'barista_cat',
     shortName: 'บาริสต้า',
-    shortTrait: 'กระโดดสูง 2 ชั้น',
-    name: 'บาริสต้าเหมียว (Barista Cat)',
-    title: 'COFFEE / WIND FELINE',
-    trait: 'STEAM LAUNCH (สปริงฟองนมดีดตัวสูง)',
-    badgeColor: 'bg-amber-50 text-amber-900 border-amber-300',
-    color: '#b45309',
+    trait: 'กระโดดสูง 2 ชั้น',
     maxJumps: 2,
     godModeBonus: 0.5,
     magnetRadius: 80,
@@ -110,12 +101,7 @@ const CHARACTERS = {
   baby_naga: {
     id: 'baby_naga',
     shortName: 'นาคาน้อย',
-    shortTrait: 'กระโดด 3 ชั้น',
-    name: 'พญานาคาน้อย (Baby Nakkhi)',
-    title: 'SPIRIT / WATER SERPENT',
-    trait: 'TRIPLE JUMP (ร่อนเหิน 3 จังหวะ)',
-    badgeColor: 'bg-emerald-50 text-emerald-900 border-emerald-300',
-    color: '#059669',
+    trait: 'กระโดดได้ 3 ชั้น',
     maxJumps: 3,
     godModeBonus: 1.0,
     magnetRadius: 95,
@@ -124,119 +110,47 @@ const CHARACTERS = {
   }
 };
 
-const BGM_TRACKS = [
-  { id: 'swing_jazz', name: 'SWING JAZZ', title: 'สวิงแจ๊สริมโขง (Mekong Swing)', bpm: 122 },
-  { id: 'indie_rock', name: 'INDIE ROCK', title: 'ร็อกอินดี้ในบ้าน (Haus Rock)', bpm: 132 },
-  { id: 'mekong_funk', name: 'SURF FUNK', title: 'ฟังก์หมอลำริมโขง (Surf Funk)', bpm: 112 },
-  { id: 'sunset_lofi', name: 'SUNSET LO-FI', title: 'พระอาทิตย์อัสดง (Sunset Chords)', bpm: 86 }
-];
+// Vibration that matches each sound, on phones that support it
+const triggerHaptic = (type) => {
+  if (typeof navigator === 'undefined' || !navigator.vibrate) return;
+  try {
+    if (type === 'jump') navigator.vibrate(10);
+    else if (type === 'double_jump') navigator.vibrate([10, 10]);
+    else if (type === 'collect') navigator.vibrate(15);
+    else if (type === 'pot_complete') navigator.vibrate([25, 35, 25]);
+    else if (type === 'god_mode') navigator.vibrate([30, 40, 50]);
+    else if (type === 'fever_start') navigator.vibrate([35, 45, 55]);
+    else if (type === 'smash') navigator.vibrate([20, 30]);
+    else if (type === 'hit') navigator.vibrate([40, 50, 40]);
+    else if (type === 'spring') navigator.vibrate([15, 25]);
+    else if (type === 'thunder') navigator.vibrate([30, 20, 40]);
+    else if (type === 'mortar_smash') navigator.vibrate([50, 40, 60]);
+    else if (type === 'tier_up') navigator.vibrate([20, 30, 40]);
+  } catch (e) {}
+};
 
-export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, onCoinEarned, isDedicated = false, onBackToHub = null }) {
-  const [selectedCharId, setSelectedCharId] = useState('tai_pla');
-  const [gameState, setGameState] = useState('idle'); // 'idle' | 'playing' | 'gameover'
-  const [score, setScore] = useState(0);
-  const [highScore, setHighScore] = useState(() => {
-    syncMonthlyArcadeStorage();
-    return parseInt(localStorage.getItem('tai_pla_high_score') || '0', 10);
-  });
-  const [potIngredients, setPotIngredients] = useState({ fish: 0, satow: 0, bamboo: 0 });
-  const [completedPots, setCompletedPots] = useState(0);
-  const [earnedXhaus, setEarnedXhaus] = useState(0);
-  const [godModeRemaining, setGodModeRemaining] = useState(0);
-  const [happiness, setHappiness] = useState(0); // 0 to 100%
-  const [isFeverActive, setIsFeverActive] = useState(false);
-  const [feverRemaining, setFeverRemaining] = useState(0);
-  const [currentSpicyTier, setCurrentSpicyTier] = useState(1); // 1: เผ็ดอนุบาล, 2: เผ็ดปากเปิด, 3: เผ็ดหูดับตับไหม้, 4: เผ็ดนรกแตก
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [currentBgmTrack, setCurrentBgmTrack] = useState('swing_jazz');
-  const [isBgmPlaying, setIsBgmPlaying] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(isBrowserFullscreen());
-  const [canRestart, setCanRestart] = useState(true);
-  const [isClaiming, setIsClaiming] = useState(false);
-  const [isMobileView, setIsMobileView] = useState(() => {
-    return typeof window !== 'undefined' ? window.innerWidth < 640 : false;
-  });
+function sfx(type) {
+  if (!pixelSound.isSoundEnabled()) return;
+  // Off the tap itself, so a jump never waits for audio
+  setTimeout(() => {
+    pixelSound.play(type);
+    triggerHaptic(type);
+  }, 0);
+}
 
-  useEffect(() => {
-    const unsub = onFullscreenChange((active) => {
-      setIsNativeFullscreen(active);
-    });
-    return () => unsub();
-  }, []);
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobileView(window.innerWidth < 640);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  // Size the play area to the largest 480:700 box that fits, so the canvas is never stretched or cropped
-  const arenaRef = useRef(null);
-  const [arenaSize, setArenaSize] = useState(null);
-  useEffect(() => {
-    const el = arenaRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const fit = () => {
-      const availW = el.clientWidth - 16;
-      const availH = el.clientHeight - 12;
-      if (availW <= 0 || availH <= 0) return;
-      const scale = Math.min(availW / 480, availH / 700, 1.3);
-      setArenaSize({ width: Math.floor(480 * scale), height: Math.floor(700 * scale) });
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [gameState]);
-
-  // Vertical Portrait Ground Plane (Height 700, ground at 550)
-  const defaultGroundY = 550;
-
-  const canvasRef = useRef(null);
-  const canvasBoxRef = useRef(null);
-  const lastTapTimeRef = useRef(0);
-  const animationFrameRef = useRef(null);
-  const audioCtxRef = useRef(null);
-  const bgmIntervalRef = useRef(null);
-  const bgmGainRef = useRef(null);
-
-  const activeChar = CHARACTERS[selectedCharId] || CHARACTERS.tai_pla;
-
-  // Mobile Tactile Haptic Trigger
-  const triggerHaptic = (type) => {
-    if (typeof navigator === 'undefined' || !navigator.vibrate) return;
-    try {
-      if (type === 'jump') navigator.vibrate(10);
-      else if (type === 'double_jump') navigator.vibrate([10, 10]);
-      else if (type === 'collect') navigator.vibrate(15);
-      else if (type === 'pot_complete') navigator.vibrate([25, 35, 25]);
-      else if (type === 'god_mode') navigator.vibrate([30, 40, 50]);
-      else if (type === 'fever_start') navigator.vibrate([35, 45, 55]);
-      else if (type === 'smash') navigator.vibrate([20, 30]);
-      else if (type === 'hit') navigator.vibrate([40, 50, 40]);
-      else if (type === 'spring') navigator.vibrate([15, 25]);
-      else if (type === 'thunder') navigator.vibrate([30, 20, 40]);
-      else if (type === 'mortar_smash') navigator.vibrate([50, 40, 60]);
-      else if (type === 'tier_up') navigator.vibrate([20, 30, 40]);
-    } catch (e) {}
-  };
-
-  // Smooth Game Physics & Engine References
-  const gameRef = useRef({
-    charId: 'tai_pla',
-    catX: 75,
-    catY: defaultGroundY,
+function createWorld(char, from = {}) {
+  return {
+    charId: char.id,
+    catX: HERO_X,
+    catY: GROUND_Y,
     catVy: 0,
     isGrounded: true,
     jumpCount: 0,
-    maxJumps: 2,
+    maxJumps: char.maxJumps,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
     godModeTimer: 0,
-    godModeDuration: 2.5,
+    godModeDuration: 2.5 + char.godModeBonus,
     feverTimer: 0,
     happiness: 0,
     score: 0,
@@ -248,478 +162,63 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
     elements: [],
     particles: [],
     floatingTexts: [],
+    clock: 0, // game time in ms; stands still while paused
     lastSpawn: 0,
-    groundY: defaultGroundY,
+    lastUiSync: 0,
+    groundY: GROUND_Y,
     speed: 4.8,
     frame: 0,
     scaleX: 1.0,
     scaleY: 1.0,
-    magnetRadius: 65,
+    magnetRadius: char.magnetRadius,
     spicyTier: 1,
-    lastUiSync: 0,
     hitShakeTimer: 0,
-    tierAnnounceTimer: 0,
-    tierAnnounceTitle: '',
-    tierAnnounceSubtitle: ''
-  });
-
-  useEffect(() => {
-    if (gameState !== 'idle') return;
-    const gy = 550;
-    gameRef.current.groundY = gy;
-    gameRef.current.catY = gy;
-    gameRef.current.catX = 75;
-
-    // Render live animated Pop-Pixel preview on canvas while idle
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    let previewAnim = null;
-    let pFrame = 0;
-
-    const renderIdlePreview = () => {
-      pFrame++;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      taiPlaRenderer.drawBackground(ctx, canvas.width, canvas.height, gy, pFrame * 1.4, pFrame, 1, 0);
-      taiPlaRenderer.drawCharacter(ctx, selectedCharId, 75, gy, pFrame, true, 0, 0, 1.0, 1.0, gy);
-      previewAnim = requestAnimationFrame(renderIdlePreview);
-    };
-    previewAnim = requestAnimationFrame(renderIdlePreview);
-
-    return () => {
-      if (previewAnim) cancelAnimationFrame(previewAnim);
-    };
-  }, [gameState, selectedCharId]);
-
-  // 8-Bit / 16-Bit Pop-Pixel Chiptune Synthesizer (Deferred off critical touch path for zero input lag)
-  const playRetroSound = (type) => {
-    if (!soundEnabled) return;
-    setTimeout(() => {
-      pixelSound.setMuted(false);
-      pixelSound.play(type);
-      triggerHaptic(type);
-    }, 0);
+    crashTimer: 0,
+    view: 0, // where the world's y = 0 sits on the stage
+    ...from
   };
+}
 
-  // =========================================================================
-  // 🎶 MULTI-GENRE WEB AUDIO BGM SYNTHESIZER (SWING JAZZ / ROCK / FUNK / LO-FI)
-  // =========================================================================
-  const stopBgm = () => {
-    if (bgmIntervalRef.current) {
-      clearInterval(bgmIntervalRef.current);
-      bgmIntervalRef.current = null;
-    }
-    if (bgmGainRef.current) {
-      try {
-        bgmGainRef.current.gain.linearRampToValueAtTime(0.0001, (audioCtxRef.current?.currentTime || 0) + 0.12);
-      } catch (e) {}
-    }
-    setIsBgmPlaying(false);
-  };
+const EMPTY_POT = { fish: 0, satow: 0, bamboo: 0 };
+const POT_ITEMS = ['fish', 'satow', 'bamboo'];
+const HOW_TO = [
+  { text: 'แตะจอเพื่อกระโดด', art: 'hero' },
+  { text: 'เก็บครบ 3 อย่าง ได้แต้มเพิ่ม', art: 'pot' },
+  { text: 'ชนแล้วจบเกม', art: 'danger' }
+];
 
-  const startBgm = (trackId = currentBgmTrack) => {
-    stopBgm();
-    if (!soundEnabled) return;
-    try {
-      const sharedCtx = pixelSound.getContext();
-      if (!sharedCtx) return;
-      audioCtxRef.current = sharedCtx;
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') ctx.resume();
+function HowToArt({ kind, charId }) {
+  const s = taiPlaRenderer.sprites;
+  if (kind === 'hero') return <PixelSprite image={s[charId]} crop={[4 * 48, 0, 48, 48]} className="-my-2" />;
+  if (kind === 'pot') return POT_ITEMS.map((id) => <PixelSprite key={id} image={s[id]} />);
+  return (
+    <>
+      <PixelSprite image={s.hop_chili} crop={[0, 0, 36, 38]} />
+      <PixelSprite image={s.hawk} crop={[0, 0, 38, 38]} />
+    </>
+  );
+}
 
-      const track = BGM_TRACKS.find(t => t.id === trackId) || BGM_TRACKS[0];
-      const effectiveBpm = isFeverActive ? track.bpm * 1.2 : track.bpm;
-      const stepTimeMs = (60000 / effectiveBpm) / 4; // 16th note in ms
-      let step = 0;
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-      // Master BGM gain with warm low-pass filter so BGM sits smoothly under SFX
-      const bgmFilter = ctx.createBiquadFilter();
-      bgmFilter.type = 'lowpass';
-      bgmFilter.frequency.setValueAtTime(3200, ctx.currentTime);
+export default function TaiPlaMiniGame({ onClaimScore, onBackToHub, stats, locked = false, musicOff = false }) {
+  const [charId, setCharId] = useState('tai_pla');
+  const [trackId, setTrackId] = useState(BGM_TRACKS[0].id);
+  const [pot, setPot] = useState(EMPTY_POT);
+  const [isFever, setIsFever] = useState(false);
 
-      const bgmGain = ctx.createGain();
-      bgmGain.gain.setValueAtTime(0.18, ctx.currentTime);
-      bgmFilter.connect(bgmGain);
-      bgmGain.connect(ctx.destination);
-      bgmGainRef.current = bgmGain;
+  const { shellRef, stage } = useStage(WORLD_W, WORLD_H);
+  const canvasRef = useRef(null);
+  const sheetRef = useRef(0);
+  const lastTapRef = useRef(0);
+  const gameRef = useRef(null);
+  if (gameRef.current === null) gameRef.current = createWorld(CHARACTERS.tai_pla);
 
-      // Pre-generate crisp percussion noise buffer for hi-hats & snares
-      const noiseLen = Math.floor(ctx.sampleRate * 0.12);
-      const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
-      const noiseData = noiseBuf.getChannelData(0);
-      for (let i = 0; i < noiseLen; i++) {
-        noiseData[i] = Math.random() * 2 - 1;
-      }
-
-      const playDrumNoise = (now, freq, dur, vol, type = 'highpass') => {
-        const src = ctx.createBufferSource();
-        src.buffer = noiseBuf;
-        const flt = ctx.createBiquadFilter();
-        flt.type = type;
-        flt.frequency.setValueAtTime(freq, now);
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(vol, now);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-        src.connect(flt);
-        flt.connect(g);
-        g.connect(bgmFilter);
-        src.start(now);
-        src.stop(now + dur + 0.01);
-      };
-
-      const playKick = (now, startFreq = 135, vol = 0.16) => {
-        const kick = ctx.createOscillator();
-        const kg = ctx.createGain();
-        kick.type = 'sine';
-        kick.frequency.setValueAtTime(startFreq, now);
-        kick.frequency.exponentialRampToValueAtTime(36, now + 0.09);
-        kg.gain.setValueAtTime(vol, now);
-        kg.gain.exponentialRampToValueAtTime(0.0001, now + 0.10);
-        kick.connect(kg);
-        kg.connect(bgmFilter);
-        kick.start(now);
-        kick.stop(now + 0.11);
-      };
-
-      // Warm overdrive distortion curve for Indie Rock
-      let distortionCurve = null;
-      if (track.id === 'indie_rock') {
-        const n = 256;
-        const curve = new Float32Array(n);
-        const deg = Math.PI / 180;
-        const k = 32;
-        for (let i = 0; i < n; i++) {
-          const x = (i * 2) / n - 1;
-          curve[i] = ((3 + k) * x * 20 * deg) / (Math.PI + k * Math.abs(x));
-        }
-        distortionCurve = curve;
-      }
-
-      const scheduleStep = () => {
-        if (!audioCtxRef.current || !soundEnabled) return;
-        const now = ctx.currentTime;
-        const s = step % 16;
-        const bar = Math.floor(step / 16) % 8;
-
-        // 1. Crisp Chiptune Drum & Rhythm Percussion
-        if (track.id === 'swing_jazz') {
-          // Swung Jazz Ride / Hi-Hat on 0, 4, 7, 8, 12, 15
-          if (s === 0 || s === 4 || s === 7 || s === 8 || s === 12 || s === 15) {
-            playDrumNoise(now, s === 7 || s === 15 ? 6800 : 8200, 0.045, s === 7 || s === 15 ? 0.035 : 0.06, 'highpass');
-          }
-          if (s === 0 || s === 8) playKick(now, 115, 0.13);
-          if (s === 4 || s === 12) playDrumNoise(now, 1800, 0.07, 0.05, 'bandpass');
-        } else if (track.id === 'indie_rock') {
-          if (s === 0 || s === 8 || s === 10) playKick(now, 145, 0.18);
-          if (s === 4 || s === 12) {
-            playDrumNoise(now, 1400, 0.10, 0.11, 'bandpass');
-            playKick(now, 190, 0.09);
-          }
-          if (s % 2 === 0) playDrumNoise(now, 7500, 0.035, 0.04, 'highpass');
-        } else if (track.id === 'mekong_funk') {
-          if (s === 0 || s === 6 || s === 10) playKick(now, 135, 0.17);
-          if (s === 4 || s === 12) playDrumNoise(now, 1650, 0.085, 0.10, 'bandpass');
-          if (s % 2 === 0) playDrumNoise(now, 8000, 0.03, s % 4 === 2 ? 0.055 : 0.03, 'highpass');
-        } else if (track.id === 'sunset_lofi') {
-          if (s === 0 || s === 10) playKick(now, 110, 0.14);
-          if (s === 4 || s === 12) playDrumNoise(now, 1200, 0.08, 0.06, 'bandpass');
-          if (s % 4 === 2) playDrumNoise(now, 6000, 0.04, 0.03, 'highpass');
-        }
-
-        // 2. Bass, Chords & Catchy Chiptune Lead Melodies
-        if (track.id === 'swing_jazz') {
-          // Walking Upright Bass on quarter beats (0, 4, 8, 12)
-          if (s % 4 === 0) {
-            const jazzWalking = [
-              [73.42, 98.00, 110.00, 123.47],
-              [98.00, 123.47, 130.81, 146.83],
-              [130.81, 164.81, 146.83, 123.47],
-              [110.00, 138.59, 146.83, 164.81],
-              [92.50, 110.00, 130.81, 146.83],
-              [123.47, 155.56, 174.61, 196.00],
-              [82.41, 123.47, 146.83, 164.81],
-              [69.30, 103.83, 123.47, 138.59]
-            ];
-            const quarter = Math.floor(s / 4);
-            const freq = jazzWalking[bar][quarter];
-            const bass = ctx.createOscillator();
-            const bg = ctx.createGain();
-            bass.type = 'triangle';
-            bass.frequency.setValueAtTime(freq, now);
-            bg.gain.setValueAtTime(0.15, now);
-            bg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-            bass.connect(bg);
-            bg.connect(bgmFilter);
-            bass.start(now);
-            bass.stop(now + 0.25);
-          }
-
-          // Comping piano chords on syncopated off-beats (2, 7, 11)
-          if (s === 2 || s === 7 || s === 11) {
-            const jazzChords = [
-              [293.66, 349.23, 440.00, 523.25],
-              [246.94, 329.63, 349.23, 440.00],
-              [261.63, 329.63, 392.00, 493.88],
-              [220.00, 277.18, 349.23, 415.30],
-              [349.23, 440.00, 523.25, 659.25],
-              [311.13, 392.00, 493.88, 622.25],
-              [329.63, 392.00, 493.88, 587.33],
-              [277.18, 349.23, 415.30, 493.88]
-            ];
-            jazzChords[bar].forEach((f, idx) => {
-              const pOsc = ctx.createOscillator();
-              const pGain = ctx.createGain();
-              pOsc.type = 'triangle';
-              pOsc.frequency.setValueAtTime(f, now + idx * 0.01);
-              pGain.gain.setValueAtTime(0.055, now + idx * 0.01);
-              pGain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.01 + 0.24);
-              pOsc.connect(pGain);
-              pGain.connect(bgmFilter);
-              pOsc.start(now + idx * 0.01);
-              pOsc.stop(now + idx * 0.01 + 0.25);
-            });
-          }
-
-          // Playful Jazz Vibraphone / Chiptune Lead Hook
-          if (s === 0 || s === 3 || s === 6 || s === 10 || s === 14) {
-            const jazzLead = [
-              [587.33, 659.25, 783.99, 880.00, 659.25],
-              [587.33, 493.88, 587.33, 659.25, 783.99],
-              [523.25, 587.33, 659.25, 783.99, 987.77],
-              [880.00, 783.99, 698.46, 659.25, 554.37],
-              [659.25, 783.99, 880.00, 1046.50, 880.00],
-              [783.99, 698.46, 622.25, 587.33, 493.88],
-              [659.25, 587.33, 493.88, 587.33, 659.25],
-              [554.37, 659.25, 783.99, 659.25, 587.33]
-            ];
-            const noteIdx = [0, 3, 6, 10, 14].indexOf(s);
-            const lFreq = jazzLead[bar][noteIdx];
-            if (lFreq) {
-              const lOsc = ctx.createOscillator();
-              const lGain = ctx.createGain();
-              lOsc.type = 'sine';
-              lOsc.frequency.setValueAtTime(lFreq, now);
-              lGain.gain.setValueAtTime(0.075, now);
-              lGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-              lOsc.connect(lGain);
-              lGain.connect(bgmFilter);
-              lOsc.start(now);
-              lOsc.stop(now + 0.23);
-            }
-          }
-        } else if (track.id === 'indie_rock') {
-          if (s % 2 === 0) {
-            const rockRoots = [110.00, 87.31, 130.81, 98.00, 73.42, 82.41, 92.50, 82.41];
-            const bass = ctx.createOscillator();
-            const bg = ctx.createGain();
-            bass.type = 'sawtooth';
-            bass.frequency.setValueAtTime(rockRoots[bar], now);
-            bg.gain.setValueAtTime(0.10, now);
-            bg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-            bass.connect(bg);
-            bg.connect(bgmFilter);
-            bass.start(now);
-            bass.stop(now + 0.14);
-          }
-
-          if (s === 0 || s === 3 || s === 6 || s === 8 || s === 11 || s === 14) {
-            const guitarMelody = [
-              [440.00, 523.25, 659.25, 523.25, 440.00, 392.00],
-              [349.23, 440.00, 523.25, 440.00, 349.23, 329.63],
-              [523.25, 659.25, 783.99, 659.25, 523.25, 440.00],
-              [392.00, 493.88, 587.33, 493.88, 392.00, 349.23],
-              [587.33, 659.25, 783.99, 880.00, 783.99, 659.25],
-              [659.25, 783.99, 880.00, 987.77, 880.00, 783.99],
-              [739.99, 880.00, 987.77, 1108.73, 987.77, 880.00],
-              [659.25, 783.99, 880.00, 783.99, 659.25, 587.33]
-            ];
-            const noteIdx = [0, 3, 6, 8, 11, 14].indexOf(s);
-            const freq = guitarMelody[bar][noteIdx];
-            const gOsc = ctx.createOscillator();
-            const gGain = ctx.createGain();
-            gOsc.type = 'square';
-            gOsc.frequency.setValueAtTime(freq, now);
-
-            if (distortionCurve) {
-              const shaper = ctx.createWaveShaper();
-              shaper.curve = distortionCurve;
-              gOsc.connect(shaper);
-              shaper.connect(gGain);
-            } else {
-              gOsc.connect(gGain);
-            }
-
-            gGain.gain.setValueAtTime(0.065, now);
-            gGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-            gGain.connect(bgmFilter);
-            gOsc.start(now);
-            gOsc.stop(now + 0.20);
-          }
-        } else if (track.id === 'mekong_funk') {
-          // Funky Slap Bassline
-          if (s === 0 || s === 3 || s === 8 || s === 10 || s === 14) {
-            const funkBass = [82.41, 110.00, 98.00, 123.47, 110.00, 146.83, 98.00, 123.47];
-            const bOsc = ctx.createOscillator();
-            const bGain = ctx.createGain();
-            bOsc.type = 'triangle';
-            bOsc.frequency.setValueAtTime(funkBass[bar] * (s === 3 || s === 14 ? 2 : 1), now);
-            bGain.gain.setValueAtTime(0.14, now);
-            bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-            bOsc.connect(bGain);
-            bGain.connect(bgmFilter);
-            bOsc.start(now);
-            bOsc.stop(now + 0.15);
-          }
-          // Isan Phin / Surf Pentatonic Lead Riffs
-          if (s === 0 || s === 2 || s === 6 || s === 9 || s === 12 || s === 14) {
-            const funkScale = bar < 4
-              ? [329.63, 392.00, 440.00, 523.25, 587.33, 659.25]
-              : [440.00, 493.88, 587.33, 659.25, 783.99, 880.00];
-            const fNote = funkScale[(s + bar * 2) % funkScale.length];
-            const fOsc = ctx.createOscillator();
-            const fg = ctx.createGain();
-            fOsc.type = 'square';
-            fOsc.frequency.setValueAtTime(fNote, now);
-            fg.gain.setValueAtTime(0.06, now);
-            fg.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-            fOsc.connect(fg);
-            fg.connect(bgmFilter);
-            fOsc.start(now);
-            fOsc.stop(now + 0.16);
-          }
-        } else if (track.id === 'sunset_lofi') {
-          // Warm Rhodes Lo-Fi Chords + Gentle Bell Top Melody
-          if (s === 0 || s === 8) {
-            const lofiChords = [
-              [174.61, 261.63, 329.63, 392.00, 440.00],
-              [164.81, 246.94, 293.66, 349.23, 392.00],
-              [146.83, 293.66, 349.23, 440.00, 523.25],
-              [130.81, 261.63, 329.63, 392.00, 493.88],
-              [116.54, 233.08, 293.66, 349.23, 440.00],
-              [110.00, 220.00, 261.63, 329.63, 392.00],
-              [98.00, 196.00, 293.66, 349.23, 440.00],
-              [130.81, 261.63, 349.23, 392.00, 523.25]
-            ];
-            const notes = lofiChords[bar];
-            notes.forEach((f, idx) => {
-              const lOsc = ctx.createOscillator();
-              const lg = ctx.createGain();
-              lOsc.type = idx === 0 ? 'triangle' : 'sine';
-              lOsc.frequency.setValueAtTime(f, now + idx * 0.025);
-              lg.gain.setValueAtTime(idx === 0 ? 0.11 : 0.065, now + idx * 0.025);
-              lg.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.025 + 0.65);
-              lOsc.connect(lg);
-              lg.connect(bgmFilter);
-              lOsc.start(now + idx * 0.025);
-              lOsc.stop(now + idx * 0.025 + 0.70);
-            });
-          }
-          if (s === 4 || s === 11 || s === 14) {
-            const bellNotes = [523.25, 659.25, 783.99, 880.00, 1046.50, 783.99, 659.25, 587.33];
-            const bf = bellNotes[(bar + s) % bellNotes.length];
-            const bOsc = ctx.createOscillator();
-            const bg = ctx.createGain();
-            bOsc.type = 'sine';
-            bOsc.frequency.setValueAtTime(bf, now);
-            bg.gain.setValueAtTime(0.055, now);
-            bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
-            bOsc.connect(bg);
-            bg.connect(bgmFilter);
-            bOsc.start(now);
-            bOsc.stop(now + 0.38);
-          }
-        }
-
-        step++;
-      };
-
-      bgmIntervalRef.current = setInterval(scheduleStep, stepTimeMs);
-      setIsBgmPlaying(true);
-    } catch (e) {
-      console.error('Failed to start in-game BGM:', e);
-    }
-  };
-
-  const cycleBgmTrack = () => {
-    const currIdx = BGM_TRACKS.findIndex(t => t.id === currentBgmTrack);
-    const nextTrack = BGM_TRACKS[(currIdx + 1) % BGM_TRACKS.length];
-    setCurrentBgmTrack(nextTrack.id);
-    playRetroSound('ui_click');
-    if (gameState === 'playing' && soundEnabled) {
-      startBgm(nextTrack.id);
-    }
-  };
-
-  const startGame = () => {
-    const char = CHARACTERS[selectedCharId] || CHARACTERS.tai_pla;
-    setGameState('playing');
-    setScore(0);
-    setPotIngredients({ fish: 0, satow: 0, bamboo: 0 });
-    setCompletedPots(0);
-    setEarnedXhaus(0);
-    setGodModeRemaining(0);
-    setHappiness(0);
-    setIsFeverActive(false);
-    setFeverRemaining(0);
-    setCurrentSpicyTier(1);
-    setCanRestart(true);
-    setIsClaiming(false);
-
-    const startGroundY = 550;
-    gameRef.current = {
-      charId: char.id,
-      catX: 75,
-      catY: startGroundY,
-      catVy: 0,
-      isGrounded: true,
-      jumpCount: 0,
-      maxJumps: char.maxJumps,
-      coyoteTimer: 0,
-      jumpBufferTimer: 0,
-      godModeTimer: 0,
-      godModeDuration: 2.5 + (char.godModeBonus || 0),
-      feverTimer: 0,
-      happiness: 0,
-      score: 0,
-      distanceRun: 0,
-      lastDistanceScore: 0,
-      potIngredients: { fish: 0, satow: 0, bamboo: 0 },
-      items: [],
-      monsters: [],
-      elements: [],
-      particles: [],
-      floatingTexts: [],
-      lastSpawn: Date.now(),
-      groundY: startGroundY,
-      speed: 4.8,
-      frame: 0,
-      scaleX: 1.0,
-      scaleY: 1.0,
-      magnetRadius: char.magnetRadius,
-      spicyTier: 1,
-      lastUiSync: performance.now(),
-      hitShakeTimer: 0,
-      tierAnnounceTimer: 0,
-      tierAnnounceTitle: '',
-      tierAnnounceSubtitle: ''
-    };
-
-    playRetroSound('meow');
-    startBgm(currentBgmTrack);
-  };
-
-  // Ultra-Snappy Jump with Double / Triple Jump, Instant Lift & Coyote Time
-  const handleJumpPress = () => {
+  const jump = useCallback(() => {
     const now = performance.now();
-    if (now - lastTapTimeRef.current < 35) return;
-    lastTapTimeRef.current = now;
-
-    if (gameState !== 'playing') {
-      if (gameState === 'idle') {
-        startGame();
-      }
-      return;
-    }
+    if (now - lastTapRef.current < 35) return;
+    lastTapRef.current = now;
 
     const g = gameRef.current;
     const char = CHARACTERS[g.charId] || CHARACTERS.tai_pla;
@@ -735,7 +234,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
       g.jumpBufferTimer = 0;
       g.scaleX = 0.82;
       g.scaleY = 1.28;
-      playRetroSound('jump');
+      sfx('jump');
 
       // Sparkle / Dust particles on jump
       for (let i = 0; i < 6; i++) {
@@ -758,7 +257,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
       const isTriple = g.jumpCount >= 3;
       g.scaleX = 0.78;
       g.scaleY = 1.32;
-      playRetroSound(isTriple ? 'triple_jump' : 'double_jump');
+      sfx(isTriple ? 'triple_jump' : 'double_jump');
 
       // Ring of spin sparkles for mid-air flip
       for (let i = 0; i < (isTriple ? 12 : 8); i++) {
@@ -776,82 +275,137 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
     } else {
       g.jumpBufferTimer = 0.24;
     }
-  };
-
-  // BGM Life-cycle & Mute Synchronization
-  useEffect(() => {
-    if (!soundEnabled || gameState !== 'playing') {
-      stopBgm();
-    }
-  }, [soundEnabled, gameState]);
-
-  useEffect(() => {
-    if (gameState === 'playing' && soundEnabled) {
-      startBgm(currentBgmTrack);
-    }
-  }, [isFeverActive]);
-
-  useEffect(() => {
-    return () => {
-      stopBgm();
-    };
   }, []);
 
+  const begin = useCallback(() => {
+    const char = CHARACTERS[charId];
+    // Carry the scenery over, so the start screen turns into the run without a jump
+    const { catX, view, distanceRun } = gameRef.current;
+    gameRef.current = createWorld(char, { catX, view, distanceRun, lastDistanceScore: distanceRun });
+    setPot(EMPTY_POT);
+    setIsFever(false);
+    sfx('meow');
+  }, [charId]);
+
+  const run = useArcadeRun({ bestKey: 'tai_pla_high_score', locked, onClaimScore, onAction: jump, onStart: begin });
+  const { phase, running, setScore, finish } = run;
+
+  const musicOn = running && run.soundOn && !musicOff;
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') {
-        e.preventDefault();
-        if (gameState === 'gameover') {
-          if (canRestart && !isClaiming) startGame();
-        } else {
-          handleJumpPress();
-        }
-      } else if (e.code === 'Escape') {
-        if (isNativeFullscreen) {
-          exitBrowserFullscreen();
-        }
-        if (isFullscreen) {
-          setIsFullscreen(false);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [gameState, isFullscreen, selectedCharId, canRestart, isClaiming]);
+    if (!musicOn) return undefined;
+    taiPlaMusic.start(trackId, isFever);
+    return () => taiPlaMusic.stop();
+  }, [musicOn, trackId, isFever]);
 
-  // Native non-passive touchstart listener for zero-latency mobile jump response
-  useEffect(() => {
-    if (gameState !== 'playing') return undefined;
-    const target = arenaRef.current || canvasBoxRef.current;
-    if (!target) return undefined;
-
-    const onNativeTouchStart = (e) => {
-      if (e.cancelable) e.preventDefault();
-      handleJumpPress();
-    };
-
-    target.addEventListener('touchstart', onNativeTouchStart, { passive: false });
-    return () => {
-      target.removeEventListener('touchstart', onNativeTouchStart);
-    };
-  }, [gameState]);
-
-  // Main Canvas Render & Physics Loop
-  useEffect(() => {
-    if (gameState !== 'playing') return;
-
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    let lastTime = performance.now();
+    const g = gameRef.current;
+    const view = Math.round(g.view / 2) * 2;
+    const above = Math.max(0, view);
 
-    const loop = (currentTime) => {
-      const dt = Math.min(0.035, (currentTime - lastTime) / 1000);
-      lastTime = currentTime;
+    ctx.imageSmoothingEnabled = false;
+    // Not cleared: when the screen shakes, the last frame fills the edges it uncovers
+    ctx.save();
+    if (g.hitShakeTimer > 0) {
+      const shake = g.hitShakeTimer * 16;
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+    ctx.translate(0, view);
 
-      const g = gameRef.current;
+    taiPlaRenderer.drawBackground(ctx, WORLD_W, canvas.height - view, g.groundY, g.distanceRun, g.frame, g.spicyTier, g.feverTimer, above);
+    g.elements.forEach((elem) => taiPlaRenderer.drawElement(ctx, elem, g.frame, g.groundY));
+    g.items.forEach((item) => taiPlaRenderer.drawItem(ctx, item, g.frame));
+    g.monsters.forEach((mon) => taiPlaRenderer.drawEnemy(ctx, mon, g.frame, g.groundY, above));
+    taiPlaRenderer.drawCharacter(
+      ctx,
+      g.charId,
+      g.catX,
+      g.catY,
+      g.frame,
+      g.isGrounded,
+      g.godModeTimer,
+      g.feverTimer,
+      g.scaleX,
+      g.scaleY,
+      g.groundY
+    );
+
+    g.particles.forEach((p) => {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x, p.y, p.size * p.life, p.size * p.life);
+    });
+
+    ctx.font = '700 26px "Pixelify Sans", monospace';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#1A1A1A';
+    g.floatingTexts.forEach((ft) => {
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+    });
+    ctx.restore();
+  }, []);
+
+  // The world runs in fixed 60 Hz steps, so it is equally fast on every screen
+  useEffect(() => {
+    if (!stage || phase !== 'playing' || !running) return undefined;
+    const g = gameRef.current;
+    const dt = STEP_S;
+
+    const fadeEffects = () => {
+      g.hitShakeTimer = Math.max(0, g.hitShakeTimer - dt);
+      g.particles.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= dt * 1.5;
+      });
+      g.particles = g.particles.filter((p) => p.life > 0);
+      g.floatingTexts.forEach((ft) => {
+        ft.y -= 20 * dt;
+        ft.life -= dt;
+      });
+      g.floatingTexts = g.floatingTexts.filter((ft) => ft.life > 0);
+    };
+
+    const crash = () => {
+      g.crashTimer = CRASH_S;
+      g.hitShakeTimer = 0.28;
+      taiPlaMusic.stop();
+      sfx('hit');
+      for (let p = 0; p < 20; p++) {
+        g.particles.push({
+          x: g.catX + 16,
+          y: g.catY - 12,
+          vx: (Math.random() - 0.5) * 8,
+          vy: (Math.random() - 0.5) * 8,
+          size: Math.random() * 5 + 3,
+          color: Math.random() > 0.5 ? '#ef4444' : '#ea580c',
+          life: 0.9
+        });
+      }
+      setScore(g.score);
+    };
+
+    const step = () => {
+      if (g.crashTimer > 0) {
+        g.crashTimer -= dt;
+        fadeEffects();
+        if (g.crashTimer <= 0) finish(g.score);
+        return;
+      }
+
+      g.clock += STEP_MS;
       g.frame++;
-      g.distanceRun += g.speed * 1.0;
+      g.distanceRun += g.speed;
+
+      // Slide from the start screen's framing into the playing one
+      g.view += (stage.top - g.view) * 0.18;
+      if (Math.abs(stage.top - g.view) < 1) g.view = stage.top;
+      g.catX += (HERO_X - g.catX) * 0.18;
+      if (Math.abs(HERO_X - g.catX) < 1) g.catX = HERO_X;
 
       // 1. God Mode Timer
       if (g.godModeTimer > 0) {
@@ -873,13 +427,14 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
       if (g.happiness >= 100 && g.feverTimer <= 0) {
         g.happiness = 0;
         g.feverTimer = 8.0;
-        playRetroSound('fever_start');
+        sfx('fever_start');
 
         confetti({
           particleCount: 70,
           spread: 60,
           origin: { y: 0.5 },
-          colors: ['#fde047', '#f97316', '#22c55e', '#38bdf8']
+          colors: ['#fde047', '#f97316', '#22c55e', '#38bdf8'],
+          disableForReducedMotion: true
         });
 
         g.floatingTexts.push({
@@ -909,26 +464,20 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
 
       if (tier !== g.spicyTier) {
         g.spicyTier = tier;
-        playRetroSound('tier_up');
+        sfx('tier_up');
 
         g.floatingTexts.push({
-          x: canvas.width / 2 - 36,
-          y: 90,
+          x: WORLD_W / 2 - 52,
+          y: 150,
           text: `LEVEL ${tier}`,
           color: tier === 4 ? '#ef4444' : (tier === 3 ? '#f97316' : '#eab308'),
           life: 1.5
         });
       }
 
-      // Throttled UI state sync: update React state every 200ms (5fps instead of 60fps)
-      if (currentTime - g.lastUiSync >= 200) {
-        g.lastUiSync = currentTime;
-        setScore(g.score);
-        setHappiness(Math.floor(g.happiness));
-        setGodModeRemaining(Math.ceil(g.godModeTimer));
-        setIsFeverActive(g.feverTimer > 0);
-        setFeverRemaining(Math.ceil(g.feverTimer));
-        setCurrentSpicyTier(g.spicyTier);
+      if (g.clock - g.lastUiSync >= 200) {
+        g.lastUiSync = g.clock;
+        setIsFever(g.feverTimer > 0);
       }
 
       // 5. Platformer Physics (Crisp & Snappy Arcade Drop)
@@ -941,10 +490,9 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
 
       g.jumpBufferTimer = Math.max(0, g.jumpBufferTimer - dt);
 
-      const frameScale = dt * 60;
       const gravity = g.catVy > 0 ? 48 : 40; // Snappy, decisive gravity for 700px height
       g.catVy += gravity * dt;
-      g.catY += g.catVy * Math.min(1.35, Math.max(0.75, frameScale));
+      g.catY += g.catVy;
 
       g.scaleX += (1.0 - g.scaleX) * 0.2;
       g.scaleY += (1.0 - g.scaleY) * 0.2;
@@ -955,7 +503,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
           g.scaleX = 1.25;
           g.scaleY = 0.75;
           if (g.jumpBufferTimer > 0) {
-            handleJumpPress();
+            jump();
           }
         }
         if (g.isGrounded || g.catVy >= 0) {
@@ -967,15 +515,14 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
       }
 
       // 6. Spawn Director (Enemies, Elements, Ingredients based on Tier)
-      const nowMs = Date.now();
       let spawnInterval = 1050 - g.score * 20;
       if (g.spicyTier === 2) spawnInterval = 850 - (g.score - 10) * 14;
       else if (g.spicyTier === 3) spawnInterval = 680 - (g.score - 20) * 10;
       else if (g.spicyTier === 4) spawnInterval = 500;
       spawnInterval = Math.max(460, spawnInterval);
 
-      if (nowMs - g.lastSpawn > spawnInterval) {
-        g.lastSpawn = nowMs;
+      if (g.clock - g.lastSpawn > spawnInterval) {
+        g.lastSpawn = g.clock;
 
         // A. Chance to spawn an Interactive Element (Satow Spring in Tier 3+, Steam Jet in Tier 2+)
         const hasSpring = g.elements.some(e => e.type === 'satow_spring');
@@ -984,7 +531,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
         if (g.spicyTier >= 3 && !hasSpring && Math.random() < 0.20) {
           g.elements.push({
             type: 'satow_spring',
-            x: canvas.width + 40,
+            x: WORLD_W + 40,
             width: 36,
             isCompressed: false,
             compressTimer: 0
@@ -992,7 +539,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
         } else if (g.spicyTier >= 2 && !hasSteam && Math.random() < 0.22) {
           g.elements.push({
             type: 'steam_jet',
-            x: canvas.width + 40,
+            x: WORLD_W + 40,
             width: 28,
             cycleTimer: 0,
             isBursting: false
@@ -1043,7 +590,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
             const speedMul = monsterType === 'hot_runner' ? 1.45 : (monsterType === 'coconut' ? 1.35 : (monsterType === 'hawk' ? 1.2 : 1.0));
 
             g.monsters.push({
-              x: canvas.width + 30,
+              x: WORLD_W + 30,
               y: monY,
               vy: isSkyFalling ? 4.0 : 0,
               type: monsterType,
@@ -1058,7 +605,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
             // Combo spawn in Tier 3 & 4: Ground obstacle followed closely by an aerial hawk
             if (g.spicyTier >= 3 && !isFlying && !isSkyFalling && !isThunder && Math.random() < 0.28) {
               g.monsters.push({
-                x: canvas.width + 150,
+                x: WORLD_W + 150,
                 y: g.groundY - 130,
                 vy: 0,
                 type: 'hawk',
@@ -1093,7 +640,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
               : (randH > 0.65 ? g.groundY - 170 : (randH > 0.35 ? g.groundY - 80 : g.groundY - 18));
 
             g.items.push({
-              x: canvas.width + 20,
+              x: WORLD_W + 20,
               y: itemY,
               type: foodType,
               bobOffset: Math.random() * Math.PI * 2,
@@ -1131,7 +678,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
             elem.compressTimer = 0.25;
             g.scaleX = 0.7;
             g.scaleY = 1.4;
-            playRetroSound('spring');
+            sfx('spring');
 
             const springPts = g.feverTimer > 0 ? 2 : 1;
             g.score += springPts;
@@ -1187,7 +734,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
                 });
               } else {
                 // Scalded by steam -> Game Over
-                triggerGameOver('hit');
+                crash();
                 return;
               }
             }
@@ -1228,12 +775,10 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
             g.score += 5;
             setScore(g.score);
             g.happiness = 100;
-            setHappiness(100);
             g.feverTimer = 10.0;
-            setIsFeverActive(true);
-            setFeverRemaining(10);
-            playRetroSound('golden_mortar');
-            confetti({ particleCount: 90, spread: 80, origin: { y: 0.5 } });
+            setIsFever(true);
+            sfx('golden_mortar');
+            confetti({ particleCount: 90, spread: 80, origin: { y: 0.5 }, disableForReducedMotion: true });
 
             g.floatingTexts.push({
               x: g.catX + 10,
@@ -1252,11 +797,10 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
 
           const happyAdd = item.type === 'satow' ? 25 : (item.type === 'fish' ? 12 : 16);
           g.happiness = Math.min(100, g.happiness + happyAdd);
-          setHappiness(Math.floor(g.happiness));
 
           if (item.type === 'satow') {
             g.godModeTimer = g.godModeDuration;
-            playRetroSound('god_mode');
+            sfx('god_mode');
             g.floatingTexts.push({
               x: g.catX + 10,
               y: g.catY - 42,
@@ -1265,7 +809,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
               life: 1.2
             });
           } else {
-            playRetroSound('collect');
+            sfx('collect');
           }
 
           // Synchronous engine-side pot ingredient update
@@ -1278,20 +822,16 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
             potCompleted = true;
           }
 
-          setPotIngredients({ ...g.potIngredients });
+          setPot({ ...g.potIngredients });
 
           if (potCompleted) {
-            setCompletedPots(cp => cp + 1);
-
             const potBonus = g.feverTimer > 0 ? 5 : 3;
             g.score += potBonus;
             setScore(g.score);
 
             g.happiness = Math.min(100, g.happiness + 35);
-            setHappiness(Math.floor(g.happiness));
 
-            playRetroSound('pot_complete');
-            triggerHaptic('pot_complete');
+            sfx('pot_complete');
 
             g.floatingTexts.push({
               x: g.catX + 16,
@@ -1317,44 +857,6 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
       }
       g.items = g.items.filter(i => i.x > -40);
 
-      // Helper for Game Over Trigger
-      function triggerGameOver(soundType = 'hit') {
-        stopBgm();
-        playRetroSound(soundType);
-        triggerHaptic('hit');
-        g.hitShakeTimer = 0.28;
-
-        for (let p = 0; p < 20; p++) {
-          g.particles.push({
-            x: g.catX + 16,
-            y: g.catY - 12,
-            vx: (Math.random() - 0.5) * 8,
-            vy: (Math.random() - 0.5) * 8,
-            size: Math.random() * 5 + 3,
-            color: Math.random() > 0.5 ? '#ef4444' : '#ea580c',
-            life: 0.9
-          });
-        }
-
-        setScore(g.score);
-        setHappiness(Math.floor(g.happiness));
-        setCanRestart(false);
-        setIsClaiming(false);
-
-        setTimeout(() => {
-          setGameState('gameover');
-          setTimeout(() => {
-            setCanRestart(true);
-          }, 750);
-        }, 80);
-
-        if (g.score > highScore) {
-          setHighScore(g.score);
-          localStorage.setItem('tai_pla_high_score', g.score.toString());
-          confetti({ particleCount: 90, spread: 75, origin: { y: 0.6 } });
-        }
-      }
-
       // 9. Update Enemy Hazards (7 Types)
       for (let idx = g.monsters.length - 1; idx >= 0; idx--) {
         const mon = g.monsters[idx];
@@ -1374,7 +876,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
               mon.y = g.groundY;
               mon.vy = 0;
               g.hitShakeTimer = 0.2;
-              playRetroSound('mortar_smash');
+              sfx('mortar_smash');
               // Ground shock dust
               for (let p = 0; p < 10; p++) {
                 g.particles.push({
@@ -1393,7 +895,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
         } else if (mon.type === 'naga_thunder') {
           if (mon.timer >= 0.8 && mon.isTelegraph) {
             mon.isTelegraph = false;
-            playRetroSound('thunder');
+            sfx('thunder');
           }
           if (mon.timer > 1.1) {
             g.monsters.splice(idx, 1);
@@ -1440,7 +942,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
 
         if (mon.type === 'naga_thunder') {
           if (mon.isTelegraph) continue; // Safe during warning telegraph
-          monBox = { left: mon.x - 12, right: mon.x + 12, top: 0, bottom: g.groundY };
+          monBox = { left: mon.x - 12, right: mon.x + 12, top: -WORLD_H, bottom: g.groundY }; // reaches the top of any screen
         }
 
         if (
@@ -1452,7 +954,7 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
           // IF IN GOD MODE: SMASH ENEMY!
           if (g.godModeTimer > 0) {
             const isGiant = mon.type === 'giant_mortar';
-            playRetroSound(isGiant ? 'mortar_smash' : 'smash');
+            sfx(isGiant ? 'mortar_smash' : 'smash');
             g.monsters.splice(idx, 1);
             const smashPts = isGiant ? 2 : 1;
             g.score += smashPts;
@@ -1484,384 +986,145 @@ export default function TaiPlaMiniGame({ session, onClaimScore, onRequireLogin, 
           }
 
           // Otherwise: Player is hit -> Game Over
-          triggerGameOver('hit');
+          crash();
           return;
         }
       }
       g.monsters = g.monsters.filter(m => m.x > -60);
 
-      // 10. Update Particles & Floating Texts
-      g.particles.forEach(p => {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life -= dt * 1.5;
-      });
-      g.particles = g.particles.filter(p => p.life > 0);
-
-      g.floatingTexts.forEach(ft => {
-        ft.y -= 20 * dt;
-        ft.life -= dt * 1.0;
-      });
-      g.floatingTexts = g.floatingTexts.filter(ft => ft.life > 0);
-
-      // ============================================================
-      // 🎨 128-BIT NEO-ARCADE PIXEL ART RENDERING (VIA TaiPla128Renderer)
-      // ============================================================
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.save();
-
-      // Screen shake on hit / mortar slam
-      if (g.hitShakeTimer > 0) {
-        g.hitShakeTimer = Math.max(0, g.hitShakeTimer - dt);
-        const shakeMag = g.hitShakeTimer * 16;
-        ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag);
-      }
-
-      // 1. 5-Layer Parallax Background
-      taiPlaRenderer.drawBackground(ctx, canvas.width, canvas.height, g.groundY, g.distanceRun, g.frame, g.spicyTier, g.feverTimer);
-
-      // 2. Interactive Stage Elements (Satow Spring Pad, Steam Jet)
-      g.elements.forEach(elem => {
-        taiPlaRenderer.drawElement(ctx, elem, g.frame, g.groundY);
-      });
-
-      // 3. Collectible Ingredients & Golden Mortar
-      g.items.forEach(item => {
-        taiPlaRenderer.drawItem(ctx, item, g.frame);
-      });
-
-      // 4. Enemy Hazards (7 Types)
-      g.monsters.forEach(mon => {
-        taiPlaRenderer.drawEnemy(ctx, mon, g.frame, g.groundY);
-      });
-
-      // 5. Hero Character
-      taiPlaRenderer.drawCharacter(
-        ctx,
-        g.charId,
-        g.catX,
-        g.catY,
-        g.frame,
-        g.isGrounded,
-        g.godModeTimer,
-        g.feverTimer,
-        g.scaleX,
-        g.scaleY,
-        g.groundY
-      );
-
-      // 6. Particles
-      g.particles.forEach(p => {
-        ctx.fillStyle = p.color;
-        ctx.fillRect(p.x, p.y, p.size * p.life, p.size * p.life);
-      });
-
-      // 7. Floating Texts
-      g.floatingTexts.forEach(ft => {
-        ctx.font = 'bold 13px Space Mono, monospace';
-        ctx.fillStyle = '#1c1917';
-        ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
-        ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, ft.x, ft.y);
-      });
-
-      ctx.restore();
-
-      animationFrameRef.current = requestAnimationFrame(loop);
+      fadeEffects();
     };
 
-    animationFrameRef.current = requestAnimationFrame(loop);
+    let last = null;
+    let carry = 0;
+    let raf = requestAnimationFrame(function loop(now) {
+      const taken = takeSteps(carry, last === null ? STEP_MS : now - last);
+      last = now;
+      carry = taken.carry;
+      for (let i = 0; i < taken.steps; i++) step();
+      draw();
+      raf = requestAnimationFrame(loop);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [stage, phase, running, draw, jump, setScore, finish]);
 
-    return () => {
-      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
-    };
-  }, [gameState, soundEnabled, highScore, selectedCharId]);
+  // Start screen: the chosen character strolls just above the sheet
+  useEffect(() => {
+    if (!stage || phase !== 'idle') return undefined;
+    const g = createWorld(CHARACTERS[charId], { catX: WORLD_W / 2 - 24, distanceRun: gameRef.current.distanceRun });
+    gameRef.current = g;
+    const still = prefersReducedMotion();
+    let raf = requestAnimationFrame(function loop() {
+      g.frame++;
+      g.distanceRun += still ? 0 : 1.4;
+      g.view = stage.stageH - (sheetRef.current * WORLD_W) / stage.width - 36 - GROUND_Y;
+      draw();
+      if (!still || g.frame < 10) raf = requestAnimationFrame(loop);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [stage, phase, charId, draw]);
 
-  const handleClaim = (e) => {
-    if (e && e.stopPropagation) e.stopPropagation();
-    setIsClaiming(true);
-    triggerHaptic('collect');
-    playRetroSound('tier_up');
-    const finalScore = gameRef.current.score || score;
-    if (onClaimScore) {
-      onClaimScore(finalScore);
-    }
+  // Resizing clears the canvas; repaint the held frame while nothing is running
+  useEffect(() => {
+    if (!stage || phase === 'idle' || running) return;
+    gameRef.current.view = stage.top;
+    draw();
+  }, [stage, phase, running, draw]);
+
+  const selectChar = (id) => {
+    setCharId(id);
+    sfx('char_select');
   };
 
-  const currentRank = getArcadeRank(score, 'tai_pla');
-
-  const handleToggleNativeFullscreen = (e) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    playRetroSound('menu_click');
-    toggleBrowserFullscreen(document.documentElement);
+  const nextTrack = () => {
+    const index = BGM_TRACKS.findIndex((t) => t.id === trackId);
+    setTrackId(BGM_TRACKS[(index + 1) % BGM_TRACKS.length].id);
+    sfx('ui_click');
   };
 
-  const handleBack = (e) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    playRetroSound('menu_click');
-    if (isNativeFullscreen) {
-      exitBrowserFullscreen();
-    }
-    if (onBackToHub) {
-      onBackToHub();
-    } else {
-      setIsFullscreen(false);
-    }
-  };
+  const char = CHARACTERS[charId];
+  const onSheetHeight = useCallback((height) => {
+    sheetRef.current = height;
+  }, []);
 
-  const handleSelectCharacter = (charId, e) => {
-    if (e && e.stopPropagation) e.stopPropagation();
-    setSelectedCharId(charId);
-    playRetroSound('char_select');
-  };
-
-  const renderInGameCharSelector = (dark = false) => (
-    <div
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      className="w-full max-w-[340px] flex flex-col items-center gap-2"
-    >
-      <div className="grid grid-cols-5 gap-1.5 w-full">
-        {Object.values(CHARACTERS).map((char) => {
-          const isSelected = selectedCharId === char.id;
+  const characterPicker = (
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-5 gap-2">
+        {Object.values(CHARACTERS).map((c) => {
+          const selected = c.id === charId;
           return (
             <button
-              key={char.id}
+              key={c.id}
               type="button"
-              onPointerDown={(e) => handleSelectCharacter(char.id, e)}
-              onClick={(e) => handleSelectCharacter(char.id, e)}
-              className={`py-2 px-1 rounded-xl border-2 transition-all cursor-pointer flex flex-col items-center justify-center gap-1 ${
-                isSelected
-                  ? 'bg-[var(--brand-plum)] text-[var(--cream)] border-[#181615] shadow-[2px_2px_0px_#181615] -translate-y-0.5'
-                  : dark
-                    ? 'bg-[#252220] text-[#D9D2CB] border-[#3D3835] hover:border-[#FAF7F5]/50'
-                    : 'bg-[#FAF7F2] text-[#181615] border-[#181615]/30 hover:border-[#181615]'
+              onClick={() => selectChar(c.id)}
+              aria-pressed={selected}
+              aria-label={`${c.shortName} ${c.trait}`}
+              className={`flex min-h-14 items-center justify-center rounded-2xl border-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-plum)] ${
+                selected
+                  ? 'bg-[var(--brand-plum)] border-[var(--charcoal)]'
+                  : 'bg-[var(--color-paper-2)] border-transparent hover:border-[var(--charcoal)]'
               }`}
             >
-              <PixelCharAvatar charId={char.id} size={34} animate={isSelected} />
-              <span className="font-sans text-[10px] font-bold truncate w-full text-center leading-tight">
-                {char.shortName}
-              </span>
+              <PixelCharAvatar charId={c.id} animate={selected} />
             </button>
           );
         })}
       </div>
-      <div
-        className={`px-3 py-1 rounded-lg border text-[11px] font-mono font-bold ${
-          dark
-            ? 'bg-[#252220] text-[#FAF7F5] border-[#3D3835]'
-            : 'bg-[#FAF7F2] text-[#181615] border-[#181615]'
-        }`}
-      >
-        {activeChar.shortName} · <span className={dark ? 'text-[var(--on-plum-2)]' : 'text-[#bd4924]'}>{activeChar.shortTrait}</span>
-      </div>
+      <p className="text-base leading-normal text-center">
+        <span className="font-bold">{char.shortName}</span> {char.trait}
+      </p>
     </div>
   );
 
-  const renderGameCanvasBox = (customStyle) => (
-    <div
-      ref={canvasBoxRef}
-      onPointerDown={(e) => {
-        if (gameState === 'playing') {
-          e.preventDefault();
-          e.stopPropagation();
-          handleJumpPress();
-        }
+  const potHud = (
+    <div className="flex flex-col items-end gap-2">
+      <div className="flex min-h-12 items-center gap-1 rounded-2xl border-2 border-[var(--charcoal)] bg-[var(--cream)] px-2">
+        {POT_ITEMS.map((id) => (
+          <PixelSprite key={id} image={taiPlaRenderer.sprites[id]} className={pot[id] > 0 ? '' : 'opacity-25'} />
+        ))}
+      </div>
+      {isFever && (
+        <span className="rounded-2xl border-2 border-[var(--charcoal)] bg-[var(--brand-plum)] px-3 py-1 text-base font-bold leading-normal text-[var(--cream)]">
+          แต้มคูณ 2
+        </span>
+      )}
+    </div>
+  );
+
+  return (
+    <ArcadeShell
+      shellRef={shellRef}
+      stage={stage}
+      onPress={() => {
+        if (running) jump();
       }}
-      className="relative box-content bg-[#faf6ed] rounded-2xl overflow-hidden border-2 border-[#181615] cursor-pointer select-none touch-none shadow-md"
-      style={{ ...customStyle, touchAction: 'none', WebkitTapHighlightColor: 'transparent' }}
+      overlay={
+        <ArcadeOverlay
+          run={run}
+          title="TAI-PLA RUN"
+          tagline="วิ่งเก็บวัตถุดิบริมโขง"
+          howTo={HOW_TO.map((row) => ({ text: row.text, art: <HowToArt kind={row.art} charId={charId} /> }))}
+          startExtras={characterPicker}
+          hud={potHud}
+          pauseExtras={
+            <ArcadeButton kind="outline" className="col-span-2" onClick={nextTrack}>
+              เพลง: {BGM_TRACKS.find((t) => t.id === trackId).title}
+            </ArcadeButton>
+          }
+          menuLabel="เปลี่ยนตัวละคร"
+          stats={stats}
+          onQuit={onBackToHub}
+          onSheetHeight={onSheetHeight}
+        />
+      }
     >
       <canvas
         ref={canvasRef}
-        width={480}
-        height={700}
-        className="w-full h-full block pointer-events-none"
+        width={WORLD_W}
+        height={stage?.stageH || WORLD_H}
+        className="block h-full w-full"
         style={{ imageRendering: 'pixelated' }}
       />
-
-      {/* Minimal In-Game HUD when playing */}
-      {gameState === 'playing' && (
-        <div className="absolute top-3 inset-x-3 z-10 flex items-center justify-between pointer-events-none font-mono">
-          <div className="flex items-center gap-1.5">
-            <div className="bg-[#181615]/90 text-[#FAF7F5] px-3 py-1 rounded-xl border border-[#5C544D] text-base font-bold leading-none">
-              {score}
-            </div>
-            {isFeverActive && (
-              <span className="bg-[var(--brand-plum)] text-[var(--cream)] px-2 py-0.5 rounded-lg border border-[#181615] text-[10px] font-bold">
-                ×2
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 bg-[#181615]/85 text-[#FAF7F5] px-2.5 py-1 rounded-xl border border-[#5C544D] text-[10px] font-bold">
-            <span className={potIngredients.fish ? 'text-[#38bdf8]' : 'text-[#FAF7F5]/50'}>ปลา {potIngredients.fish}</span>
-            <span className="text-[#FAF7F5]/30">·</span>
-            <span className={potIngredients.satow ? 'text-[#4ade80]' : 'text-[#FAF7F5]/50'}>สะตอ {potIngredients.satow}</span>
-            <span className="text-[#FAF7F5]/30">·</span>
-            <span className={potIngredients.bamboo ? 'text-[#fbbf24]' : 'text-[#FAF7F5]/50'}>หน่อไม้ {potIngredients.bamboo}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Clean Start Screen with In-Game Character Selection */}
-      {gameState === 'idle' && (
-        <div
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            startGame();
-          }}
-          className="absolute inset-0 bg-[#181615]/45 backdrop-blur-[1px] flex flex-col items-center justify-between py-8 px-4 text-center cursor-pointer select-none"
-        >
-          <div className="flex flex-col items-center gap-1 mt-2">
-            <h2
-              className="font-pixel text-3xl font-bold text-[#FAF7F5] uppercase tracking-wider"
-              style={{ textShadow: '0 3px 0 #181615' }}
-            >
-              TAI-PLA RUN
-            </h2>
-            {highScore > 0 && (
-              <span className="bg-[#181615]/90 text-[var(--on-plum-2)] px-2.5 py-0.5 rounded-md font-mono text-[11px] font-bold border border-[#5C544D]">
-                BEST {highScore}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-col items-center gap-4 w-full mb-2">
-            {renderInGameCharSelector(false)}
-
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                startGame();
-              }}
-              className="w-full max-w-[220px] py-3 bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--cream)] font-sans text-base font-bold rounded-xl border-2 border-[#181615] cursor-pointer shadow-[3px_3px_0px_#181615] active:scale-95 transition-transform"
-            >
-              เริ่มเล่น
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Clean Game Over Screen with In-Game Character Selection */}
-      {gameState === 'gameover' && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          className="absolute inset-0 bg-[#181615]/92 backdrop-blur-[2px] flex flex-col items-center justify-center gap-4 text-center p-5 animate-[fadeIn_0.15s_ease-out] select-none"
-        >
-          <div className="flex flex-col items-center gap-1">
-            <span className="font-mono text-lg font-bold text-[#BD4924] uppercase tracking-widest">
-              GAME OVER
-            </span>
-            <span className="font-mono text-5xl font-bold text-[#FAF7F5] leading-none mt-1">
-              {score}
-            </span>
-            <span className="font-mono text-xs font-bold text-[var(--on-plum-2)] mt-1">
-              RANK {currentRank.rank}
-            </span>
-          </div>
-
-          {renderInGameCharSelector(true)}
-
-          <div className="flex flex-col gap-2.5 w-full max-w-[240px] mt-1">
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (!canRestart) return;
-                startGame();
-              }}
-              disabled={!canRestart}
-              className={`w-full py-3 font-sans text-sm font-bold rounded-xl cursor-pointer transition-transform active:scale-95 ${
-                canRestart
-                  ? 'bg-[var(--brand-plum)] text-[var(--cream)] border-2 border-[#181615]'
-                  : 'bg-[#252220] text-[#69635D] border border-[#3D3835] cursor-not-allowed'
-              }`}
-            >
-              เล่นอีกครั้ง
-            </button>
-
-            {score > 0 && (
-              <button
-                type="button"
-                onClick={handleClaim}
-                className="w-full py-2.5 bg-[#BD4924] hover:bg-[#A33C1B] text-[#FAF7F5] font-sans text-sm font-bold rounded-xl border border-[#E05A36] cursor-pointer active:scale-95 transition-colors"
-              >
-                {isClaiming ? 'บันทึกแล้ว' : 'บันทึกแต้ม'}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-
-  if (isDedicated || isFullscreen) {
-    return (
-      <div className="fixed inset-0 z-50 h-[100dvh] bg-[#181615] flex flex-col justify-between select-none overflow-hidden touch-none font-sans">
-        {/* Floating Minimal Controls (matching FlappyCatGame) */}
-        <button
-          onClick={handleBack}
-          className="absolute top-4 left-4 z-50 px-3.5 py-2 bg-[#FAF7F2] hover:bg-[var(--paper-3)] text-[#181615] rounded-xl border-2 border-[#181615] shadow-xl text-xs font-mono font-bold tracking-wider active:scale-95 cursor-pointer flex items-center gap-1.5 transition-colors"
-        >
-          <span className="whitespace-nowrap">← กลับ</span>
-        </button>
-
-        <div className="absolute top-4 right-4 z-50 flex items-center gap-2 font-mono">
-          <button
-            onClick={cycleBgmTrack}
-            className="px-3 py-1.5 bg-[#181615]/95 hover:bg-[#24201E] text-[#FAF7F5] rounded-xl border-2 border-[#5C544D] shadow-xl text-[11px] transition-colors active:scale-95 cursor-pointer font-bold tracking-wider whitespace-nowrap"
-          >
-            เพลง
-          </button>
-          <button
-            onClick={() => setSoundEnabled(!soundEnabled)}
-            className="px-3 py-1.5 bg-[#181615]/95 hover:bg-[#24201E] text-[var(--on-plum-2)] rounded-xl border-2 border-[#5C544D] shadow-xl text-[11px] transition-colors active:scale-95 cursor-pointer font-bold tracking-wider whitespace-nowrap"
-          >
-            {soundEnabled ? 'เสียง: เปิด' : 'เสียง: ปิด'}
-          </button>
-          <button
-            onClick={handleToggleNativeFullscreen}
-            className={`px-3 py-1.5 rounded-xl border-2 shadow-xl text-[11px] transition-colors active:scale-95 cursor-pointer font-bold tracking-wider ${
-              isNativeFullscreen
-                ? 'bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--cream)] border-[#181615]'
-                : 'bg-[#181615]/95 hover:bg-[#24201E] text-[#FAF7F5] border-[#5C544D]'
-            }`}
-          >
-            {isNativeFullscreen ? 'ย่อจอ' : 'เต็มจอ'}
-          </button>
-        </div>
-
-        {/* Full-Height Game Arena */}
-        <main
-          ref={arenaRef}
-          onPointerDown={(e) => {
-            if (gameState === 'playing') {
-              e.preventDefault();
-              handleJumpPress();
-            }
-          }}
-          className="flex-1 w-full flex flex-col justify-center items-center min-h-0 relative touch-none"
-          style={{ touchAction: 'none', WebkitTapHighlightColor: 'transparent' }}
-        >
-          {renderGameCanvasBox(arenaSize || { width: 'min(100%, 420px)', aspectRatio: '480 / 700' })}
-        </main>
-      </div>
-    );
-  }
-
-  // Standard inline frame fallback
-  return (
-    <div className="relative w-full flex justify-center items-center select-none">
-      {renderGameCanvasBox({ width: 'min(100%, 420px)', aspectRatio: '480 / 700' })}
-    </div>
+    </ArcadeShell>
   );
 }
