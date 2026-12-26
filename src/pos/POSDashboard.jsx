@@ -45,6 +45,7 @@ import { guardReservationCheckIn } from '../utils/reservationCheckIn';
 import { getBookingHoldMinutes, isHoldExpired, isAdvanceUnseatedReservation, isPayAtStoreOrder, isCallConfirmOrder, refundBookingLoyaltyIfNeeded, formatPosDateTime } from '../utils/availabilityUtils';
 import { resolveDominantCrmMember } from '../utils/crmHelper';
 import { resolveMenuItemId } from '../utils/menuHelper';
+import { saveMemberProfile } from '../utils/memberProfileSave';
 import { sendTrackingBroadcast, sendPOSBroadcast, subscribePOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeNotifier';
 import { 
     playOrderAlert, 
@@ -4168,7 +4169,9 @@ export default function POSDashboard() {
                             toast.success(`🎉 ใช้สิทธิ์เครื่องดื่มฟรี 1 แก้วเรียบร้อยแล้ว`);
                         }
                     } else {
-                        // Fallback direct profile update if RPC fails
+                        // Fallback direct profile update if RPC fails. A PIN-only POS may not write
+                        // profiles, so only claim the stamps when the row really changed.
+                        let stampsSaved = false;
                         const { data: profile } = await supabase
                             .from('profiles')
                             .select('drink_stamp_count, free_drink_quota, total_drinks_purchased')
@@ -4186,18 +4189,22 @@ export default function POSDashboard() {
                             const newQuota = Math.max(0, currentQuota - (useFreeDrinkQuota ? 1 : 0) + earnedNewQuota);
                             const newTotalPurchased = currentTotal + eligibleDrinkCount;
 
-                            await supabase
-                                .from('profiles')
-                                .update({
+                            try {
+                                await saveMemberProfile(supabase, profileId, {
                                     drink_stamp_count: newStampCount,
                                     free_drink_quota: newQuota,
                                     total_drinks_purchased: newTotalPurchased
-                                })
-                                .eq('id', profileId);
-
-                            if (eligibleDrinkCount > 0) {
-                                toast.success(`☕ อัปเดต Drink Stamp +${eligibleDrinkCount} แก้ว`);
+                                });
+                                stampsSaved = true;
+                            } catch (saveErr) {
+                                console.error('Drink stamp fallback not saved:', saveErr);
                             }
+                        }
+
+                        if (!stampsSaved) {
+                            toast.error('ปิดบิลแล้ว แต่บันทึกสแตมป์เครื่องดื่มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
+                        } else if (eligibleDrinkCount > 0) {
+                            toast.success(`☕ อัปเดต Drink Stamp +${eligibleDrinkCount} แก้ว`);
                         }
                     }
                 }

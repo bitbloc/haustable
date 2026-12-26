@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, saveOfflineQueue, checkRealConnectivity } from '../utils/offlineHelper';
 import { recordShiftTransaction } from '../utils/shiftHelper';
 import { resolveMenuItemId } from '../utils/menuHelper';
+import { saveMemberProfile } from '../utils/memberProfileSave';
 import { sendTrackingBroadcast, sendPOSBroadcast } from '../utils/realtimeNotifier';
 import { isAdvanceUnseatedReservation } from '../utils/availabilityUtils';
 import { pickActiveTableSession } from '../utils/tableTransferHelper';
@@ -865,6 +866,7 @@ export function usePOSOrder() {
                 // JS fallback profile update if RPC failed
                 const targetProfileId = profileId;
                 if (!rpcSucceeded && targetProfileId) {
+                    let pointsSaved = false;
                     try {
                         const { data: pData } = await supabase.from('profiles')
                             .select('xhaus_balance, total_earned_xhaus, total_redeemed_xhaus')
@@ -875,14 +877,19 @@ export function usePOSOrder() {
                             const newEarned = (parseFloat(pData.total_earned_xhaus) || 0) + earned;
                             const newRedeemed = (parseFloat(pData.total_redeemed_xhaus) || 0) + redeemed;
 
-                            await supabase.from('profiles').update({
+                            await saveMemberProfile(supabase, targetProfileId, {
                                 xhaus_balance: newBalance,
                                 total_earned_xhaus: newEarned,
                                 total_redeemed_xhaus: newRedeemed
-                            }).eq('id', targetProfileId);
+                            });
+                            pointsSaved = true;
                         }
                     } catch (e) {
                         console.error('JS fallback xhaus update failed:', e);
+                    }
+                    // The bill itself is closed; only the member's points are missing
+                    if (!pointsSaved && (earned > 0 || redeemed > 0)) {
+                        toast.error('ปิดบิลแล้ว แต่บันทึกแต้มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
                     }
                 }
             }

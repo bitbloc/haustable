@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { toast } from 'sonner';
 import { resolveMenuItemId } from './menuHelper';
+import { saveMemberProfile } from './memberProfileSave';
 import { extractCarryOverTags, getBookingSplitRounds } from './splitPaymentHelper';
 import { addLocallyPrintedIds, markItemsPrinted } from './printClaim';
 import { LINEMAN_PAYMENT_METHOD, linemanCloseRemark } from './linemanHelper';
@@ -513,19 +514,25 @@ export async function syncOfflineQueue(isManual = false) {
                     } catch (err) {
                         console.warn('Failed RPC process_checkout_xhaus during sync, falling back to JS update:', err);
                         if (profileId) {
+                            let pointsSaved = false;
                             try {
                                 const { data: pData } = await supabase.from('profiles')
                                     .select('xhaus_balance, total_earned_xhaus, total_redeemed_xhaus')
                                     .eq('id', profileId).single();
                                 if (pData) {
-                                    await supabase.from('profiles').update({
+                                    await saveMemberProfile(supabase, profileId, {
                                         xhaus_balance: (parseFloat(pData.xhaus_balance) || 0) + (xhausEarned || 0) - (xhausRedeemed || 0),
                                         total_earned_xhaus: (parseFloat(pData.total_earned_xhaus) || 0) + (xhausEarned || 0),
                                         total_redeemed_xhaus: (parseFloat(pData.total_redeemed_xhaus) || 0) + (xhausRedeemed || 0)
-                                    }).eq('id', profileId);
+                                    });
+                                    pointsSaved = true;
                                 }
                             } catch (e) {
                                 console.error('JS fallback xhaus update also failed during sync:', e);
+                            }
+                            // The bill itself is synced; only the member's points are missing
+                            if (!pointsSaved && (xhausEarned > 0 || xhausRedeemed > 0)) {
+                                toast.error('ซิงก์บิลแล้ว แต่บันทึกแต้มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
                             }
                         }
                     }
