@@ -26,7 +26,7 @@ const POSOnlineHub = React.lazy(() => import('./POSOnlineHub'));
 
 import { getCurrentShift, startShift, closeShift, addShiftAdjustment, checkAndRestoreActiveShift, voidShiftTransaction, cleanUpAllShifts, syncShiftToCloud, logPosAudit, calculateShiftMetrics, getBookingPaymentBreakdown, recordShiftTransaction, fetchShiftBookings } from '../utils/shiftHelper';
 import { isValidUuid } from '../utils/urlHelper';
-import { isOnline, addToOfflineQueue, posCache } from '../utils/offlineHelper';
+import { isOnline, addToOfflineQueue, posCache, isSameBooking, syncOfflineQueue } from '../utils/offlineHelper';
 import { 
     verifyPinOffline, 
     saveOfflineStaffCredential, 
@@ -4066,6 +4066,16 @@ export default function POSDashboard() {
             }
 
             const isLocal = String(targetBookingId).startsWith('local_');
+            const saveDiscountOffline = () => {
+                addToOfflineQueue('update_discount', { bookingId: targetBookingId, discount_amount: roundedDiscount, staff_remark: newRemark });
+                // On the cached bill too, or the discount is gone when the table is opened again
+                const isThisBill = isSameBooking(targetBookingId);
+                posCache.setBookings((posCache.getBookings() || []).map(b => isThisBill(b) ? { ...b, discount_amount: roundedDiscount, staff_remark: newRemark } : b));
+                const updated = { ...targetBooking, discount_amount: roundedDiscount, staff_remark: newRemark };
+                setActiveBooking(updated);
+                if (activeBookingRef) activeBookingRef.current = updated;
+                toast.success(`⚠️ บันทึกออฟไลน์: ส่วนลด -฿${roundedDiscount.toLocaleString()}`, { id: toastId });
+            };
 
             if (isOnline() && !isLocal) {
                 try {
@@ -4093,18 +4103,10 @@ export default function POSDashboard() {
                     }
                 } catch (err) {
                     console.error("Failed to update discount online, queueing offline:", err);
-                    addToOfflineQueue('update_discount', { bookingId: targetBookingId, discount_amount: roundedDiscount, staff_remark: newRemark });
-                    const updated = { ...targetBooking, discount_amount: roundedDiscount, staff_remark: newRemark };
-                    setActiveBooking(updated);
-                    if (activeBookingRef) activeBookingRef.current = updated;
-                    toast.success(`⚠️ บันทึกออฟไลน์: ส่วนลด -฿${roundedDiscount.toLocaleString()}`, { id: toastId });
+                    saveDiscountOffline();
                 }
             } else {
-                addToOfflineQueue('update_discount', { bookingId: targetBookingId, discount_amount: roundedDiscount, staff_remark: newRemark });
-                const updated = { ...targetBooking, discount_amount: roundedDiscount, staff_remark: newRemark };
-                setActiveBooking(updated);
-                if (activeBookingRef) activeBookingRef.current = updated;
-                toast.success(`⚠️ บันทึกออฟไลน์: ส่วนลด -฿${roundedDiscount.toLocaleString()}`, { id: toastId });
+                saveDiscountOffline();
             }
 
             sendPOSBroadcast('booking_updated', { bookingId: targetBookingId, discount_amount: roundedDiscount });
@@ -4491,8 +4493,9 @@ export default function POSDashboard() {
 
         // 2. Instantly update in-memory & persistent posCache (BOTH ONLINE & OFFLINE)
         const cachedBookings = posCache.getBookings() || [];
+        const isThisBill = isSameBooking(activeBooking.id);
         const updatedCacheList = cachedBookings.map(b => {
-            if (b.id === activeBooking.id) {
+            if (isThisBill(b)) {
                 return { ...b, table_id: targetTable.id, tables_layout: targetTable, staff_remark: updatedRemark };
             }
             return b;
@@ -4706,9 +4709,11 @@ export default function POSDashboard() {
             }
         }
 
+        const isTargetBill = isSameBooking(targetBooking.id);
+        const isSourceBill = isSameBooking(activeBooking.id);
         const updatedBookings = cachedBookings.map(b => {
-            if (b.id === targetBooking.id) return updatedTarget;
-            if (b.id === activeBooking.id) {
+            if (isTargetBill(b)) return { ...updatedTarget, id: b.id };
+            if (isSourceBill(b)) {
                 return { ...b, status: 'void', staff_remark: sourceRemark, total_amount: 0, order_items: [] };
             }
             return b;
@@ -4987,11 +4992,13 @@ export default function POSDashboard() {
             ? splitPointsEstimate
             : (resolvedFullBillTotal > 0 ? resolvedFullBillTotal : (Number(activeBooking.total_amount) || 0));
 
-        // 1. OFFLINE HANDLING
-        if (!isOnline()) {
+        // 1. OFFLINE HANDLING. A bill still on screen under its local id goes through the queue too: the
+        // database does not know that id, and the payment must not overtake items that are waiting.
+        if (!isOnline() || String(activeBooking.id).startsWith('local_')) {
             const cachedBookings = posCache.getBookings() || [];
+            const isThisBill = isSameBooking(activeBooking.id);
             const updatedBookings = cachedBookings.map(b => {
-                if (b.id === activeBooking.id) {
+                if (isThisBill(b)) {
                     return {
                         ...b,
                         status: isFullySettled ? 'completed' : b.status,
@@ -5000,7 +5007,7 @@ export default function POSDashboard() {
                     };
                 }
                 return b;
-            }).filter(b => isFullySettled ? b.id !== activeBooking.id : true);
+            }).filter(b => !(isFullySettled && isThisBill(b)));
             posCache.setBookings(updatedBookings);
 
             addToOfflineQueue('split_payment', {
@@ -5021,6 +5028,15 @@ export default function POSDashboard() {
                     staff_remark: updatedParentRemark
                 }
             });
+            // With the internet on, send it now: until then the database still shows the bill as unpaid
+            if (isOnline()) {
+                const tableId = activeBooking.table_id || selectedTable?.id;
+                syncOfflineQueue().then(() => {
+                    // Only this lets go of a table still marked as having a new order
+                    if (isFullySettled && tableId) window.dispatchEvent(new CustomEvent('pos_table_cleared', { detail: { tableId } }));
+                    triggerDebouncedRefresh();
+                });
+            }
 
             recordShiftTransaction(activeBooking.id, splitTotal, paymentMethod);
 
