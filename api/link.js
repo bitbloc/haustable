@@ -790,8 +790,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const locationTextLo = escapeHtml(settings.link_location_text_lo || DEFAULT_SETTINGS.link_location_text_lo)
     // Weekly closed days: one line in the hours card, and the live status reads the same list
     const closedDays = parseClosedDays(settings.link_closed_days || DEFAULT_SETTINGS.link_closed_days)
-    // The default rule has one closed day left, so it is named by its date; a list set in app_settings reads as weekly
-    const weeklyLabel = (lang, make) => !closedDays.length ? '' : settings.link_closed_days ? make(closedDays.map(d => WEEKDAY_NAMES[lang][d])) : LAST_CLOSED_DAY_LABEL[lang]
+    // The default rule has one closed day left, so it is named by its date; any other list set in app_settings reads as weekly
+    const weeklyLabel = (lang, make) => !closedDays.length ? '' : settings.link_closed_days !== DEFAULT_SETTINGS.link_closed_days ? make(closedDays.map(d => WEEKDAY_NAMES[lang][d])) : LAST_CLOSED_DAY_LABEL[lang]
     const closedTh = weeklyLabel('th', days => 'หยุดทุกวัน' + days.join('และ'))
     const closedEn = weeklyLabel('en', days => 'Closed on ' + days.map(d => d + 's').join(' & '))
     const closedZh = weeklyLabel('zh', days => '每' + days.join('、') + '休息')
