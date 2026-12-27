@@ -17,6 +17,7 @@ import AuthModal from './components/AuthModal'
 import HistoryModal from './components/history/HistoryModal'
 import { trackDirectionsClick, trackPhoneClick, trackLineClick } from './utils/analyticsHelper'
 import { getClosedDaysLabel, getStoreHours } from './utils/storeHours'
+import { cleanMenuDescription } from './utils/menuDescription'
 
 export default function Home({ session }) {
     // 1. Logic & App State
@@ -308,7 +309,7 @@ export default function Home({ session }) {
                                                     {item.name}
                                                 </span>
                                                 <span className="text-[11px] text-[var(--color-hallmark-ink-muted)] line-clamp-1 mt-1 block">
-                                                    {item.description || 'สูตรต้นตำรับจริตจัด รสชัดเจน'}
+                                                    {cleanMenuDescription(item.description) || 'สูตรต้นตำรับจริตจัด รสชัดเจน'}
                                                 </span>
                                             </div>
                                             <div className="mt-2.5 pt-2 border-t border-[var(--color-hallmark-rule)] flex items-center justify-between">

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Plus, Minus } from 'lucide-react'
+import { cleanMenuDescription } from '../../utils/menuDescription'
 
 // Using Lucide 'Plus' instead of custom SVG for better consistency if possible, 
 // but sticking to the custom one to preserve exact look if preferred. 
@@ -13,6 +14,7 @@ const PlusIcon = ({ size }) => (
 
 const MenuCard = ({ item, mode, onAdd, onRemove, qty, t, sideDishes, sideDishEnabled }) => {
     const hasOptions = item.menu_item_options && item.menu_item_options.length > 0
+    const description = cleanMenuDescription(item.description)
     const [ripples, setRipples] = useState([])
 
     const createRipple = (e) => {
@@ -108,7 +110,7 @@ const MenuCard = ({ item, mode, onAdd, onRemove, qty, t, sideDishes, sideDishEna
                         {/* leading-normal: truncate is overflow:hidden, tighter leading clips Thai tone marks */}
                         <h3 className="flex-1 min-w-0 font-bold text-ink truncate leading-normal">{item.name}</h3>
                     </div>
-                    {item.description && <p className="text-sm text-subInk line-clamp-2 leading-relaxed mt-1">{item.description}</p>}
+                    {description && <p className="text-sm text-subInk line-clamp-2 leading-relaxed mt-1">{description}</p>}
                 </div>
 
                 <div className="flex flex-wrap items-end justify-between gap-2 mt-2">

@@ -381,13 +381,13 @@ function escapeHtml(str) {
 
 // Menu descriptions are typed by hand: "***" marks, and an English copy under the Thai text. Tidy them once
 // here (both the server-rendered lists and the client-rendered full menu read the result):
-// - Thai view: no "***", and no English lines when the item has its own English description and Thai text is left
+// - Thai view: no "*" marks, and no English lines when the item has its own English description and Thai text is left
 // - "( Contains minced pork. )" in the Thai text is carried over to the languages that do not mention it
 export function tidyDescriptions(item) {
     const raw = String(item.description || '')
     if (!raw.trim()) return item
     const isThai = l => /[\u0E01-\u0E5B]/.test(l)
-    const lines = raw.replace(/\*{2,}/g, '').replace(/^\s*มีเมนูนี้มี/, 'เมนูนี้มี').split('\n').map(l => l.trim()).filter(Boolean)
+    const lines = raw.replace(/\*+/g, '').replace(/^\s*มีเมนูนี้มี/, 'เมนูนี้มี').split('\n').map(l => l.trim()).filter(Boolean)
     const isEnglishCopy = l => !isThai(l) && ((l.match(/[A-Za-z]{2,}/g) || []).length >= 3 || !/[A-Za-z0-9]/.test(l))
     const kept = item.description_en && lines.some(isThai) ? lines.filter(l => !isEnglishCopy(l)) : lines
     const out = { ...item, description: kept.join('\n') }
@@ -500,7 +500,7 @@ export function buildSetRow(item, spiceMap) {
         const high = Math.round(price / Number(pax[1]))
         const each = low === high ? `฿${low}` : `฿${low}–${high}`
         perPerson = `คนละ ${each}`
-        perPersonEn = `${each} per person`
+        perPersonEn = `${each} each`
         perPersonZh = `每人 ${each}`
         perPersonLo = `${each} ຕໍ່ຄົນ`
     }
@@ -589,6 +589,47 @@ function inTimeWindow(range, date = new Date()) {
     return now >= Number(w[1]) * 60 + Number(w[2]) && now < Number(w[3]) * 60 + Number(w[4])
 }
 
+// ─── "มีโต๊ะว่าง" / "ใกล้เต็ม" beside the open sign (/link?part=tables) ───
+// Read from the bills and bookings the POS already keeps. Only the level leaves the server, never how many tables
+// are taken: a quiet hour should not read as an empty shop (owner 2026-12-27).
+const TABLES_BUSY_FROM = 0.7 // share of the tables taken: 8 of 11
+const HOUR_MS = 60 * 60 * 1000
+const TABLE_FORGOTTEN_MS = 4 * HOUR_MS // a bill open longer than this was left open by mistake
+const TABLE_HELD_MS = HOUR_MS // a booked table counts as taken from an hour before its time
+const TABLE_SITTING_MS = 2 * HOUR_MS // when the booking has no end time
+const TABLE_SEATED = ['seated', 'ready']
+const TABLE_BOOKED = ['pending', 'confirmed', 'approved', 'paid']
+
+export function tableLevel(tables, bookings, now = Date.now()) {
+    const ids = new Set((tables || []).filter(t => t.is_active !== false).map(t => t.id))
+    if (ids.size === 0) return ''
+    const taken = new Set()
+    for (const b of bookings || []) {
+        if (!ids.has(b.table_id) || b.booking_type === 'pickup') continue
+        const start = Date.parse(b.booking_time)
+        if (Number.isNaN(start)) continue
+        const end = Date.parse(b.end_time) || start + TABLE_SITTING_MS
+        const inUse = TABLE_SEATED.includes(b.status)
+            ? now - start < TABLE_FORGOTTEN_MS
+            : TABLE_BOOKED.includes(b.status) && now >= start - TABLE_HELD_MS && now < end
+        if (inUse) taken.add(b.table_id)
+    }
+    return taken.size / ids.size >= TABLES_BUSY_FROM ? 'busy' : 'free'
+}
+
+async function fetchTableLevel(now = Date.now()) {
+    const [tables, bookings] = await Promise.all([
+        supabase.from('tables_layout').select('id, is_active'),
+        supabase.from('bookings').select('table_id, status, booking_type, booking_time, end_time')
+            .not('table_id', 'is', null)
+            .in('status', [...TABLE_SEATED, ...TABLE_BOOKED])
+            .gte('booking_time', new Date(now - 6 * HOUR_MS).toISOString())
+            .lte('booking_time', new Date(now + TABLE_HELD_MS).toISOString())
+    ])
+    if (tables.error || bookings.error) throw (tables.error || bookings.error)
+    return tableLevel(tables.data, bookings.data, now)
+}
+
 // Resolve a "menu item id or part of its name" setting to an item id
 function resolveItemId(menuItems, ref) {
     if (!ref) return null
@@ -660,7 +701,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const FC_TEMPO = { 'รสจัด': 'sharp', 'จี๊ด': 'sharp', 'กรุบ': 'sharp', 'ซี้ด': 'sharp', 'ละมุน': 'soft', 'หวานนัว': 'soft', 'หอมมัน': 'soft' }
     const fcPct = v => `${v}%`
     const fcLogo = LINK_CARDS.logo
-    const renderFoodCards = fcLoading => LINK_CARDS.cards.map((c, k) => {
+    // Dishes most people know come first; the strongest Southern ones sit further along (owner 2026-12-27)
+    const FC_ORDER = ['03-massaman', '07-bolognese', '02-kuakling', '06-kiewwan', '08-yumcashew', '04-moowan', '01-taipla', '05-gaengsom', '09-pickle']
+    const fcRank = c => (FC_ORDER.indexOf(c.id) + 1) || FC_ORDER.length + 1
+    const foodCards = [...LINK_CARDS.cards].sort((a, b) => fcRank(a) - fcRank(b))
+    const renderFoodCards = fcLoading => foodCards.map((c, k) => {
         const src = name => `${LINK_CARDS_BASE}${c.id}-${name}.webp`
         // First card: eager (it can be the largest image of the first screen); the rest load as they near the strip's edge
         const load = k === 0 ? fcLoading : 'loading="lazy"'
@@ -704,8 +749,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     }
 
     // Atmosphere Photos (Official Restaurant Atmosphere & Mekong Views)
+    // link_hero_url is a photo of curries, so it is not shown among the photos of the place
     const atmImages = []
-    if (settings.link_hero_url) atmImages.push(settings.link_hero_url)
     for (let i = 1; i <= 10; i++) {
         const k = `link_atm_${i}`
         if (settings[k] && settings[k] !== settings.link_hero_url && !atmImages.includes(settings[k])) {
@@ -988,7 +1033,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
 
             /* Type scale (AGENTS.md §4): body (md) is 16px; sm is for secondary lines, xs only for labels */
-            --text-xs: 12px; --text-sm: 14px; --text-md: 16px; --text-lg: 18px; --text-xl: 20px; --text-2xl: 24px;
+            --text-2xs: 12px; --text-xs: 14px; --text-sm: 14px; --text-md: 16px; --text-lg: 18px; --text-xl: 20px; --text-2xl: 24px;
 
             --radius: 2px;
             --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -1053,8 +1098,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .shop-name { display: flex; flex-direction: column; min-width: 0; }
         .shop-title { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; line-height: 1.3; letter-spacing: 0.01em; white-space: nowrap; }
         .shop-sub { font-size: var(--text-sm); font-weight: 400; line-height: 1.5; color: var(--color-muted); }
-        .status-cell { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-3) var(--space-4); border-left: 1px solid var(--color-rule); min-width: 0; }
-        @media (max-width: 359px) { .brand { padding: var(--space-3); } .status-cell { padding: var(--space-3); } }
+        .status-cell { display: flex; flex-direction: column; justify-content: center; padding: var(--space-2) var(--space-4); border-left: 1px solid var(--color-rule); min-width: 0; }
+        @media (max-width: 359px) { .brand { padding: var(--space-3); } .status-cell { padding: var(--space-2) var(--space-3); } .status-cell .fact-val { font-size: var(--text-sm); } .status-cell .fact-note { font-size: var(--text-2xs); white-space: normal; } }
 
         /* Status / hours / location cells */
         .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1066,6 +1111,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .fact-val { font-size: var(--text-md); font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: var(--space-2); }
         .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-accent-2); }
         .dot.closed { background: var(--color-neutral); }
+        .table-status { font-size: var(--text-sm); font-weight: 600; line-height: 1.4; }
+        .table-status.busy { color: var(--brand-plum); }
         .kitchen-note { font-size: var(--text-xs); font-weight: 600; color: var(--color-ink); line-height: 1.4; }
         .loc-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
         .loc-map-btn { flex-shrink: 0; min-height: 48px; padding: var(--space-2) var(--space-4); background: var(--brand-plum); color: var(--color-paper); font-size: var(--text-sm); font-weight: 600; border-radius: var(--radius); display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; transition: background-color var(--dur) var(--ease-out); }
@@ -1160,11 +1207,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .set-stage-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; opacity: 0; visibility: hidden; }
         .set-stage-img[data-on] { opacity: 1; visibility: visible; }
         .set-stage-empty { background: var(--color-paper-3); cursor: default; }
-        .set-stage-count { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 2; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); line-height: 1.4; letter-spacing: 0.06em; color: var(--cream); background: var(--brand-plum); border-radius: var(--radius); pointer-events: none; }
+        .set-stage-count { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 2; padding: var(--space-1) var(--space-2); font-size: var(--text-2xs); line-height: 1.4; letter-spacing: 0.06em; color: var(--cream); background: var(--brand-plum); border-radius: var(--radius); pointer-events: none; }
         .set-tabs { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--space-1) var(--space-4) 0; }
         .set-tab { position: relative; z-index: 1; min-height: 48px; padding: var(--space-1) var(--space-3); display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px; align-items: center; column-gap: var(--space-3); text-align: left; line-height: 1.3; background: transparent; color: var(--color-on-ink-2); border-radius: var(--radius); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
         .set-tab:hover { background: var(--color-field-2); color: var(--color-paper); }
-        .set-tab-n { font-size: var(--text-xs); letter-spacing: 0.06em; }
+        .set-tab-n { font-size: var(--text-2xs); letter-spacing: 0.06em; }
         .set-tab-label { font-size: var(--text-lg); font-weight: 700; white-space: nowrap; color: var(--color-paper); }
         .set-tab-count { font-size: var(--text-sm); white-space: nowrap; }
         .set-tab-arrow { justify-self: end; opacity: 0.55; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
@@ -1188,6 +1235,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .set-row .set-tag { margin-left: 0; background: var(--color-paper); color: var(--brand-plum); }
         .set-tag { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; line-height: 22px; vertical-align: 2px; color: var(--color-paper); background: var(--color-accent); border-radius: var(--radius); white-space: nowrap; }
         .set-dishes { font-size: var(--text-sm); color: var(--color-on-ink-2); line-height: 1.6; margin-top: var(--space-1); }
+        /* English and Lao phrases can be longer than the card: they wrap instead of running off it */
+        .set-dishes :is(.l-en, .l-lo) .nb { white-space: normal; }
         .set-price { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
         .set-price .num { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; }
         .set-pp { font-size: var(--text-xs); color: var(--color-on-ink-2); white-space: nowrap; }
@@ -1511,6 +1560,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             <!-- Live status: can I go now? -->
             <div class="status-cell" aria-live="polite">
                 <span class="fact-val" id="open-status" data-hours="${hours}" data-closed="${closedDays.join(',')}">${closedDays.length ? tt(closedTh, closedEn, closedZh, closedLo) : `<span class="dot"></span> ${tt('เปิดทุกวัน', 'Open daily')}`}</span>
+                <span class="table-status nb" id="table-status" hidden></span>
                 <span class="fact-note nb" id="status-hours">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>
                 <span class="kitchen-note" id="kitchen-note" hidden></span>
             </div>
@@ -2292,6 +2342,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         // ─── OPEN / CLOSED STATUS (Asia/Bangkok, from the hours text) ───
         // Named so the live countdown can refresh it the moment the shop opens or closes.
+        let hausIsOpen = false;
         function updateOpenStatus() {
             const el = document.getElementById('open-status');
             if (!el) return;
@@ -2310,6 +2361,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const wd = bangkokWeekday();
                 const isOpen = (now >= open && now < close && closedDays.indexOf(wd) < 0)
                     || (now + 24 * 60 >= open && now + 24 * 60 < close && closedDays.indexOf((wd + 6) % 7) < 0);
+                hausIsOpen = isOpen;
                 const closedToday = !isOpen && closedDays.indexOf(wd) >= 0;
                 // Next opening: today if it has not opened yet, otherwise the next day that is not a closed day
                 let gap = now < open ? 0 : 1;
@@ -2318,7 +2370,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const at = m[1] + ':' + m[2];
                 const shut = closedToday ? ['วันนี้ร้านหยุด', 'Closed today', '今日休息', 'ມື້ນີ້ຮ້ານປິດ'] : ['ปิดอยู่', 'Closed', '已打烊', 'ປິດຢູ່'];
                 const opens = gap >= 2
-                    ? ['เปิดวัน' + HAUS_DAY_NAMES.th[nextDay] + ' ' + at + ' น.', 'opens ' + HAUS_DAY_NAMES.en[nextDay].slice(0, 3) + ' ' + at, HAUS_DAY_NAMES.zh[nextDay] + ' ' + at + ' 开门', 'ເປີດ' + HAUS_DAY_NAMES.lo[nextDay] + ' ' + at]
+                    ? ['เปิด' + HAUS_DAY_NAMES.th[nextDay] + ' ' + at + ' น.', 'opens ' + HAUS_DAY_NAMES.en[nextDay].slice(0, 3) + ' ' + at, HAUS_DAY_NAMES.zh[nextDay] + ' ' + at + ' 开门', 'ເປີດ' + HAUS_DAY_NAMES.lo[nextDay] + ' ' + at]
                     : closedToday
                         ? ['เปิดพรุ่งนี้ ' + at + ' น.', 'opens tomorrow ' + at, '明天 ' + at + ' 开门', 'ເປີດມື້ອື່ນ ' + at]
                         : ['เปิด ' + at + ' น.', 'opens ' + at, at + ' 开门', 'ເປີດ ' + at];
@@ -2361,9 +2413,54 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     }
                     if (!note.hidden && hoursLine) hoursLine.hidden = true;
                 }
+                showTableLevel();
             } catch(e) {}
         }
+
+        // ─── FREE TABLES: "มีโต๊ะว่าง" / "ใกล้เต็ม" under the open sign, asked again every minute while the page is in view ───
+        // Shown only while the shop takes orders: the last-order note has the same spot and says more by then.
+        var hausTables = '';
+        function showTableLevel() {
+            const line = document.getElementById('table-status');
+            const note = document.getElementById('kitchen-note');
+            if (!line) return;
+            const on = hausIsOpen && hausTables && (!note || note.hidden);
+            if (on && line.dataset.level !== hausTables) {
+                line.dataset.level = hausTables;
+                line.className = 'table-status nb ' + hausTables;
+                line.innerHTML = hausTables === 'busy' ? TT('ใกล้เต็ม', 'Almost full', '快满座了', 'ໃກ້ເຕັມແລ້ວ') : TT('มีโต๊ะว่าง', 'Tables free', '有空位', 'ມີໂຕະຫວ່າງ');
+            }
+            line.hidden = !on;
+        }
         updateOpenStatus();
+        (function() {
+            const EVERY = 60000, RETRY = 5000;
+            let timer = 0, askedAt = 0, misses = 0;
+            function ask() {
+                clearTimeout(timer);
+                if (document.hidden) return; // visibilitychange asks again when the page is back in view
+                timer = setTimeout(ask, EVERY);
+                if (!hausIsOpen) return;
+                askedAt = Date.now();
+                fetch('/link?part=tables').then(function(r) { return r.ok ? r.json() : {}; }).then(function(d) {
+                    return d.level === 'free' || d.level === 'busy' ? d.level : '';
+                }).catch(function() { return ''; }).then(function(level) {
+                    // One answer can be lost (a cold server, a weak signal): keep the last level and ask again soon.
+                    // After a second miss the line goes away; after a third, back to once a minute.
+                    misses = level ? 0 : misses + 1;
+                    if (level || misses > 1) hausTables = level;
+                    showTableLevel();
+                    if (misses && misses < 3 && !document.hidden) { clearTimeout(timer); timer = setTimeout(ask, RETRY); }
+                });
+            }
+            document.addEventListener('visibilitychange', function() {
+                if (document.hidden) clearTimeout(timer);
+                else if (Date.now() - askedAt >= EVERY) ask();
+                else { clearTimeout(timer); timer = setTimeout(ask, EVERY - (Date.now() - askedAt)); }
+            });
+            // Just after the first paint, not on load: slow photos further down would hold the line back
+            timer = setTimeout(ask, 1200);
+        })();
 
         // ─── LIVE COUNTDOWN in the hours card: last order / closing / opening ───
         // Shown only when the next change is an hour away or less: minutes only ("38 นาที"), seconds
@@ -3065,6 +3162,22 @@ export default async function handler(req, res) {
             res.setHeader('Content-Type', 'text/html; charset=utf-8')
             res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate')
             return res.status(200).send(html)
+        }
+
+        // 2b. Free tables right now: asked for by the open page once a minute. No answer = the page shows nothing.
+        if (parsedUrl.searchParams.get('part') === 'tables') {
+            let level = ''
+            try {
+                level = await Promise.race([
+                    fetchTableLevel(),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('Supabase fetch timeout')), 2500))
+                ])
+            } catch (err) {
+                console.warn('[api/link] Table level unavailable:', err.message)
+            }
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.setHeader('Cache-Control', level ? 'public, max-age=0, s-maxage=30, stale-while-revalidate=30' : 'no-store')
+            return res.status(200).send(JSON.stringify({ level }))
         }
 
         // 3. Fetch or retrieve in-memory cached data for /link
