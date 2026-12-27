@@ -138,7 +138,7 @@ const MOODS = [
     { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['น้ำตก คั่วกลิ้งใต้ พาสต้าเผ็ด', 'Nam tok, southern dry curry, spicy pasta', '泰式烤肉沙拉、泰南干咖喱、辣意面', 'ນ້ຳຕົກ ຄົ່ວກິ້ງ ພາສຕ້າເຜັດ'] },
     { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
     { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
-    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['เครื่องดื่มกับของกินเล่น', 'Drinks and snacks', '饮品和小吃', 'ເຄື່ອງດື່ມກັບຂອງກິນຫຼິ້ນ'] }
+    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟ เครื่องดื่ม ของกินเล่น', 'Coffee, drinks and snacks', '咖啡、饮品和小吃', 'ກາເຟ ເຄື່ອງດື່ມ ຂອງກິນຫຼິ້ນ'] }
 ]
 // Doors with the dishes that are on the menu right now; a door with none is left out
 export function buildMoods(menuItems, picks) {
