@@ -14,9 +14,9 @@ const qaData = [
   {
     id: 1,
     thQ: "อาหารของร้านเป็นแนวไหน?",
-    thA: "ตอบ: \"จริตจัด รสชัดเจน\" ครับ พระเอกของร้านคืออาหารใต้ที่นำมาจับแต่งตัวใหม่ ให้หน้าตาทันสมัยแต่รสชาติยังคงความเข้มข้นถึงพริกถึงเครื่อง รับรองว่า \"หรอย\" แน่นอน! นอกจากนี้เรายังมีกลิ่นอายของอาหารอีสานและญี่ปุ่นผสมผสานอยู่เล็กน้อย โดยมีเสิร์ฟทั้งแบบข้าวหน้าจานเดียวทานง่าย และแบบกับข้าวสำหรับแชร์ความอร่อยกัน ไม่ว่าจะเป็นเมนูซอสสไตล์ญี่ปุ่น ไปจนถึงเครื่องดื่มอย่าง Mocktail และ Cocktail เราก็ปรับรสชาติและดึง \"จริต\" ให้มีความจัดจ้าน ชัดเจน ถูกปากคุ้นลิ้นคนไทยทุกเมนูครับ",
+    thA: "ตอบ: \"จริตจัด รสชัดเจน\" ครับ เราเป็นร้านที่มานั่งได้ทั้งวัน มีทั้งข้าวหน้าจานเดียวทานง่าย กับข้าวสำหรับแชร์กัน ของกินเล่น กาแฟ ไปจนถึง Mocktail และ Cocktail รสชาติเข้มข้นถึงพริกถึงเครื่องแบบที่คนไทยคุ้นลิ้น หยิบมาทั้งจากครัวใต้ อีสาน และญี่ปุ่น ส่วนใครไม่ทานเผ็ดก็มีเมนูไม่เผ็ดให้เลือกครับ",
     enQ: "What kind of food do you serve?",
-    enA: "A: \"Bold Attitude, Clear Taste.\" Our highlight is Southern Thai food with a modern twist, keeping the authentic, intense flavors—guaranteed to be \"Roi\" (absolutely delicious)! We also blend in subtle hints of Isan and Japanese cuisines. We serve both convenient single-dish rice bowls and sharing plates. Even our Japanese-style sauces, mocktails, and cocktails are specially crafted with bold, distinct flavors that perfectly suit the Thai palate."
+    enA: "A: \"Bold Attitude, Clear Taste.\" We are a place to stay all day: easy rice bowls, plates to share, snacks, coffee, mocktails and cocktails. The flavors are intense and distinct, the way Thais like them, drawn from Southern Thai, Isan and Japanese kitchens. If you do not eat spicy food, there are mild dishes too."
   },
   {
     id: 2,

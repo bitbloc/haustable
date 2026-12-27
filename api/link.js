@@ -32,7 +32,7 @@ const LAST_CLOSED_DAY_LABEL = { th: 'หยุดจันทร์ 28 ธ.ค.'
 const DEFAULT_SETTINGS = {
     link_shop_name: "In the haus | ร้านในบ้าน นครพนม",
     link_shop_name_th: "ในบ้าน",
-    link_subtitle: "We Make It Bold . จริตจัด รสชัดเต็ม · Real Southern Taste",
+    link_subtitle: "We Make It Bold . จริตจัด รสชัดเจน",
     get link_hours() { return getStoreHoursLabel() },
     link_location_text: "ตัวร้านตั้งอยู่บนถนนสุนทรวิจิตร ใกล้ลานพญาศรีสัตตนาคราช 2 นาที ริมโขง นครพนม",
     link_logo_url: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_logo_url_1778317272888.png",
@@ -60,10 +60,11 @@ const DEFAULT_SETTINGS = {
     link_url_2: "https://www.instagram.com/inthehausth/",
     link_url_3: "https://www.facebook.com/inthehausth/",
     link_url_4: "https://maps.app.goo.gl/ZkjCsDkQdJi4g2EN7",
-    link_tags: "อาหารใต้รสจัด, คาเฟ่ริมโขง, นครพนม, พริกแกงใต้แท้, ที่จอดรถสะดวก, อาหารจานเดียว, จริตจัด รสชัดเต็ม",
-    // Same wording as the Google Ads headline (message match)
-    // One-line identity band at the very top: what only this shop offers (kept short so it never truncates)
-    link_usp: "คาเฟ่ริมโขงที่มีกับข้าวใต้รสนครศรีฯ · จิบชิลตั้งแต่หัววัน ไม่กินเผ็ดก็มาได้",
+    link_tags: "จริตจัด รสชัดเจน, นั่งได้ทั้งวัน, คาเฟ่ริมโขง, กับข้าวรสจัด, อาหารจานเดียว, มีเมนูไม่เผ็ด, ที่จอดรถสะดวก, นครพนม",
+    // One-line identity band at the very top (kept short so it never truncates). The shop is sold as an all-day
+    // place with bold taste, not as a Southern restaurant (owner 2026-12-27): Southern is one of the tastes, never the
+    // headline. Keep the Google Ads headlines in step with this line (message match).
+    link_usp: "ร้านอาหารและคาเฟ่ริมโขง นั่งได้ทั้งวัน · มีทั้งเมนูจัดจ้านและไม่เผ็ด",
     link_sig_name_en_1: "Southern Fish Entrails Curry (Gaeng Tai Pla)",
     link_sig_name_en_2: "Stir-fried Liang Leaves (House Style)",
     link_sig_name_en_3: "Stir-fried Stink Beans with Shrimp",
@@ -73,9 +74,9 @@ const DEFAULT_SETTINGS = {
     link_sig_name_lo_1: "ແກງໄຕປາ (ລົດຊາດຈັດຈ້ານ)",
     link_sig_name_lo_2: "ໃບຫຼຽງຂົ້ວສູດເຮືອນ",
     link_sig_name_lo_3: "ສະຕໍຂົ້ວກຸ້ງລົດຈັດ",
-    link_usp_en: "A Mekong café with real Southern Thai food · Sip from midday, mild dishes for every palate",
-    link_usp_zh: "湄公河畔的咖啡馆，地道泰南家常菜 · 中午就能来坐坐，也有不辣的菜",
-    link_usp_lo: "ຄາເຟ່ແຄມຂອງທີ່ມີອາຫານປັກໃຕ້ແທ້ໆ · ມານັ່ງຊິວໄດ້ຕັ້ງແຕ່ຕອນທ່ຽງ ຄົນບໍ່ກິນເຜັດກໍມີເມນູ",
+    link_usp_en: "Food and coffee by the Mekong, all day · Bold dishes, and mild ones too",
+    link_usp_zh: "湄公河畔的餐厅和咖啡馆，全天都能坐 · 有重口味，也有不辣的菜",
+    link_usp_lo: "ຮ້ານອາຫານ ແລະ ຄາເຟ່ແຄມຂອງ ນັ່ງໄດ້ໝົດມື້ · ມີທັງເມນູລົດຈັດ ແລະ ບໍ່ເຜັດ",
     link_location_short_zh: "湄公河畔 · 距那伽广场车程 2 分钟 · 有停车位",
     link_location_short_lo: "ແຄມຂອງ · ຂັບລົດ 2 ນາທີ ຈາກລານພະຍານາກ · ມີບ່ອນຈອດລົດ",
     link_directions_sub_zh: "距那伽广场 车程 2 分钟",
@@ -96,7 +97,7 @@ const DEFAULT_SETTINGS = {
     // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
     // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
     // that link_spice_map rates 0.
-    link_mood_picks: "94, 10, 109 | 139, 27, 25 | 9, 85, 4 | 58, 57, 18",
+    link_mood_picks: "26, 10, 8 | 139, 27, 25 | 4, 9, 85 | 58, 17, 24",
     // The set listed first (tagged "เริ่มที่ชุดนี้") in each group: menu item id or part of its name
     link_starter_solo_item: "115",
     link_starter_item: "141",
@@ -115,13 +116,14 @@ const DEFAULT_SETTINGS = {
     link_cafe_picks: "อเมริกาโน่ยูสุ, อเมริกาโน่ส้ม, โกโก้ - มินต์, มัทฉะยูสุเฮาส์, อเมริกาโน่มะพร้าว, ลาเต้ (เย็น)"
 }
 
-// Opening line of /link, written as the shop talking: `say` is on screen from the first paint, `reply` answers it a
-// beat later, one spoken chunk at a time (owner 2026-12-25). Each language has its own line, not a translation.
+// Opening line of /link: `say` is on screen from the first paint, `reply` lands a beat later, one spoken chunk at a
+// time (owner 2026-12-25). It leads with the shop's own words, not a region: จริตจัด รสชัดเจน, a place for any hour of
+// the day (owner 2026-12-27). No alcohol here: Thai law limits advertising it. Each language has its own line.
 const STORY = {
-    th: { say: 'คิดถึงใต้', reply: ['ไม่ต้อง', 'กลับ', 'ถึงใต้'], sub: 'รสนครศรีฯ อยู่ริมโขงนี่เอง · ขับรถ 2 นาทีจากลานพญานาค' },
-    en: { say: 'Craving the south?', reply: ['No', 'flight', 'needed.'], sub: 'Real southern Thai cooking, right by the Mekong · 2 min drive from Naga Square' },
-    zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '地道泰南菜，就在湄公河畔 · 距那伽广场车程 2 分钟' },
-    lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ລົດຊາດປັກໃຕ້ແທ້ ຢູ່ແຄມຂອງນີ້ເອງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
+    th: { say: 'จริตจัด', reply: ['รส', 'ชัดเจน'], sub: 'มื้อเที่ยง กาแฟบ่าย ยาวถึงมื้อค่ำ · ริมโขง ขับรถ 2 นาทีจากลานพญานาค' },
+    en: { say: 'Big attitude.', reply: ['Bold', 'flavour.'], sub: 'Lunch, coffee, long dinners · By the Mekong, 2 min from Naga Square' },
+    zh: { say: '有态度', reply: ['够', '味道'], sub: '午餐、下午咖啡、晚餐，全天都能来 · 湄公河畔，距那伽广场车程 2 分钟' },
+    lo: { say: 'ລົດຊາດຈັດຈ້ານ', reply: ['ນັ່ງໄດ້', 'ໝົດມື້'], sub: 'ເຂົ້າທ່ຽງ ກາເຟບ່າຍ ຮອດເຂົ້າແລງ · ແຄມຂອງ ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
 }
 // Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame).
 // `avif` = the light copies on our own address, only while they were made from this same photo
@@ -131,10 +133,10 @@ export function storyPhoto(url, built = BUILT_STORY_PHOTO) {
 }
 
 const MOODS = [
-    { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['แกงใต้ถึงเครื่อง', 'Southern curries', '正宗泰南咖喱', 'ແກງປັກໃຕ້ເຂັ້ມຂຸ້ນ'] },
+    { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['น้ำตก คั่วกลิ้งใต้ พาสต้าเผ็ด', 'Nam tok, southern dry curry, spicy pasta', '泰式烤肉沙拉、泰南干咖喱、辣意面', 'ນ້ຳຕົກ ຄົ່ວກິ້ງ ພາສຕ້າເຜັດ'] },
     { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
     { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
-    { key: 'chill', title: ['แค่อยากนั่งชิล', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟกับของว่าง', 'Coffee and snacks', '咖啡和小吃', 'ກາເຟກັບຂອງຫວ່າງ'] }
+    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['เครื่องดื่มกับของกินเล่น', 'Drinks and snacks', '饮品和小吃', 'ເຄື່ອງດື່ມກັບຂອງກິນຫຼິ້ນ'] }
 ]
 // Doors with the dishes that are on the menu right now; a door with none is left out
 export function buildMoods(menuItems, picks) {
@@ -455,6 +457,16 @@ function setTitleHtml(title) {
         .map((part, i) => i % 2 || !/[\u0E00-\u0EFF]/.test(part) ? escapeHtml(part) : `<span class="nb">${escapeHtml(part)}</span>`).join('')
 }
 
+// Set names on this page say how a set tastes, not which region it is from (owner 2026-12-27). Only the wording shown
+// here changes; the menu, POS and slips keep the names in the database.
+const SET_TITLE_WORDS = [
+    ['จริตใต้', 'จริตจัด'], ['รสชัดใต้', 'รสชัดเจน'],
+    ['Southern Jarit', 'Bold'], ['Bold Southern', 'Big Bold'],
+    ['泰南风味', '重口味'], ['泰南重口味', '重口味'],
+    ['ລົດຊາດປັກໃຕ້', 'ລົດຊາດຈັດຈ້ານ'], ['ລົດຈັດປັກໃຕ້', 'ລົດຈັດຈ້ານ']
+]
+const tasteTitle = text => SET_TITLE_WORDS.reduce((t, [from, to]) => t.replace(from, to), String(text || ''))
+
 // One row of the "First time here?" set chooser
 export function buildSetRow(item, spiceMap) {
     const name = String(item.name || '')
@@ -516,10 +528,10 @@ export function buildSetRow(item, spiceMap) {
         id: item.id,
         group: pax ? `${pax[1]}–${pax[2]}` : '1',
         groupMin: pax ? Number(pax[1]) : 1,
-        title,
-        titleEn,
-        titleZh,
-        titleLo,
+        title: tasteTitle(title),
+        titleEn: tasteTitle(titleEn),
+        titleZh: tasteTitle(titleZh),
+        titleLo: tasteTitle(titleLo),
         dishes,
         dishesEn,
         dishesZh,
@@ -827,7 +839,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         image: OG_IMAGE_URL,
         telephone: '+66985284217',
         priceRange: '฿150–350',
-        servesCuisine: ['Southern Thai', 'Thai', 'Coffee'],
+        servesCuisine: ['Thai', 'Southern Thai', 'Coffee'],
         acceptsReservations: 'https://haustable.vercel.app/booking',
         address: { '@type': 'PostalAddress', streetAddress: '788/1 ถนนสุนทรวิจิตร ตำบลในเมือง', addressLocality: 'อำเภอเมืองนครพนม', addressRegion: 'นครพนม', postalCode: '48000', addressCountry: 'TH' },
         geo: { '@type': 'GeoCoordinates', latitude: 17.390079, longitude: 104.792933 }
@@ -848,8 +860,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     ${isCafe ? `<title>คาเฟ่ริมโขง นครพนม | ในบ้าน (In the haus) ร้านกาแฟใกล้ลานพญานาค</title>
-    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ขับรถ 2 นาทีจากลานพญานาค อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารใต้ให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
-    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ขับรถ 2 นาทีจากลานพญานาค อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
+    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ขับรถ 2 นาทีจากลานพญานาค อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารรสจัดและเมนูไม่เผ็ดให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารและคาเฟ่ นั่งได้ทั้งวัน</title>
+    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ขับรถ 2 นาทีจากลานพญานาค จริตจัด รสชัดเจน นั่งได้ทั้งวัน มีอาหารใต้ จานเดียว เมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
     <link rel="canonical" href="${pageUrl}">
     <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -859,17 +871,17 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="${pageUrl}">
-    <meta property="og:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'อาหารใต้รสชัด ริมโขง'}">
-    <meta property="og:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม จองโต๊ะ & สอบถาม : 098-528-4217">
+    <meta property="og:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'จริตจัด รสชัดเจน ริมโขง'}">
+    <meta property="og:description" content="จริตจัด รสชัดเจน นั่งได้ทั้งวันริมโขง ครบทั้งจานเดียว กับข้าว ของกินเล่น และกาแฟ ร้านอาหารและคาเฟ่นครพนม จองโต๊ะ & สอบถาม : 098-528-4217">
     <meta property="og:image" content="${OG_IMAGE_URL}">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="อาหารใต้ของร้านในบ้าน นครพนม">
+    <meta property="og:image:alt" content="อาหารของร้านในบ้าน นครพนม">
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'อาหารใต้รสชัด ริมโขง'}">
-    <meta name="twitter:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม">
+    <meta name="twitter:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'จริตจัด รสชัดเจน ริมโขง'}">
+    <meta name="twitter:description" content="จริตจัด รสชัดเจน นั่งได้ทั้งวันริมโขง ครบทั้งจานเดียว กับข้าว ของกินเล่น และกาแฟ ร้านอาหารและคาเฟ่นครพนม">
     <meta name="twitter:image" content="${OG_IMAGE_URL}">
 
     <!-- Preconnect + LCP image preload (same srcset/sizes as the visible <img>, so it is never fetched twice) -->
@@ -1129,7 +1141,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             .sets-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-6); align-items: start; }
             .sets-head > :not(.sets-mark) { grid-column: 1; justify-self: start; }
             /* Two rows on the headline's own line grid (SOV_monomon 36px, line-height 1.3), so THAI sits on the
-               baseline of "เพิ่งมาครั้งแรก?" and รสใต้ on the baseline of "เลือกชุดตามจำนวนคน". */
+               baseline of "เพิ่งมาครั้งแรก?" and รสชัด on the baseline of "เลือกชุดตามจำนวนคน". */
             .sets-mark { display: block; grid-column: 2; grid-row: 1; text-align: right; font-family: var(--font-display); font-size: 36px; line-height: 1.3; }
             .sets-mark-row { display: block; }
             .sets-mark-en { display: inline-block; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; line-height: 1; letter-spacing: 0.2em; color: var(--on-plum-2); padding: var(--space-1) calc(var(--space-3) - 0.2em) var(--space-1) var(--space-3); border: 1.5px solid currentColor; border-radius: 999px; }
@@ -1544,7 +1556,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         ${moods.length > 1 ? `<!-- What do you feel like eating: mood first, party size further down -->
         <section class="moods" aria-labelledby="moods-title">
-            <h2 class="moods-title" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากกิน</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么吃？', 'ມື້ນີ້ຢາກກິນແບບໃດ')}</h2>
+            <h2 class="moods-title" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากมา</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么过？', 'ມື້ນີ້ຢາກມາແບບໃດ')}</h2>
             <div class="mood-grid" role="tablist" aria-labelledby="moods-title">
                 ${moods.map((m, i) => `<button type="button" class="mood" role="tab" id="mood-${m.key}" aria-controls="mood-list-${m.key}" aria-selected="${i === 0}" onclick="selectMood('${m.key}')">
                     <img src="${optImg(m.photo, 420)}" alt="" width="280" height="175" loading="lazy" decoding="async">
@@ -1582,7 +1594,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 <h2 class="sets-title" id="sets-title">${tt('<span class="nb">เพิ่งมาครั้งแรก?</span> <span class="nb">เลือกชุดตามจำนวนคน</span>', '<span class="nb">First time here?</span><br>Pick by group size')}</h2>
                 <p class="sets-walkin">${tt('ไม่ต้องจองก็มาได้ · walk-in ได้เลย มีที่จอดรถ', 'No booking needed · walk in anytime · parking')}</p>
                 <a href="#btn-full-menu" class="sets-menu-link" onclick="jumpToFullMenu(event)">${tt(`หรือดูเมนูทั้งหมด ${menuItems.length} รายการ`, `Or see the full menu · ${menuItems.length} items`, `或查看完整菜单 · ${menuItems.length} 项`, `ຫຼື ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)} <span class="arrow">↓</span></a>
-                <div class="sets-mark" aria-hidden="true"><span class="sets-mark-row"><span class="sets-mark-en">THAI</span></span><span class="sets-mark-row"><span class="sets-mark-th">รสใต้</span></span></div>
+                <div class="sets-mark" aria-hidden="true"><span class="sets-mark-row"><span class="sets-mark-en">BOLD</span></span><span class="sets-mark-row"><span class="sets-mark-th">รสชัด</span></span></div>
             </div>
             ${setGroups.length > 1 ? `
             <div class="set-tabs" role="tablist" aria-label="มากี่คน">
@@ -1821,7 +1833,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         <!-- Footer: dense colophon -->
         <footer>
             <div class="footer-brand">${shopName}</div>
-            <div class="footer-sub">จริตจัด รสชัดเจน · Real Southern Taste</div>
+            <div class="footer-sub">จริตจัด รสชัดเจน · We Make It Bold</div>
             <p class="footer-seo">ในบ้าน นครพนม · ร้านอาหารและคาเฟ่ริมโขงสำหรับคนที่มองหาร้านน่านั่งในนครพนม · อาหารรสชัด กาแฟ และเครื่องดื่ม มื้อกลางวันถึงมื้อค่ำ · ร้านเด็ดนครพนม · ร้านอาหารริมโขงใกล้ฉัน · คาเฟ่ นครพนม · ร้านกาแฟ นครพนม · จริตจัด รสชัดเจน ที่นี่นครพนม</p>
             <div class="footer-copy">© ${new Date().getFullYear()} In the haus · Nakhon Phanom</div>
         </footer>
