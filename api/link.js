@@ -98,8 +98,9 @@ const DEFAULT_SETTINGS = {
     link_story_image: STORY_PHOTO_URL,
     // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
     // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
-    // that link_spice_map rates 0.
-    link_mood_picks: "26, 10, 8 | 139, 27, 25 | 4, 9, 85 | 58, 17, 24",
+    // that link_spice_map rates 0, and the third to one-plate meals (its cheapest dish is the "from" price on the door).
+    // The lists share one space on the page, so give every door the same number of dishes.
+    link_mood_picks: "26, 10, 8, 138, 112 | 139, 27, 25, 7, 96 | 4, 9, 85, 11, 101 | 58, 66, 17, 24, 23",
     // The set listed first (tagged "เริ่มที่ชุดนี้") in each group: menu item id or part of its name
     link_starter_solo_item: "115",
     link_starter_item: "141",
@@ -135,12 +136,13 @@ export function storyPhoto(url, built = BUILT_STORY_PHOTO) {
 }
 
 // 'chill' names craft beer as a plain fact by the owner's decision (2026-12-27). Keep it that way: no brand, beer photo
-// or inviting words, because this page is the Google Ads landing page.
+// or inviting words, because this page is the Google Ads landing page. `note` is a last row with no price or photo.
 const MOODS = [
     { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['น้ำตก คั่วกลิ้งใต้ พาสต้าเผ็ด', 'Nam tok, southern dry curry, spicy pasta', '泰式烤肉沙拉、泰南干咖喱、辣意面', 'ນ້ຳຕົກ ຄົ່ວກິ້ງ ພາສຕ້າເຜັດ'] },
     { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
     { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
-    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟ คราฟต์เบียร์ <span class="nb">ของกินเล่น</span>', 'Coffee, craft beer and snacks', '咖啡、精酿啤酒和小吃', 'ກາເຟ ຄຣາຟເບຍ ຂອງກິນຫຼິ້ນ'] }
+    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟ คราฟต์เบียร์ <span class="nb">ของกินเล่น</span>', 'Coffee, craft beer and snacks', '咖啡、精酿啤酒和小吃', 'ກາເຟ ຄຣາຟເບຍ ຂອງກິນຫຼິ້ນ'],
+        note: { name: ['คราฟต์เบียร์', 'Craft beer', '精酿啤酒', 'ຄຣາຟເບຍ'], text: ['มีที่ร้าน ดูรายการได้ที่โต๊ะ', 'Available at the shop, see the list at your table', '店内有售，酒单请在桌边查看', 'ມີທີ່ຮ້ານ ເບິ່ງລາຍການໄດ້ທີ່ໂຕະ'] } }
 ]
 // Doors with the dishes that are on the menu right now; a door with none is left out
 export function buildMoods(menuItems, picks) {
@@ -149,7 +151,7 @@ export function buildMoods(menuItems, picks) {
         const items = (lists[i] || []).map(id => menuItems.find(x => String(x.id) === id)).filter(Boolean)
         const photo = (items.find(x => x.image_url) || {}).image_url
         const from = items.length ? Math.min(...items.map(x => Number(x.price) || Infinity)) : 0
-        return { key: m.key, title: m.title, sub: m.sub(from), items, photo }
+        return { key: m.key, title: m.title, sub: m.sub(from), items, photo, note: m.note }
     }).filter(m => m.items.length > 0 && m.photo)
 }
 // The reply waits for a breath, then lands in spoken chunks. Latin words need their spaces kept between the chunks.
@@ -1358,6 +1360,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .item-desc { font-size: var(--text-sm); color: var(--color-muted); margin-top: 2px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
         .modifier-tag { display: inline-block; font-size: var(--text-xs); font-weight: 600; padding: 0 var(--space-2); border: 1px solid var(--color-rule); border-radius: var(--radius); background: var(--color-paper-2); margin-bottom: 2px; }
         .item-price { font-size: var(--text-md); font-weight: 600; margin-top: var(--space-1); }
+        .item-note { font-size: var(--text-md); line-height: 1.55; color: var(--color-muted); }
         .item-row .heat { margin-top: var(--space-1); }
         .item-thumb { width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--color-rule); flex-shrink: 0; background: var(--color-paper-2); }
         /* Full menu: the main way into all dishes, so a full-width ink block rather than a quiet row */
@@ -1627,6 +1630,12 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                         </div>
                         ${item.image_url ? `<img src="${optImg(item.image_url, 128)}" alt="" class="item-thumb" loading="lazy" width="64" height="64">` : ''}
                     </div>`).join('')}
+                    ${m.note ? `<div class="item-row">
+                        <div class="item-info">
+                            <div class="item-name">${tt(...m.note.name)}</div>
+                            <div class="item-note">${tt(...m.note.text)}</div>
+                        </div>
+                    </div>` : ''}
                 </div>`).join('')}
             </div>
         </section>` : ''}
