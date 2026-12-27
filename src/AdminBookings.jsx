@@ -4,6 +4,8 @@ import AdminPageHeader, { AdminTabs } from './components/admin/AdminPageHeader'
 import { AdminStatStrip, AdminFilterChips, AdminSearch, AdminSelect, AdminToolbar } from './components/admin/AdminKit'
 import { supabase } from './lib/supabaseClient'
 import SlipModal from './components/shared/SlipModal'
+import { LinemanTag, LinemanStockOnly } from './components/shared/LinemanBillTag'
+import { linemanDisplay, linePriceText } from './utils/linemanDisplay'
 import ViewSlipModal from './components/shared/ViewSlipModal'
 import HoldToDeleteButton from './components/HoldToDeleteButton'
 import ManualBookingModal from './components/admin/ManualBookingModal'
@@ -895,6 +897,7 @@ export default function AdminBookings() {
                                     const customerPhone = booking.pickup_contact_phone || booking.profiles?.phone_number || '—'
                                     const itemCount = booking.order_items?.reduce((sum, item) => sum + item.quantity, 0) || 0
                                     const transfer = parseTableTransferInfo(booking, bookings)
+                                    const lm = linemanDisplay(booking)
 
                                     const paymentInfo = getBookingPaymentStatusInfo(booking)
                                     const { totalAmt, remainingDue, isCancelledOrVoid, isFullyPaid, isPartialPaid, isUnpaid } = paymentInfo
@@ -942,9 +945,13 @@ export default function AdminBookings() {
                                             <td className="p-3 border-r border-[var(--color-rule)]">
                                                 <div className="flex flex-col gap-1">
                                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                                        <span className={`px-1.5 py-0.2 text-[11px] font-bold border ${origin.badgeClass}`}>
-                                                            {origin.shortTag}
-                                                        </span>
+                                                        {lm ? (
+                                                            <LinemanTag booking={booking} />
+                                                        ) : (
+                                                            <span className={`px-1.5 py-0.2 text-[11px] font-bold border ${origin.badgeClass}`}>
+                                                                {origin.shortTag}
+                                                            </span>
+                                                        )}
                                                         {isDineIn && (
                                                             <span className="text-xs font-bold text-[var(--color-ink)]">
                                                                 {booking.tables_layout?.table_name || 'UNASSIGNED'} · {booking.pax || 2}P
@@ -1003,9 +1010,13 @@ export default function AdminBookings() {
                                             {/* Order & Value */}
                                             <td className="p-3 border-r border-[var(--color-rule)] tabular-nums">
                                                 <div className="flex flex-col gap-0.5">
-                                                    <div className="font-bold text-xs text-[var(--color-ink)]">
-                                                        ฿{formatCurrency(booking.total_amount)}
-                                                    </div>
+                                                    {lm ? (
+                                                        <LinemanStockOnly booking={booking} className="text-xs" />
+                                                    ) : (
+                                                        <div className="font-bold text-xs text-[var(--color-ink)]">
+                                                            ฿{formatCurrency(booking.total_amount)}
+                                                        </div>
+                                                    )}
 
                                                     <div className="flex items-center gap-1.5 text-xs flex-wrap">
                                                         <span className="text-[var(--color-neutral)]">
@@ -1051,9 +1062,13 @@ export default function AdminBookings() {
                                                         </span>
                                                     )}
 
-                                                    {/* Payment Status Indicator */}
+                                                    {/* Payment Status Indicator (a LINE MAN bill takes no shop payment) */}
                                                     {!isCancelledOrVoid && (
-                                                        isFullyPaid ? (
+                                                        lm ? (
+                                                            <span className="inline-flex items-center px-1.5 py-0.5 text-[11px] leading-normal font-bold border bg-[var(--color-paper)] text-[var(--brand-plum)] border-[var(--brand-plum)]">
+                                                                {lm.paymentLabel}
+                                                            </span>
+                                                        ) : isFullyPaid ? (
                                                             <span className="inline-flex items-center px-1.5 py-0.2 text-[11px] tabular-nums font-bold border bg-[oklch(92%_0.02_140)] text-[oklch(30%_0.08_140)] border-[oklch(45%_0.08_140)]">
                                                                 PAID (จ่ายแล้ว)
                                                             </span>
@@ -1168,6 +1183,7 @@ export default function AdminBookings() {
                 const booking = bookings.find(b => b.id === id)
                 if (!booking) return null
                 const transfer = parseTableTransferInfo(booking, bookings)
+                const lm = linemanDisplay(booking)
                 const paymentInfo = getBookingPaymentStatusInfo(booking)
                 const { totalAmt, remainingDue, isCancelledOrVoid, isFullyPaid, isPartialPaid, isUnpaid } = paymentInfo
 
@@ -1178,6 +1194,7 @@ export default function AdminBookings() {
                                 <span className="font-bold text-xs text-[var(--color-ink)]">
                                     ORDER BREAKDOWN · #{getShortBookingId(booking)}
                                 </span>
+                                <LinemanTag booking={booking} />
                                 <span className="text-xs text-[var(--color-neutral)]">
                                     ORDERED: {formatThaiTime(booking.created_at)} | APPOINTMENT: {formatThaiTime(booking.booking_time)}
                                 </span>
@@ -1262,10 +1279,10 @@ export default function AdminBookings() {
                                                 x{item.quantity}
                                             </div>
                                             <div className="col-span-2 text-right text-[var(--color-neutral)]">
-                                                ฿{formatCurrency(unitPrice)}
+                                                {linePriceText(booking, unitPrice, (n) => `฿${formatCurrency(n)}`)}
                                             </div>
                                             <div className="col-span-2 text-right font-bold text-[var(--color-ink)]">
-                                                ฿{formatCurrency(lineTotal)}
+                                                {linePriceText(booking, lineTotal, (n) => `฿${formatCurrency(n)}`)}
                                             </div>
                                         </div>
                                     )
@@ -1299,6 +1316,12 @@ export default function AdminBookings() {
                                 )}
                             </div>
 
+                            {lm ? (
+                            <div className="bg-[var(--color-paper-2)] p-3 border border-[var(--color-rule)] space-y-1.5">
+                                <LinemanStockOnly booking={booking} long className="block text-base" />
+                                <p className="text-xs text-[var(--color-muted)] leading-normal">{lm.title} · {lm.stateLabel}</p>
+                            </div>
+                            ) : (
                             <div className="bg-[var(--color-paper-2)] p-3 border border-[var(--color-rule)] space-y-1.5 text-xs tabular-nums">
                                 <div className="flex justify-between text-[var(--color-muted)]">
                                     <span>SUBTOTAL:</span>
@@ -1343,6 +1366,7 @@ export default function AdminBookings() {
                                     ) : null}
                                 </div>
                             </div>
+                            )}
                         </div>
                     </div>
                 )

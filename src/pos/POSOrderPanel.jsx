@@ -16,6 +16,7 @@ import { stopStaffCallLoop } from '../utils/audioHelper';
 import { clearTableStaffCalls } from '../utils/tableStaffCalls';
 import { sendTrackingBroadcast, sendPOSBroadcast } from '../utils/realtimeNotifier';
 import { isLinemanBooking, linemanBillTitle, linemanContactName, LINEMAN_NOTE_TH } from '../utils/linemanHelper';
+import { saveMemberProfile } from '../utils/memberProfileSave';
 
 const STAMP_PUNCHCARD_SLOTS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
@@ -162,17 +163,13 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 }
             }
 
-            const { error } = await supabase
-                .from('profiles')
-                .update({
-                    display_name: cleanDisplayName,
-                    nickname: cleanNickname,
-                    phone_number: cleanPhone
-                })
-                .eq('id', editingProfile.id);
-            
-            if (error) throw error;
-            
+            // Throws when nothing was written, so the success toast below is always true
+            await saveMemberProfile(supabase, editingProfile.id, {
+                display_name: cleanDisplayName,
+                nickname: cleanNickname,
+                phone_number: cleanPhone
+            }, 'เครื่อง POS นี้ไม่มีสิทธิ์แก้ ให้แอดมินแก้ที่หลังร้าน');
+
             toast.success("บันทึกการแก้ไขข้อมูลลูกค้าเรียบร้อยแล้ว");
             setEditingProfile(null);
             
@@ -190,7 +187,7 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
             }
         } catch (err) {
             console.error("Error updating profile:", err);
-            toast.error("ไม่สามารถบันทึกข้อมูลลูกค้าได้: " + (err.message || err));
+            toast.error("ไม่สามารถบันทึกข้อมูลลูกค้าได้: " + (err.message || err), { duration: 8000 });
         } finally {
             setIsSavingProfile(false);
         }
@@ -235,15 +232,13 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 return;
             }
 
-            // 2. Register account via Edge Function with default pass: inthehaus
+            // 2. Register account via Edge Function (the server sets a random password nobody uses)
             const defaultEmail = `${cleanPhone}@inthehaus.com`;
-            const defaultPassword = 'inthehaus';
 
             const { data: resData, error: fnError } = await supabase.functions.invoke('manage-booking', {
                 body: {
                     action: 'register_account',
                     email: defaultEmail,
-                    password: defaultPassword,
                     profileData: {
                         display_name: nameTrim,
                         phone_number: cleanPhone
@@ -275,7 +270,9 @@ const POSOrderPanel = React.memo(function POSOrderPanel({
                 };
             }
 
-            toast.success(`สมัครสมาชิกสำเร็จ! เบอร์: ${cleanPhone} (รหัสผ่านเข้าดูคะแนน: inthehaus)`);
+            toast.success(resData?.alreadyMember
+                ? `เบอร์ ${cleanPhone} เป็นสมาชิกอยู่แล้ว เชื่อมต่อบิลเรียบร้อย`
+                : `สมัครสมาชิกสำเร็จ! เบอร์: ${cleanPhone}`);
             
             await onAttachCustomer?.(newMember);
 

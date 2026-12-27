@@ -34,7 +34,12 @@ export type TokenUsage = {
 
 const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0))
 
-export function estimateCostUsd(model: string, usage: TokenUsage): number {
+// Message Batches API: every token type at half price (Anthropic pricing docs).
+const BATCH_DISCOUNT = 0.5
+
+export type CostOptions = { batch?: boolean }
+
+export function estimateCostUsd(model: string, usage: TokenUsage, opts: CostOptions = {}): number {
   const input = n(usage.input_tokens)
   const output = n(usage.output_tokens)
   const cacheRead = n(usage.cache_read_input_tokens)
@@ -43,7 +48,7 @@ export function estimateCostUsd(model: string, usage: TokenUsage): number {
   const promptTokens = input + cacheRead + cacheWrite
   const price = row ? (row.longPrompt && promptTokens > HAIKU_LONG_PROMPT ? row.longPrompt : row.price) : UNKNOWN
   const usd = (input * price.input + output * price.output + cacheRead * price.cacheRead + cacheWrite * price.cacheWrite) / 1_000_000
-  return Number(usd.toFixed(6))
+  return Number((opts.batch ? usd * BATCH_DISCOUNT : usd).toFixed(6))
 }
 
 // THB per USD, fetched at most twice a day per instance. The fallback matches
@@ -71,6 +76,8 @@ export type UsageRow = {
   feature: string
   model: string
   usage: TokenUsage
+  /** Answered through the Message Batches API (half price). */
+  batch?: boolean
 }
 
 /** Insert one usage row with the service role. Never throws: logging must not break a reply. */
@@ -79,7 +86,7 @@ export async function logAiUsage(row: UsageRow): Promise<void> {
     const url = Deno.env.get('SUPABASE_URL')
     const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
     if (!url || !key) return
-    const costUsd = estimateCostUsd(row.model, row.usage)
+    const costUsd = estimateCostUsd(row.model, row.usage, { batch: row.batch })
     const rate = await usdToThbRate()
     const resp = await fetch(`${url}/rest/v1/ai_usage_log`, {
       method: 'POST',

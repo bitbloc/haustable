@@ -10,6 +10,8 @@ import { formatOrderItemOptions } from '../../utils/menuHelper'
 import { parseTableTransferInfo } from '../../utils/tableTransferHelper'
 import { addLocallyPrintedIds, markItemsPrinted } from '../../utils/printClaim'
 import { needsPrintedSlip } from '../../utils/linemanHelper'
+import { linemanDisplay, LINEMAN_LINE_PRICE, stripLinemanMarkers } from '../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from './LinemanBillTag'
 
 const BAR_CATEGORIES = [
     '7524bb8a-4698-45c6-aa17-d8ccc296f667', // Coffee
@@ -1313,6 +1315,9 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
     
     const isOnlinePickup = isOnlineSource && isPickupOrder && !isLineman
     const isOnlineBooking = isOnlineSource && !isPickupOrder && sourceLower !== 'qr' && !isLineman
+    // Back office only: a LINE MAN bill is stock only, so its slip shows no money, no payment
+    // and no QR. The POS (isAdmin false) renders exactly as before.
+    const adminLineman = isAdmin ? linemanDisplay(booking) : null
 
     // Scheduled Pickup / Booking appointment timestamp (when customer arrives/picks up)
     const bookingAppointmentRaw = booking.booking_time || booking.pickup_time || booking.service_time
@@ -1452,8 +1457,8 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                         </div>
                     )}
 
-                    {/* Payment Method Selector (Only for Billing / Receipt tabs) */}
-                    {(activeTab === 'billing' || activeTab === 'receipt') && (
+                    {/* Payment Method Selector (Only for Billing / Receipt tabs; none for a LINE MAN bill) */}
+                    {(activeTab === 'billing' || activeTab === 'receipt') && !adminLineman && (
                         <div className="flex items-center justify-between bg-white border border-[var(--color-rule)] p-2 px-3 rounded-lg mt-2.5">
                             <span className="text-[11px] font-sans font-bold text-[var(--color-muted)]">
                                 ช่องทางชำระเงิน:
@@ -1541,9 +1546,13 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                                         {booking.tables_layout ? 'TABLE / โต๊ะ' : 'ORDER TYPE / ประเภท'}
                                     </span>
                                     <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
-                                        <span className="text-xl font-black text-[var(--color-ink)] leading-tight">
-                                            {booking.tables_layout?.table_name || (isPickupOrder ? 'รับกลับ (PICKUP)' : 'ทานที่ร้าน')}
-                                        </span>
+                                        {adminLineman ? (
+                                            <LinemanTag booking={booking} size="lg" />
+                                        ) : (
+                                            <span className="text-xl font-black text-[var(--color-ink)] leading-tight">
+                                                {booking.tables_layout?.table_name || (isPickupOrder ? 'รับกลับ (PICKUP)' : 'ทานที่ร้าน')}
+                                            </span>
+                                        )}
                                         {transfer.isMergedSource && (
                                             <span className="px-1.5 py-0.2 bg-[var(--color-paper-2)] text-[var(--brand-plum)] border border-[var(--brand-plum)] text-[9px] font-mono font-bold rounded-xs">
                                                 โต๊ะรวม ➔ {transfer.targetTableDisplay || `โต๊ะ ${transfer.mergedToTable}`}
@@ -1646,7 +1655,7 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                                                 </div>
                                                 {!isKitchenTab && (
                                                     <span className="font-mono text-right shrink-0 text-[var(--color-ink)] font-medium">
-                                                        ฿{lineTotal.toLocaleString()}
+                                                        {adminLineman ? LINEMAN_LINE_PRICE : `฿${lineTotal.toLocaleString()}`}
                                                     </span>
                                                 )}
                                             </div>
@@ -1666,8 +1675,16 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                             </div>
                         </div>
 
+                        {/* LINE MAN: stock only, in place of the totals */}
+                        {!isKitchenTab && adminLineman && (
+                            <div className="border-t-2 border-[var(--color-ink)] pt-2.5 space-y-0.5">
+                                <LinemanStockOnly booking={booking} long className="block text-base" />
+                                <div className="text-xs text-[var(--color-muted)] leading-normal">{adminLineman.title} · {adminLineman.stateLabel}</div>
+                            </div>
+                        )}
+
                         {/* TOTALS SUMMARY */}
-                        {!isKitchenTab && (
+                        {!isKitchenTab && !adminLineman && (
                             <div className="border-t-2 border-[var(--color-ink)] pt-2.5 space-y-1.5 font-mono text-xs">
                                 <div className="flex justify-between text-[var(--color-neutral)]">
                                     <span>รวมค่าอาหาร (SUBTOTAL):</span>
@@ -1744,7 +1761,7 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                         )}
 
                         {/* BILL TAB: DYNAMIC PROMPTPAY QR CODE */}
-                        {activeTab === 'billing' && qrCodeUrl && (
+                        {activeTab === 'billing' && qrCodeUrl && !adminLineman && (
                             <div className="pt-2 border-t border-[var(--color-paper-3)] text-center space-y-1.5 flex flex-col items-center">
                                 <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-[var(--color-muted)]">
                                     SCAN TO PAY / สแกนชำระเงิน
@@ -1763,7 +1780,7 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                         )}
 
                         {/* RECEIPT TAB: PAYMENT METHOD & STATUS (Dieter Rams Minimalist Banner, No decorative stamp) */}
-                        {activeTab === 'receipt' && (() => {
+                        {activeTab === 'receipt' && !adminLineman && (() => {
                             const isCash = paymentMethod === 'cash';
                             const totalAmt = Number(booking.total_amount) || displayTotalAmount;
                             const cashDetails = isCash ? extractCashDetails(booking, totalAmt) : null;
@@ -1803,7 +1820,7 @@ export default function SlipModal({ booking, type, isAdmin = false, onClose }) {
                         {/* Customer & Staff Notes */}
                         {(() => {
                             const cleanCust = getCleanCustomerNote(booking.customer_note);
-                            const cleanStaff = getCleanStaffRemark(booking.staff_remark);
+                            const cleanStaff = getCleanStaffRemark(adminLineman ? stripLinemanMarkers(booking.staff_remark) : booking.staff_remark);
                             if (!cleanCust && !cleanStaff) return null;
                             return (
                                 <div className="bg-[var(--color-paper)] border border-[var(--color-paper-3)] p-2.5 rounded-sm font-sans text-xs space-y-1">

@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { fetchAndSortMenu, invalidateMenuCache } from '../utils/menuHelper'
+import { fetchAndSortMenu, invalidateMenuCache, hideStaffOnly } from '../utils/menuHelper'
 import { supabase } from '../lib/supabaseClient'
 
 // live: keep a realtime channel on the menu tables (only while the menu is on screen).
 // The fetch itself is shared with BookingContext through menuHelper's cache / in-flight promise.
-export function useMenuData({ live = true } = {}) {
+// customerFacing: leave out the staff-only categories (customer pages). The staff phone keeps them.
+export function useMenuData({ live = true, customerFacing = false } = {}) {
     const [menuItems, setMenuItems] = useState([])
     const [categories, setCategories] = useState([])
     const [loading, setLoading] = useState(true)
@@ -15,7 +16,10 @@ export function useMenuData({ live = true } = {}) {
         if (isMountedRef.current) setError(null)
         try {
             if (force) invalidateMenuCache()
-            const { menuItems: sorted, categories: cats } = await fetchAndSortMenu(force)
+            const loaded = await fetchAndSortMenu(force)
+            const { menuItems: sorted, categories: cats } = customerFacing
+                ? hideStaffOnly(loaded.menuItems, loaded.categories)
+                : loaded
             if (isMountedRef.current) {
                 setMenuItems(sorted || [])
                 setCategories(cats || [])
@@ -26,7 +30,7 @@ export function useMenuData({ live = true } = {}) {
         } finally {
             if (isMountedRef.current) setLoading(false)
         }
-    }, [])
+    }, [customerFacing])
 
     useEffect(() => {
         isMountedRef.current = true

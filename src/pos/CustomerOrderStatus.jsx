@@ -17,29 +17,15 @@ import { getShortBookingId } from '../utils/printerHelper';
 import { sendPOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeNotifier';
 import { isValidUuid } from '../utils/urlHelper';
 import { resolveTableIdentifier } from '../utils/tableResolver';
-import CustomerGoogleReviewCard from '../components/pos/CustomerGoogleReviewCard';
+import CustomerBillScreen from './CustomerBillScreen';
+import { billClosedAt, billStage, clearPaidBill, isBookingActiveAndFresh, isPaidBillVisible, readPaidBill, savePaidBill } from './billPageState';
 import { useTableStrings } from './customerOrderStrings';
-
-// Session freshness validator (Discards sessions older than 16 hours from previous days)
-function isBookingActiveAndFresh(booking) {
-    if (!booking) return false;
-    if (!['pending', 'confirmed', 'seated', 'preparing', 'ready'].includes(booking.status)) return false;
-    if (booking.booking_time) {
-        const bookingAgeMs = Date.now() - new Date(booking.booking_time).getTime();
-        const MAX_SESSION_AGE_MS = 16 * 60 * 60 * 1000; // 16 hours
-        if (bookingAgeMs > MAX_SESSION_AGE_MS) {
-            console.warn('[Status] Stale booking session detected (>16h):', booking.id);
-            return false;
-        }
-    }
-    return true;
-}
 
 export default function CustomerOrderStatus() {
     const { tableId } = useParams();
-    const { tt, loc } = useTableStrings();
+    const { lang, tt, loc } = useTableStrings();
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
 
     // UI States
     const [showPaxModal, setShowPaxModal] = useState(false);
@@ -52,6 +38,11 @@ export default function CustomerOrderStatus() {
     const [googleReviewUrl, setGoogleReviewUrl] = useState('https://g.page/r/CXmnpQhwM5MYEBM/review');
     const [resolvedTableInfo, setResolvedTableInfo] = useState(null);
     const [showOrderSuccessBanner, setShowOrderSuccessBanner] = useState(false);
+
+    // The bill page takes over once the guest asks for the bill. Right after sending an order the
+    // order page comes first, even if an earlier request is still marked on the bill.
+    const [askedBillId, setAskedBillId] = useState(null);
+    const [showOrder, setShowOrder] = useState(searchParams.get('ordered') === '1');
 
     const activeBookingIdRef = useRef(null);
     const isFetchingRef = useRef(false);
@@ -221,6 +212,34 @@ export default function CustomerOrderStatus() {
             const rawToken = localStorage.getItem(`table_${tableId}_token`) || localStorage.getItem(`table_${numericTableId}_token`);
             const savedToken = (rawToken && rawToken !== 'null' && rawToken !== 'undefined' && isValidUuid(rawToken)) ? rawToken.trim() : null;
             
+            // The bill this phone was following, even after staff closed it: thank the guest instead of
+            // showing an empty page. A bill the phone has a token for comes first.
+            const paidNote = readPaidBill();
+            const followedId = activeBookingIdRef.current || (paidNote?.tableId === numericTableId ? paidNote.id : null);
+            if (savedToken || followedId) {
+                const own = supabase.from('bookings').select('*, tables_layout(*)').eq('status', 'completed');
+                const { data: closedBill } = await (savedToken ? own.eq('tracking_token', savedToken) : own.eq('id', followedId))
+                    .order('booking_time', { ascending: false })
+                    .limit(1)
+                    .maybeSingle();
+
+                if (isPaidBillVisible(closedBill, billClosedAt(closedBill))) {
+                    savePaidBill(closedBill);
+                    // The next order must open a new bill, so the closed bill's token goes
+                    if (tableId) localStorage.removeItem(`table_${tableId}_token`);
+                    localStorage.removeItem(`table_${numericTableId}_token`);
+                    const { data: closedItems } = await supabase
+                        .from('order_items')
+                        .select('*, menu_items(name)')
+                        .eq('booking_id', closedBill.id);
+                    setOrderItems(closedItems || []);
+                    setBooking(closedBill);
+                    activeBookingIdRef.current = closedBill.id;
+                    await fetchSettings();
+                    return numericTableId;
+                }
+            }
+
             let query = supabase
                 .from('bookings')
                 .select('*, tables_layout(*)')
@@ -261,6 +280,9 @@ export default function CustomerOrderStatus() {
             }
             setBooking(bookingData);
             activeBookingIdRef.current = bookingData.id;
+            clearPaidBill();
+            // Staff opening the table removes the tag; keep the bill page once the request was seen
+            if (bookingData.staff_remark?.includes('[CALL_BILL]')) setAskedBillId(bookingData.id);
 
             // Fetch order items for this booking
             const { data: itemsData } = await supabase
@@ -321,7 +343,11 @@ export default function CustomerOrderStatus() {
                 new Promise((resolve) => setTimeout(resolve, 1500))
             ]);
 
-            toast.success(tt('toastBillRequested'));
+            // The bill page itself says staff are coming; only a repeated call needs its own answer
+            if (askedBillId === booking.id) toast.success(tt('toastBillRequested'));
+            setAskedBillId(booking.id);
+            setShowOrder(false);
+            setSearchParams({}, { replace: true }); // drop ?ordered=1, so a reload comes back to the bill page
             fetchActiveOrder(true);
         } catch (err) {
             console.error('Request bill failed:', err);
@@ -363,6 +389,28 @@ export default function CustomerOrderStatus() {
                     {tt('stGoToMenu')}
                 </button>
             </div>
+        );
+    }
+
+    const stage = billStage(booking, { askedHere: askedBillId === booking.id, showOrder });
+    if (stage !== 'order') {
+        const tableName = resolvedTableInfo?.table_name || booking.tables_layout?.table_name || tableId;
+        return (
+            <CustomerBillScreen
+                key={booking.id}
+                stage={stage}
+                booking={booking}
+                items={orderItems}
+                tableName={tableName}
+                closedAt={billClosedAt(booking)}
+                reviewUrl={googleReviewUrl}
+                requesting={requestingBill}
+                onCallAgain={handleRequestBill}
+                onOrderMore={() => navigate(`/table/${encodeURIComponent(tableName)}`)}
+                tt={tt}
+                loc={loc}
+                lang={lang}
+            />
         );
     }
 
@@ -505,12 +553,6 @@ export default function CustomerOrderStatus() {
                         })}
                     </div>
                 </section>
-
-                {/* Google Review 5-Star Invitation Card */}
-                <CustomerGoogleReviewCard
-                    variant="card"
-                    googleReviewUrl={googleReviewUrl}
-                />
 
                 {/* In-Store Interactive Arcade Playground */}
                 <section className="bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-sm p-4 shadow-sm relative overflow-hidden">

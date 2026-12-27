@@ -708,7 +708,7 @@ export default function AdsLandingPage() {
                         {/* Full Menu Accordion Content */}
                         {showAllMenu && (
                             <div className="w-full overflow-hidden border-b border-[var(--color-hallmark-rule)] animate-fade-in transition-all duration-300">
-                                {menuCategories.map((category) => {
+                                {menuCategories.filter(category => category.staff_only !== true).map((category) => {
                                     const categoryItems = menuItems.filter(item => item.category_id === category.id);
                                     if (categoryItems.length === 0) return null;
 

@@ -1,6 +1,8 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · component: OnlineAdvanceOrdersHub · theme: Atelier (Thai Modern OKLCH) */
 import React, { useState, useMemo } from 'react'
 import { getThaiDate, formatThaiTimeOnly, formatThaiDateOnly } from '../../../utils/timeUtils'
+import { linemanDisplay } from '../../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from '../../shared/LinemanBillTag'
 
 /**
  * Format relative schedule label for online bookings & pickups
@@ -63,8 +65,8 @@ export function classifyOnlineOrder(booking) {
             type: 'lineman',
             label: 'LINE MAN DELIVERY',
             shortTag: 'LINE MAN',
-            tagClass: 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)] border-[var(--status-ok-border)]',
-            accentClass: 'border-l-[var(--status-ok-fill)]'
+            tagClass: 'bg-[var(--color-paper)] text-[var(--brand-plum)] border-[var(--brand-plum)]',
+            accentClass: 'border-l-[var(--brand-plum)]'
         }
     }
 
@@ -360,6 +362,7 @@ export default function OnlineAdvanceOrdersHub({
                                 const isReady = order.status === 'ready'
                                 const isSeated = order.status === 'seated'
                                 const isUrgent = isPending || (hasSlip && !order.staff_remark?.includes('[SLIP_VERIFIED]'))
+                                const lm = linemanDisplay(order)
 
                                 return (
                                     <div
@@ -382,9 +385,13 @@ export default function OnlineAdvanceOrdersHub({
                                                     {scheduleLabel}
                                                 </span>
 
-                                                <span className={`tabular-nums text-[11px] font-medium px-2 py-0.5 rounded-md border ${classified.tagClass}`}>
-                                                    {classified.shortTag}
-                                                </span>
+                                                {lm ? (
+                                                    <LinemanTag booking={order} />
+                                                ) : (
+                                                    <span className={`tabular-nums text-[11px] font-medium px-2 py-0.5 rounded-md border ${classified.tagClass}`}>
+                                                        {classified.shortTag}
+                                                    </span>
+                                                )}
 
                                                 <span className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
                                                     isPending
@@ -393,7 +400,7 @@ export default function OnlineAdvanceOrdersHub({
                                                             ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok-ink)] border-[var(--status-ok-border)]'
                                                             : 'bg-[var(--color-paper-2)] text-[var(--color-muted)] border-[var(--color-paper-3)]'
                                                 }`}>
-                                                    {isPending ? 'รอตรวจสอบ' : isConfirmed ? 'ยืนยันแล้ว' : isPreparing ? 'กำลังเตรียม' : isReady ? 'พร้อมรับ' : isSeated ? 'นั่งที่โต๊ะ' : order.status}
+                                                    {lm ? lm.stateLabel : isPending ? 'รอตรวจสอบ' : isConfirmed ? 'ยืนยันแล้ว' : isPreparing ? 'กำลังเตรียม' : isReady ? 'พร้อมรับ' : isSeated ? 'นั่งที่โต๊ะ' : order.status}
                                                 </span>
 
                                                 {hasSlip && (
@@ -405,9 +412,13 @@ export default function OnlineAdvanceOrdersHub({
 
                                             {/* Customer Name & Notes */}
                                             <div className="flex items-baseline gap-2.5 flex-wrap text-sm">
-                                                <span className="font-semibold text-[var(--color-ink)] truncate">
-                                                    {customerName}
-                                                </span>
+                                                {lm ? (
+                                                    <LinemanStockOnly booking={order} long className="text-sm" />
+                                                ) : (
+                                                    <span className="font-semibold text-[var(--color-ink)] truncate">
+                                                        {customerName}
+                                                    </span>
+                                                )}
                                                 {classified.type === 'dine_in' && (
                                                     <span className="tabular-nums text-xs text-[var(--color-neutral)]">
                                                         {guestCount} ท่าน {order.tables_layout?.table_name ? `โต๊ะ ${order.tables_layout.table_name}` : ''}
@@ -429,9 +440,13 @@ export default function OnlineAdvanceOrdersHub({
                                         {/* Right Side: Total Amount & Action Buttons */}
                                         <div className="flex items-center justify-between md:justify-end gap-3 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[var(--color-paper-3)]">
                                             <div className="text-left md:text-right">
-                                                <div className="font-bold text-sm sm:text-base text-[var(--color-ink)] tabular-nums">
-                                                    ฿{amount.toLocaleString()}
-                                                </div>
+                                                {lm ? (
+                                                    <LinemanStockOnly booking={order} className="block text-sm sm:text-base" />
+                                                ) : (
+                                                    <div className="font-bold text-sm sm:text-base text-[var(--color-ink)] tabular-nums">
+                                                        ฿{amount.toLocaleString()}
+                                                    </div>
+                                                )}
                                                 <div className="text-xs text-[var(--color-neutral)] tabular-nums">
                                                     {itemCount > 0 ? `${itemCount} รายการ` : 'ยังไม่มีรายการ'}
                                                 </div>

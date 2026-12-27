@@ -1,11 +1,15 @@
 import { supabase } from '../lib/supabaseClient';
 import { toast } from 'sonner';
 import { resolveMenuItemId } from './menuHelper';
+import { saveMemberProfile } from './memberProfileSave';
 import { extractCarryOverTags, getBookingSplitRounds } from './splitPaymentHelper';
 import { addLocallyPrintedIds, markItemsPrinted } from './printClaim';
 import { LINEMAN_PAYMENT_METHOD, linemanCloseRemark } from './linemanHelper';
+import { isNetworkError } from './networkError';
+import { insertBookingOnce, isUuid, newRequestId } from './sendOnce';
 
 const OFFLINE_QUEUE_KEY = 'pos_offline_queue';
+const ID_MAPPING_KEY = 'pos_offline_id_mapping';
 const CACHE_MENU_ITEMS = 'pos_cache_menu_items';
 const CACHE_MENU_CATS = 'pos_cache_menu_categories';
 const CACHE_TABLES = 'pos_cache_tables_layout';
@@ -63,10 +67,29 @@ export function saveOfflineQueue(queue) {
     }
 }
 
-export function addToOfflineQueue(actionType, payload) {
+// Changes the stored queue as it is right now, so an action added while a sync is running is never
+// overwritten by an older copy. Unlike saveOfflineQueue it never prunes: if the write fails, the
+// stored queue simply stays as it was.
+function updateStoredQueue(change) {
+    try {
+        localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(change(getOfflineQueue())));
+        window.dispatchEvent(new Event('offline-queue-changed'));
+    } catch (e) {
+        console.error('[Offline Storage Error] Failed to update offline queue:', e);
+    }
+}
+
+const removeFromOfflineQueue = (actionId) => updateStoredQueue(queue => queue.filter(a => a.id !== actionId));
+
+const saveRetryCount = (actionId, retryCount) => updateStoredQueue(
+    queue => queue.map(a => (a.id === actionId ? { ...a, retryCount } : a))
+);
+
+// requestId: the id this was already sent under, when the answer to that try never came back
+export function addToOfflineQueue(actionType, payload, requestId = newRequestId()) {
     const queue = getOfflineQueue();
     const newAction = {
-        id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `queue_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        id: requestId,
         type: actionType,
         payload,
         timestamp: new Date().toISOString()
@@ -237,71 +260,198 @@ export async function checkRealConnectivity() {
     return ok;
 }
 
+const isCreateAction = (action) => action.type === 'create_walkin' || action.type === 'create_pickup';
+
+// The database id of a booking opened on this device: the id of its queued create. Undefined when an
+// older version queued it without a uuid, and the database then chooses the id.
+const bookingIdFor = (createAction) => (isUuid(createAction?.id) ? createAction.id : undefined);
+
+// A made-up member id would make the database refuse the whole bill: save the bill without the member
+const memberIdFor = (userId) => (isUuid(userId) ? userId : null);
+
+export const getQueuedBookingId = (tempBookingId) => bookingIdFor(
+    getOfflineQueue().find(a => isCreateAction(a) && a.payload.tempBookingId === tempBookingId)
+);
+
+// The next stored action this sync has not tried yet. Walk-in / takeaway creation always goes
+// before the actions that belong to it.
+function nextQueuedAction(triedIds) {
+    const waiting = getOfflineQueue().filter(a => !triedIds.has(a.id));
+    return waiting.find(isCreateAction) || waiting[0];
+}
+
+function readIdMapping() {
+    try {
+        return JSON.parse(localStorage.getItem(ID_MAPPING_KEY)) || {};
+    } catch {
+        return {};
+    }
+}
+
+// Finds a bill in posCache. A bill opened offline gets its database id there when it is synced, while
+// the open screen may still hold the local one, so both ids mean the same bill.
+export function isSameBooking(bookingId) {
+    const databaseId = readIdMapping()[bookingId];
+    return (booking) => booking.id === bookingId || Boolean(databaseId && booking.id === databaseId);
+}
+
+// What a waiting action changed on its bill. The rest of the bill still comes from the database.
+const CHANGED_FIELDS = {
+    update_pax: ['pax'],
+    attach_customer: ['user_id'],
+    move_table: ['table_id', 'tables_layout', 'staff_remark'],
+    update_discount: ['discount_amount', 'staff_remark'],
+    split_payment: ['total_amount', 'staff_remark'],
+    merge_bills: ['total_amount', 'staff_remark']
+};
+const MEMBER_FIELDS = ['user_id', 'profiles', 'pickup_contact_name', 'pickup_contact_phone'];
+
+// Items keyed on this device keep a local id in posCache, and the id of the order they were sent with.
+// Once the database has that order, its rows replace the local ones, so no item is shown twice.
+function mergeOrderItems(deviceItems = [], databaseItems = []) {
+    const rows = new Map(databaseItems.map(i => [i.id, i]));
+    const savedOrders = new Set(databaseItems.map(i => i.client_request_id).filter(Boolean));
+    const onDevice = deviceItems
+        .filter(i => rows.has(i.id) || !savedOrders.has(i.client_request_id))
+        .map(i => {
+            const row = rows.get(i.id);
+            rows.delete(i.id);
+            return { ...i, ...row, ...(i.menu_items ? { menu_items: { ...i.menu_items, ...row?.menu_items } } : {}) };
+        });
+    return [...onDevice, ...rows.values()];
+}
+
+/**
+ * Puts what is still waiting in the queue back on open bills that were just loaded. The database does
+ * not know it yet, so without this a refresh hides an unsent bill and shows a paid one as unpaid.
+ *
+ * queueBefore is the queue from before the bills were asked for: an action can be sent while the answer
+ * is on its way, and the answer can be older than that action.
+ */
+export function withUnsentChanges(databaseBills, queueBefore = []) {
+    const waiting = [...new Map([...queueBefore, ...getOfflineQueue()].map(a => [a.id, a])).values()];
+    if (waiting.length === 0) return databaseBills;
+
+    const idMapping = readIdMapping();
+    const databaseId = (id) => idMapping[id]
+        || bookingIdFor(waiting.find(a => isCreateAction(a) && a.payload.tempBookingId === id))
+        || id;
+
+    const closed = new Set();
+    const changes = new Map(); // bill id -> its waiting actions
+    waiting.forEach(action => {
+        const { bookingId, tempBookingId, sourceBookingId, targetBookingId, isFullySettled } = action.payload || {};
+        if (action.type === 'complete_checkout' || action.type === 'void_booking' || (action.type === 'split_payment' && isFullySettled)) {
+            closed.add(databaseId(bookingId));
+        }
+        if (action.type === 'merge_bills') closed.add(databaseId(sourceBookingId));
+        const billId = databaseId(targetBookingId || tempBookingId || bookingId);
+        changes.set(billId, [...(changes.get(billId) || []), action]);
+    });
+
+    const deviceBills = new Map(posCache.getBookings().map(b => [databaseId(b.id), b]));
+    const applyChanges = (billId, row) => {
+        const device = deviceBills.get(billId);
+        const actions = changes.get(billId);
+        if (!device || !actions) return row;
+        const isUnsent = !row || actions.some(isCreateAction);
+        const bill = isUnsent ? { ...row, ...device } : { ...row };
+        actions.forEach(({ type, payload }) => {
+            const fields = [...(CHANGED_FIELDS[type] || []), ...(type === 'merge_bills' && payload.dominantMember ? MEMBER_FIELDS : [])];
+            fields.filter(field => field in device).forEach(field => { bill[field] = device[field]; });
+        });
+        if (isUnsent || actions.some(a => a.type === 'submit_items' || a.type === 'merge_bills')) {
+            bill.order_items = mergeOrderItems(device.order_items, row?.order_items);
+        }
+        return bill;
+    };
+
+    // Not in the answer because it is not saved yet, or because the database still has it on its old table.
+    // Any other bill that is missing was closed on another device.
+    const answered = new Set(databaseBills.map(b => b.id));
+    const missing = [...changes.keys()].filter(billId => !answered.has(billId) && deviceBills.has(billId)
+        && changes.get(billId).some(a => isCreateAction(a) || a.type === 'move_table'));
+
+    return [
+        ...missing.filter(billId => !closed.has(billId)).map(billId => applyChanges(billId)),
+        ...databaseBills.filter(b => !closed.has(b.id)).map(b => applyChanges(b.id, b))
+    ];
+}
+
+// An error code means the database answered, so the connection is fine (e.g. a statement timeout)
+function isConnectionLost(err) {
+    if (!isOnline()) return true;
+    if (err?.code) return false;
+    return isNetworkError(err) || /network/i.test(err?.message || '');
+}
+
 export async function syncOfflineQueue(isManual = false) {
     if (isSyncing) return;
     if (!isOnline()) return;
-    
-    const queue = getOfflineQueue();
-    if (queue.length === 0) return;
-    
-    isSyncing = true;
+    if (getOfflineQueue().length === 0) return;
 
+    isSyncing = true;
+    try {
+        await runOfflineSync(isManual);
+    } finally {
+        isSyncing = false;
+    }
+}
+
+async function runOfflineSync(isManual) {
     // Verify actual server connectivity before triggering toasts or sync queries
     const connected = await verifyConnection();
     if (!connected) {
         console.log('[Offline Sync] Supabase server is unreachable. Postponing sync.');
-        isSyncing = false;
         return;
     }
     
+    const queue = getOfflineQueue();
     console.log(`[Offline Sync] Starting sync for ${queue.length} actions...`);
     if (isManual) {
         toast.info(`🔄 ตรวจพบข้อมูลค้างในเครื่อง ${queue.length} รายการ กำลังเชื่อมโยงข้อมูลกับเซิร์ฟเวอร์...`);
     }
 
-    let idMapping = {}; // Maps local temp IDs to database real IDs
-    try {
-        idMapping = JSON.parse(localStorage.getItem('pos_offline_id_mapping')) || {};
-    } catch (e) {}
-    
-    // Topological sort: ensure walk-in / takeaway creation always processes before child actions
-    const sortedQueue = [...queue].sort((a, b) => {
-        const isCreateA = a.type === 'create_walkin' || a.type === 'create_pickup';
-        const isCreateB = b.type === 'create_walkin' || b.type === 'create_pickup';
-        if (isCreateA && !isCreateB) return -1;
-        if (!isCreateA && isCreateB) return 1;
-        return 0;
-    });
+    const idMapping = {}; // Maps local temp IDs to database real IDs
+    const rememberId = (tempId, realId) => {
+        // The order screen saves ids here too, so add to what is stored now
+        Object.assign(idMapping, readIdMapping(), { [tempId]: realId });
+        try { localStorage.setItem(ID_MAPPING_KEY, JSON.stringify(idMapping)); } catch { /* still known for this sync */ }
+    };
 
-    const remainingQueue = [];
+    // Each action leaves the stored queue as soon as the database has it, and the queue is read again
+    // before the next one. Whenever a sync stops, what is stored is exactly what was not confirmed yet.
+    const triedIds = new Set();
+    let action;
 
-    for (const action of sortedQueue) {
+    while ((action = nextQueuedAction(triedIds))) {
+        triedIds.add(action.id);
+        Object.assign(idMapping, readIdMapping());
         try {
             console.log(`[Offline Sync] Processing: ${action.type}`, action.payload);
             
-            if (action.type === 'create_walkin') {
-                const { tableId, tempBookingId, pax, status, bookingTime, endTime, staffRemark } = action.payload;
+            if (isCreateAction(action) && idMapping[action.payload.tempBookingId]) {
+                console.log('[Offline Sync] Booking already created:', action.payload.tempBookingId);
+            }
+
+            else if (action.type === 'create_walkin') {
+                const { tableId, tempBookingId, pax, user_id: userId, status, bookingTime, endTime, staffRemark } = action.payload;
                 
-                const { data, error } = await supabase
-                    .from('bookings')
-                    .insert({
-                        table_id: tableId,
-                        status: status || 'seated',
-                        booking_type: 'walk_in',
-                        source: 'pos',
-                        booking_time: bookingTime || new Date().toISOString(),
-                        end_time: endTime || null,
-                        pax: pax || 2,
-                        staff_remark: staffRemark || 'Offline Walk-in'
-                    })
-                    .select()
-                    .single();
-                
-                if (error) throw error;
+                const data = await insertBookingOnce({
+                    id: bookingIdFor(action),
+                    table_id: tableId,
+                    status: status || 'seated',
+                    booking_type: 'walk_in',
+                    source: 'pos',
+                    booking_time: bookingTime || new Date().toISOString(),
+                    end_time: endTime || null,
+                    pax: pax || 2,
+                    user_id: memberIdFor(userId),
+                    staff_remark: staffRemark || 'Offline Walk-in'
+                });
                 
                 // Save mapping
-                idMapping[tempBookingId] = data.id;
-                try { localStorage.setItem('pos_offline_id_mapping', JSON.stringify(idMapping)); } catch(e) {}
+                rememberId(tempBookingId, data.id);
                 console.log(`[Offline Sync] Mapped booking local ID ${tempBookingId} -> remote ID ${data.id}`);
                 
                 // Replace in posCache
@@ -314,30 +464,25 @@ export async function syncOfflineQueue(isManual = false) {
             }
 
             else if (action.type === 'create_pickup') {
-                const { tempBookingId, customerNote, status, bookingTime, source, staffRemark } = action.payload;
+                const { tempBookingId, customerNote, userId, status, bookingTime, source, staffRemark } = action.payload;
                 // A LINE MAN bill keeps source 'lineman' and its remark (code + POS tag); take-away stays as before
                 const isLinemanSync = source === 'lineman';
 
-                const { data, error } = await supabase
-                    .from('bookings')
-                    .insert({
-                        table_id: null,
-                        status: status || 'pending',
-                        booking_type: 'pickup',
-                        source: isLinemanSync ? 'lineman' : 'pos',
-                        booking_time: bookingTime || new Date().toISOString(),
-                        pax: 1,
-                        customer_note: customerNote,
-                        pickup_contact_name: customerNote,
-                        staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'
-                    })
-                    .select()
-                    .single();
+                const data = await insertBookingOnce({
+                    id: bookingIdFor(action),
+                    table_id: null,
+                    status: status || 'pending',
+                    booking_type: 'pickup',
+                    source: isLinemanSync ? 'lineman' : 'pos',
+                    booking_time: bookingTime || new Date().toISOString(),
+                    pax: 1,
+                    user_id: isLinemanSync ? null : memberIdFor(userId), // no points or visits on a LINE MAN bill
+                    customer_note: customerNote,
+                    pickup_contact_name: customerNote,
+                    staff_remark: isLinemanSync && staffRemark ? `${staffRemark} (Offline Sync)` : 'Walk-in Pick-up (Offline Sync)'
+                });
 
-                if (error) throw error;
-
-                idMapping[tempBookingId] = data.id;
-                try { localStorage.setItem('pos_offline_id_mapping', JSON.stringify(idMapping)); } catch(e) {}
+                rememberId(tempBookingId, data.id);
                 console.log(`[Offline Sync] Mapped pickup local ID ${tempBookingId} -> remote ID ${data.id}`);
                 
                 // Replace in posCache
@@ -390,6 +535,12 @@ export async function syncOfflineQueue(isManual = false) {
                     throw new Error(`Cannot find database ID mapping for local booking: ${bookingId}`);
                 }
 
+                // Saved on every row, so rows whose answer was lost can be found again (the column is a uuid)
+                const requestId = isUuid(action.id) ? action.id : null;
+                // The slip came out when the staff sent the order. The rows can be in the database before
+                // their ids reach this device, and the safety check must not print them in between.
+                addLocallyPrintedIds(bookingId, [requestId]);
+
                 const itemsToInsert = items.map(item => {
                     const finalOpts = [...(item.selected_options || [])];
                     if (item.item_note) {
@@ -409,15 +560,33 @@ export async function syncOfflineQueue(isManual = false) {
                         selected_options: finalOpts,
                         custom_name: isCustom ? customName : null,
                         is_custom: isCustom,
-                        destination: resolvedDest
+                        destination: resolvedDest,
+                        ...(requestId ? { client_request_id: requestId } : {})
                     };
                 });
+
+                // An earlier try may have reached the database without its answer reaching this device.
+                // One insert is all or nothing, so finding any row means the whole order is there.
+                let syncedRows = null;
+                if (requestId) {
+                    const { data: earlierRows, error: findErr } = await supabase
+                        .from('order_items')
+                        .select('id')
+                        .eq('client_request_id', requestId);
+                    if (findErr) throw findErr;
+                    if (earlierRows?.length > 0) syncedRows = earlierRows;
+                }
+                if (!syncedRows) {
+                    const { data, error } = await supabase.from('order_items').insert(itemsToInsert).select('id');
+                    if (error) throw error;
+                    syncedRows = data;
+                }
+                // Off the queue before anything else is awaited: sending it again would add the items twice
+                removeFromOfflineQueue(action.id);
 
                 // Their kitchen/bar slips were printed at the moment the staff sent the order offline.
                 // The rows only now receive real database ids, so register those ids as printed
                 // BEFORE any realtime listener or safety heartbeat can treat them as new and reprint.
-                const { data: syncedRows, error } = await supabase.from('order_items').insert(itemsToInsert).select('id');
-                if (error) throw error;
                 const syncedIds = (syncedRows || []).map(r => r.id).filter(Boolean);
                 if (syncedIds.length > 0) {
                     addLocallyPrintedIds(bookingId, syncedIds);
@@ -513,19 +682,25 @@ export async function syncOfflineQueue(isManual = false) {
                     } catch (err) {
                         console.warn('Failed RPC process_checkout_xhaus during sync, falling back to JS update:', err);
                         if (profileId) {
+                            let pointsSaved = false;
                             try {
                                 const { data: pData } = await supabase.from('profiles')
                                     .select('xhaus_balance, total_earned_xhaus, total_redeemed_xhaus')
                                     .eq('id', profileId).single();
                                 if (pData) {
-                                    await supabase.from('profiles').update({
+                                    await saveMemberProfile(supabase, profileId, {
                                         xhaus_balance: (parseFloat(pData.xhaus_balance) || 0) + (xhausEarned || 0) - (xhausRedeemed || 0),
                                         total_earned_xhaus: (parseFloat(pData.total_earned_xhaus) || 0) + (xhausEarned || 0),
                                         total_redeemed_xhaus: (parseFloat(pData.total_redeemed_xhaus) || 0) + (xhausRedeemed || 0)
-                                    }).eq('id', profileId);
+                                    });
+                                    pointsSaved = true;
                                 }
                             } catch (e) {
                                 console.error('JS fallback xhaus update also failed during sync:', e);
+                            }
+                            // The bill itself is synced; only the member's points are missing
+                            if (!pointsSaved && (xhausEarned > 0 || xhausRedeemed > 0)) {
+                                toast.error('ซิงก์บิลแล้ว แต่บันทึกแต้มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
                             }
                         }
                     }
@@ -537,32 +712,39 @@ export async function syncOfflineQueue(isManual = false) {
                 if (idMapping[bookingId]) {
                     bookingId = idMapping[bookingId];
                 }
-                if (typeof bookingId !== 'string' || !bookingId.startsWith('local_')) {
-                    const { error } = await supabase
-                        .from('bookings')
-                        .update({ status: 'void', staff_remark: 'Voided by Staff (Offline Sync)' })
-                        .eq('id', bookingId);
-                    if (error) console.warn('[Offline Sync] Failed to void booking:', error);
+                if (typeof bookingId === 'string' && bookingId.startsWith('local_')) {
+                    throw new Error(`Cannot find database ID mapping for local booking: ${bookingId}`);
                 }
+                const { error } = await supabase
+                    .from('bookings')
+                    .update({ status: 'void', staff_remark: 'Voided by Staff (Offline Sync)' })
+                    .eq('id', bookingId);
+                if (error) throw error;
             }
 
             else if (action.type === 'drink_stamp_update') {
-                const { profileId, eligibleDrinkCount, useFreeDrinkQuota } = action.payload;
-                try {
-                    const { error: rpcErr } = await supabase.rpc('process_drink_stamps', {
-                        p_user_id: profileId,
-                        p_stamp_count: eligibleDrinkCount || 0,
-                        p_quota_used: useFreeDrinkQuota ? 1 : 0
-                    });
-                    if (rpcErr) throw rpcErr;
-                } catch (err) {
-                    console.warn('Failed to sync drink stamp update:', err);
-                    throw err; // throw to let offline queue retry later
+                let { bookingId, profileId, eligibleDrinkCount, useFreeDrinkQuota } = action.payload;
+                if (idMapping[bookingId]) {
+                    bookingId = idMapping[bookingId];
                 }
+                if (typeof bookingId === 'string' && bookingId.startsWith('local_')) {
+                    throw new Error(`Cannot find database ID mapping for local booking: ${bookingId}`);
+                }
+                const stamps = {
+                    p_user_id: profileId,
+                    p_stamp_count: eligibleDrinkCount || 0,
+                    p_quota_used: useFreeDrinkQuota ? 1 : 0
+                };
+                // Counted once per bill, so sending it again after a lost answer is safe. Actions queued
+                // by an older version carry no bill and can only go through the old function.
+                const { error } = bookingId
+                    ? await supabase.rpc('award_booking_drink_stamps', { p_booking_id: bookingId, ...stamps })
+                    : await supabase.rpc('process_drink_stamps', stamps);
+                if (error) throw error;
             }
 
             else if (action.type === 'split_payment') {
-                let { bookingId, splitMode, paymentMethod, totalAmount, isFullySettled, bookingMetadata } = action.payload;
+                let { bookingId, splitMode, paymentMethod, totalAmount, isFullySettled, bookingMetadata, pointsMemberId, requestedPoints } = action.payload;
                 if (idMapping[bookingId]) {
                     bookingId = idMapping[bookingId];
                 }
@@ -589,6 +771,18 @@ export async function syncOfflineQueue(isManual = false) {
                         })
                         .eq('id', bookingId);
                     if (error) throw error;
+
+                    // Paid once per bill by the database, so a retry of this action cannot pay twice
+                    if (pointsMemberId) {
+                        const { error: pointsErr } = await supabase.rpc('process_checkout_xhaus', {
+                            p_booking_id: bookingId,
+                            p_xhaus_earned: requestedPoints || 0,
+                            p_xhaus_redeemed: 0,
+                            p_xhaus_discount: 0,
+                            p_user_id: pointsMemberId
+                        });
+                        if (pointsErr) throw pointsErr;
+                    }
                 } else {
                     const { error } = await supabase
                         .from('bookings')
@@ -681,10 +875,11 @@ export async function syncOfflineQueue(isManual = false) {
                     if (dom.phone_number) targetUpdate.pickup_contact_phone = dom.phone_number;
                 }
                 if (Object.keys(targetUpdate).length > 0) {
-                    await supabase
+                    const { error: targetErr } = await supabase
                         .from('bookings')
                         .update(targetUpdate)
                         .eq('id', targetBookingId);
+                    if (targetErr) throw targetErr;
                 }
             }
 
@@ -756,47 +951,43 @@ export async function syncOfflineQueue(isManual = false) {
                 if (error) throw error;
                 console.log('[Offline Sync] Shift synced successfully to cloud:', shift.id);
             }
-            
+
+            removeFromOfflineQueue(action.id);
         } catch (err) {
             console.error(`[Offline Sync] Failed to sync action (${action.type}):`, action, err);
             toast.error(`Sync Error (${action.type}): ${err.message || 'Unknown error'}`);
             
-            const isNetworkErr = !isOnline() || 
-                (err.message && (err.message.includes('Failed to fetch') || err.message.includes('NetworkError') || err.message.includes('network')));
-            
-            if (isNetworkErr) {
+            if (isConnectionLost(err)) {
                 setNetworkStatus(false, 'SYNC_NETWORK_ERROR');
                 console.warn('[Offline Sync] Connection lost mid-sync. Aborting sync loop and preserving remaining queue items.');
                 toast.warning('⚠️ การเชื่อมต่อสัญญาณหลุดขณะ Sync ข้อมูล ถูกบันทึกไว้ในเครื่องรอเชื่อมต่ออีกครั้ง');
-                // Push current action and all un-processed actions back to remainingQueue
-                remainingQueue.push(action);
-                const currentIdx = queue.indexOf(action);
-                if (currentIdx !== -1 && currentIdx < queue.length - 1) {
-                    remainingQueue.push(...queue.slice(currentIdx + 1));
-                }
                 break;
             }
 
             toast.error(`Sync error (${action.type}): ${err.message || JSON.stringify(err)}`);
             action.retryCount = (action.retryCount || 0) + 1;
             if (action.retryCount < 5) {
-                remainingQueue.push(action);
+                saveRetryCount(action.id, action.retryCount);
             } else {
                 console.warn(`[Offline Sync] Action (${action.type}) reached retry limit. Moving to Dead Letter Queue (Zero Data Loss):`, action);
                 addToDeadLetterQueue(action, err.message || 'Exceeded retry limit');
+                // Storage can be full: only let go of the action once the dead letter queue really has it
+                if (!getDeadLetterQueue().some(a => a.id === action.id)) {
+                    saveRetryCount(action.id, action.retryCount);
+                    continue;
+                }
+                removeFromOfflineQueue(action.id);
                 toast.error(`⚠️ รายการ (${action.type}) ถูกย้ายเข้าคิวตรวจสอบ (DLQ) กรุณาตรวจสอบในเมนูคิว`);
             }
         }
     }
 
-    saveOfflineQueue(remainingQueue);
-    isSyncing = false;
-    
+    const remaining = getOfflineQueue().length;
     if (isManual) {
-        if (remainingQueue.length === 0) {
+        if (remaining === 0) {
             toast.success(`✅ เชื่อมโยงข้อมูลออฟไลน์เรียบร้อยแล้ว!`);
         } else {
-            toast.error(`⚠️ การเชื่อมต่อไม่สมบูรณ์: เหลือ ${remainingQueue.length} รายการที่กำลังลองใหม่`);
+            toast.error(`⚠️ การเชื่อมต่อไม่สมบูรณ์: เหลือ ${remaining} รายการที่กำลังลองใหม่`);
         }
     }
     

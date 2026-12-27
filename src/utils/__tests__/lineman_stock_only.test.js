@@ -54,6 +54,7 @@ vi.mock('../offlineHelper', () => ({
     posCache: { getBookings: () => db.cache, setBookings: (b) => { db.cache = b; } },
     syncOfflineQueue: async () => {},
     getOfflineQueue: () => [],
+    isSameBooking: (id) => (b) => b.id === id,
     saveOfflineQueue: () => {},
     checkRealConnectivity: async () => db.online
 }));

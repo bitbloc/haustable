@@ -53,6 +53,16 @@ describe('Kitchen/Bar print de-duplication (printClaim)', () => {
         expect(filterLocallyUnprinted('target', [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 9 }])).toHaveLength(0);
     });
 
+    it('knows an order by its request id until its row ids are known, also after the bill is merged', () => {
+        const REQUEST = '11111111-1111-4111-8111-111111111111';
+        const rows = [{ id: 1, client_request_id: REQUEST }, { id: 2, client_request_id: null }, { id: 3 }];
+        addLocallyPrintedIds('source', [REQUEST]);
+        expect(filterLocallyUnprinted('source', rows).map(i => i.id)).toEqual([2, 3]);
+        carryOverLocallyPrinted('source', 'target');
+        expect(filterLocallyUnprinted('target', rows).map(i => i.id)).toEqual([2, 3]);
+        expect(filterLocallyUnprinted('other', rows)).toHaveLength(3);
+    });
+
     it('treats the database flag as printed even when this device has no local record', () => {
         expect(isDbPrinted({ id: 1, kitchen_printed_at: '2026-11-11T10:00:00Z' })).toBe(true);
         expect(isDbPrinted({ id: 2, kitchen_printed_at: null })).toBe(false);

@@ -36,6 +36,8 @@ import { parseTableTransferInfo, isGhostPickupBooking, isInternalBlockBooking, i
 import { supabase } from '../../../lib/supabaseClient'
 import { toast } from 'sonner'
 import { AdminSkeletonRows } from '../AdminKit'
+import { linemanDisplay, linePriceText, stripLinemanMarkers } from '../../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from '../../shared/LinemanBillTag'
 
 // Real-time Service Duration Badge Component
 function LiveServiceDurationBadge({ booking }) {
@@ -278,9 +280,12 @@ export default function AllDailyBillsHub({
             const tr = parseTableTransferInfo(b, bookings)
             const st = (b.status || '').toLowerCase()
             const isPick = b.booking_type === 'pickup' || (b.order_type || '').includes('hausmade')
+            const isOpenLineman = Boolean(linemanDisplay(b)) && linemanDisplay(b).state === 'open'
 
             if (tr.isMergedSource || st === 'cancelled' || st === 'void') {
                 other.push(b)
+            } else if (isOpenLineman) {
+                pickup.push(b)
             } else if (st === 'seated') {
                 seated.push(b)
             } else if (st === 'pending') {
@@ -368,6 +373,15 @@ export default function AllDailyBillsHub({
             )
         }
 
+        const lm = linemanDisplay(booking)
+        if (lm && lm.state !== 'void') {
+            return (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--color-paper)] text-[var(--brand-plum)] border border-[var(--color-plum-border)]">
+                    {lm.stateLabel}
+                </span>
+            )
+        }
+
         const s = (booking?.status || '').toLowerCase()
         if (s === 'completed' || s === 'paid' || s === 'success') {
             return (
@@ -408,6 +422,10 @@ export default function AllDailyBillsHub({
         const transfer = parseTableTransferInfo(booking, bookings)
         // If this is a source merged bill, status badge already indicates the transfer cleanly (avoid duplicate badge)
         if (transfer.isMergedSource) {
+            return null
+        }
+        // A LINE MAN bill takes no shop payment (stock only): no payment method to show
+        if (linemanDisplay(booking)) {
             return null
         }
 
@@ -502,10 +520,13 @@ export default function AllDailyBillsHub({
             !dismissedCallBillIds.has(b.id)
         )
         const transfer = parseTableTransferInfo(b, bookings)
+        const lm = linemanDisplay(b)
 
         // Distinct border styling based on operational priority (Brand v2 tokens)
         let cardStyle = 'border border-[var(--color-rule)] bg-[var(--color-paper)] hover:border-[var(--brand-plum)]'
-        if (transfer.isMergedSource) {
+        if (lm) {
+            cardStyle = 'border border-[var(--color-plum-border)] bg-[var(--color-paper)] hover:border-[var(--brand-plum)]'
+        } else if (transfer.isMergedSource) {
             cardStyle = 'border border-dashed border-[var(--brand-plum)]/60 bg-[var(--color-paper)] opacity-75'
         } else if (hasCallBill) {
             cardStyle = 'border-2 border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
@@ -546,7 +567,9 @@ export default function AllDailyBillsHub({
                     {/* Top Row: Table Tag, Time & Short ID */}
                     <div className="flex items-center justify-between gap-1.5 pb-2 border-b border-[var(--color-paper-3)]">
                         <div className="flex items-center gap-1.5 min-w-0">
-                            {isDineIn ? (
+                            {lm ? (
+                                <LinemanTag booking={b} />
+                            ) : isDineIn ? (
                                 <span className={`inline-flex items-center gap-1 px-2 py-0.5 border tabular-nums text-xs font-bold rounded-md truncate ${
                                     transfer.isMergedSource
                                         ? 'bg-[var(--color-plum-pale)] text-[var(--brand-plum)] border-[var(--color-plum-border)]'
@@ -581,15 +604,19 @@ export default function AllDailyBillsHub({
                         {getStatusBadge(b)}
                         {getPaymentBadge(b)}
                         {getAdSourceBadge(b)}
-                        <LiveServiceDurationBadge booking={b} />
+                        {!lm && <LiveServiceDurationBadge booking={b} />}
                     </div>
 
                     {/* Customer Info */}
                     <div className="flex items-center justify-between text-xs tabular-nums py-1">
-                        <div className="truncate pr-1">
-                            <span className="font-bold text-[var(--color-ink)] truncate block">
-                                {guestName}
-                            </span>
+                        <div className={lm ? 'min-w-0 pr-1' : 'truncate pr-1'}>
+                            {lm ? (
+                                <LinemanStockOnly booking={b} long className="text-sm block" />
+                            ) : (
+                                <span className="font-bold text-[var(--color-ink)] truncate block">
+                                    {guestName}
+                                </span>
+                            )}
                             {phone && (
                                 <span className="text-xs text-[var(--color-muted)] tracking-tight tabular-nums">
                                     โทร {phone}
@@ -621,7 +648,7 @@ export default function AllDailyBillsHub({
                                             {mName}
                                         </span>
                                         <span className="text-[var(--color-muted)] shrink-0 text-xs tabular-nums">
-                                            ฿{(price * qty).toLocaleString()}
+                                            {linePriceText(b, price * qty)}
                                         </span>
                                     </div>
                                     {optList.length > 0 && (
@@ -688,9 +715,13 @@ export default function AllDailyBillsHub({
                                 <span className="text-xs text-[var(--color-muted)] font-bold tabular-nums">
                                     {itemsCount} รายการ
                                 </span>
-                                <span className="text-base font-black text-[var(--color-ink)] tabular-nums">
-                                    ฿{totalAmt.toLocaleString()}
-                                </span>
+                                {lm ? (
+                                    <LinemanStockOnly booking={b} className="text-base" />
+                                ) : (
+                                    <span className="text-base font-black text-[var(--color-ink)] tabular-nums">
+                                        ฿{totalAmt.toLocaleString()}
+                                    </span>
+                                )}
                             </>
                         )}
                     </div>
@@ -717,7 +748,7 @@ export default function AllDailyBillsHub({
                             <Receipt size={12} />
                             <span>สลิป PNG</span>
                         </button>
-                        <button
+                        {!lm && <button
                             type="button"
                             onClick={() => onOpenTaxInvoice && onOpenTaxInvoice(b)}
                             className="flex-1 py-1.5 bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--color-paper)] rounded-lg font-semibold text-xs flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
@@ -725,7 +756,7 @@ export default function AllDailyBillsHub({
                         >
                             <FileText size={12} />
                             <span>ใบกำกับ</span>
-                        </button>
+                        </button>}
                     </div>
                 </div>
             </div>
@@ -1043,6 +1074,8 @@ export default function AllDailyBillsHub({
                         const totalAmt = parseFloat(b.total_amount || b.total_price || 0)
                         const itemsCount = (b.order_items || []).reduce((sum, item) => sum + (item.quantity || 1), 0)
                         const transfer = parseTableTransferInfo(b, bookings)
+                        const lm = linemanDisplay(b)
+                        const shownRemark = lm ? stripLinemanMarkers(transfer.cleanRemark) : transfer.cleanRemark
 
                         return (
                             <div 
@@ -1073,7 +1106,9 @@ export default function AllDailyBillsHub({
                                             #{shortId}
                                         </div>
 
-                                        {isDineIn ? (
+                                        {lm ? (
+                                            <LinemanTag booking={b} />
+                                        ) : isDineIn ? (
                                             <div className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 border tabular-nums text-xs font-bold rounded-md ${
                                                 transfer.isMergedSource
                                                     ? 'bg-[var(--color-plum-pale)] text-[var(--brand-plum)] border-[var(--color-plum-border)]'
@@ -1103,7 +1138,7 @@ export default function AllDailyBillsHub({
                                         )}
 
                                         {/* Real-time Service Duration Badge */}
-                                        <LiveServiceDurationBadge booking={b} />
+                                        {!lm && <LiveServiceDurationBadge booking={b} />}
 
                                         {/* Status Badge */}
                                         {getStatusBadge(b)}
@@ -1141,9 +1176,13 @@ export default function AllDailyBillsHub({
                                     <div className="flex items-center justify-between lg:justify-end gap-4">
                                         <div className="text-left lg:text-right">
                                             <div className="flex items-center lg:justify-end gap-1.5">
-                                                <span className="font-sans font-bold text-sm text-[var(--color-ink)]">
-                                                    {guestName}
-                                                </span>
+                                                {lm ? (
+                                                    <LinemanStockOnly booking={b} long className="text-sm" />
+                                                ) : (
+                                                    <span className="font-sans font-bold text-sm text-[var(--color-ink)]">
+                                                        {guestName}
+                                                    </span>
+                                                )}
                                                 {tier && (
                                                     <span className="px-1.5 py-0.5 rounded-md text-[11px] tabular-nums font-semibold bg-[var(--status-warn-bg)] text-[var(--status-warn-ink)] border border-[var(--status-warn-border)]">
                                                         {tier}
@@ -1169,9 +1208,13 @@ export default function AllDailyBillsHub({
                                                 </div>
                                             ) : (
                                                 <div>
-                                                    <div className="tabular-nums text-base md:text-lg font-black text-[var(--color-ink)] leading-tight">
-                                                        ฿{totalAmt.toLocaleString()}
-                                                    </div>
+                                                    {lm ? (
+                                                        <LinemanStockOnly booking={b} className="block text-base md:text-lg" />
+                                                    ) : (
+                                                        <div className="tabular-nums text-base md:text-lg font-black text-[var(--color-ink)] leading-tight">
+                                                            ฿{totalAmt.toLocaleString()}
+                                                        </div>
+                                                    )}
                                                     <div className="tabular-nums text-xs text-[var(--color-muted)] font-bold">
                                                         {itemsCount} รายการ
                                                     </div>
@@ -1217,10 +1260,10 @@ export default function AllDailyBillsHub({
                                 {/* Quick Action Bar */}
                                 <div className="px-3.5 py-2 bg-[var(--color-paper)] border-t border-[var(--color-rule)] flex flex-wrap items-center justify-between gap-2 tabular-nums text-xs">
                                     <div className="flex items-center gap-1.5 text-xs text-[var(--color-muted)] truncate max-w-[280px]">
-                                        {transfer.cleanRemark && (
-                                            <span className="truncate">หมายเหตุ: <strong className="text-[var(--color-ink)]">{transfer.cleanRemark}</strong></span>
+                                        {shownRemark && (
+                                            <span className="truncate">หมายเหตุ: <strong className="text-[var(--color-ink)]">{shownRemark}</strong></span>
                                         )}
-                                        {b.customer_note && !transfer.cleanRemark && (
+                                        {b.customer_note && !shownRemark && (
                                             <span className="truncate">โน้ตลูกค้า: <strong className="text-[var(--color-ink)]">{b.customer_note}</strong></span>
                                         )}
                                     </div>
@@ -1251,8 +1294,8 @@ export default function AllDailyBillsHub({
                                             <span>ภาพสลิป PNG</span>
                                         </button>
 
-                                        {/* Tax Invoice Modal Trigger */}
-                                        <button
+                                        {/* Tax Invoice Modal Trigger (never for a LINE MAN bill) */}
+                                        {!lm && <button
                                             type="button"
                                             onClick={() => onOpenTaxInvoice && onOpenTaxInvoice(b)}
                                             className="px-2.5 py-1.5 bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--color-paper)] rounded-lg font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
@@ -1260,7 +1303,7 @@ export default function AllDailyBillsHub({
                                         >
                                             <FileText size={13} />
                                             <span>ใบกำกับ</span>
-                                        </button>
+                                        </button>}
                                     </div>
                                 </div>
 
@@ -1321,11 +1364,13 @@ export default function AllDailyBillsHub({
 
                                                             <div className="text-right shrink-0">
                                                                 <div className="font-black text-[var(--color-ink)]">
-                                                                    ฿{subtotal.toLocaleString()}
+                                                                    {linePriceText(b, subtotal)}
                                                                 </div>
-                                                                <div className="text-xs text-[var(--color-muted)]">
-                                                                    @฿{price.toLocaleString()}
-                                                                </div>
+                                                                {!lm && (
+                                                                    <div className="text-xs text-[var(--color-muted)]">
+                                                                        @฿{price.toLocaleString()}
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         </div>
                                                     )
@@ -1343,9 +1388,13 @@ export default function AllDailyBillsHub({
                                             <span className="text-xs font-bold text-[var(--color-muted)]">
                                                 ยอดสุทธิทั้งสิ้น (TOTAL PAYABLE):
                                             </span>
-                                            <span className="text-lg font-black text-[var(--brand-plum)]">
-                                                ฿{totalAmt.toLocaleString()}
-                                            </span>
+                                            {lm ? (
+                                                <LinemanStockOnly booking={b} className="text-lg" />
+                                            ) : (
+                                                <span className="text-lg font-black text-[var(--brand-plum)]">
+                                                    ฿{totalAmt.toLocaleString()}
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 )}

@@ -1165,7 +1165,7 @@ export default function IntradayVelocityDaypartCockpit({
             const adMapsCount = adEvents.filter(e => ['click_directions', 'find_location', 'directions'].includes(e.event_name)).length
             const adContactCount = adEvents.filter(e => ['click_phone', 'contact', 'call', 'click_line', 'generate_lead', 'line'].includes(e.event_name)).length
             const adBookingCount = adEvents.filter(e => ['click_booking_link', 'click_pickup_link', 'booking', 'pickup'].includes(e.event_name)).length
-            const adMenuCount = adEvents.filter(e => ['view_menu', 'explore_menu', 'view_vibe', 'view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'lightbox_open'].includes(e.event_name)).length
+            const adMenuCount = adEvents.filter(e => ['view_menu', 'explore_menu', 'view_vibe', 'view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'view_food_photo', 'lightbox_open'].includes(e.event_name)).length
             const adTotalEvents = adEvents.length
             
             const adSourceMap = {}
@@ -3363,7 +3363,7 @@ ${dayMetrics?.daypartBreakdown?.map(dp => `  * ${dp.label} [${dp.status?.toUpper
                             <div className="p-3 rounded-xl bg-[var(--color-paper-2)] border border-[var(--color-paper-3)]">
                                 <span className="text-xs text-[var(--color-neutral)] block">สำรวจเมนู / บรรยากาศ</span>
                                 <span className=" text-lg font-bold text-[var(--brand-plum)] tabular-nums">
-                                    {adEvents.filter(e => ['view_menu', 'explore_menu', 'view_vibe', 'view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'lightbox_open'].includes(e.event_name)).length}
+                                    {adEvents.filter(e => ['view_menu', 'explore_menu', 'view_vibe', 'view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'view_food_photo', 'lightbox_open'].includes(e.event_name)).length}
                                 </span>
                             </div>
                         </div>

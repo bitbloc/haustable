@@ -2,15 +2,18 @@ import { useState, useCallback, useRef } from 'react';
 import { logOrderItemRemoval, cancelOrderItemRemoval } from '../utils/orderItemRemoval';
 import { supabase } from '../lib/supabaseClient';
 import { toast } from 'sonner';
-import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, saveOfflineQueue, checkRealConnectivity } from '../utils/offlineHelper';
+import { isOnline, addToOfflineQueue, posCache, syncOfflineQueue, getOfflineQueue, getQueuedBookingId, isSameBooking, saveOfflineQueue, checkRealConnectivity, withUnsentChanges } from '../utils/offlineHelper';
+import { insertBookingOnce, newRequestId } from '../utils/sendOnce';
 import { recordShiftTransaction } from '../utils/shiftHelper';
 import { resolveMenuItemId } from '../utils/menuHelper';
+import { saveMemberProfile } from '../utils/memberProfileSave';
 import { sendTrackingBroadcast, sendPOSBroadcast } from '../utils/realtimeNotifier';
 import { isAdvanceUnseatedReservation } from '../utils/availabilityUtils';
 import { pickActiveTableSession } from '../utils/tableTransferHelper';
 import { extractCarryOverTags } from '../utils/splitPaymentHelper';
 import { addLocallyPrintedIds, markItemsPrinted } from '../utils/printClaim';
 import { LINEMAN_SOURCE, LINEMAN_PAYMENT_METHOD, isLinemanBooking, linemanContactName, linemanStaffRemark, linemanCloseRemark, priceLinesForBill } from '../utils/linemanHelper';
+import { isNetworkError } from '../utils/networkError';
 
 /**
  * Robust dining session validation: ensures stale bookings from past days do NOT mark table occupied.
@@ -68,20 +71,7 @@ function isBookingSessionActive(b, startOfToday, endOfToday, now) {
     return false;
 }
 
-/**
- * True when an error means the request never reached the database (offline, DNS, timeout),
- * as opposed to the database answering with a refusal (PostgREST/Postgres error code).
- */
-export function isNetworkError(err) {
-    if (!err) return false;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-    const msg = String(err.message || err).toLowerCase();
-    if (err.name === 'TypeError' && /fetch|network|load failed/.test(msg)) return true;
-    if (/failed to fetch|networkerror|network request failed|load failed|timeout|timed out|err_internet|err_network|err_connection/.test(msg)) return true;
-    // A Postgres / PostgREST answer carries a code (e.g. 42501, 23514, PGRST204): the server was reached
-    if (err.code && String(err.code).length > 0) return false;
-    return false;
-}
+export { isNetworkError };
 
 export function usePOSOrder() {
     const [loading, setLoading] = useState(false);
@@ -104,6 +94,7 @@ export function usePOSOrder() {
         }
 
         try {
+            const queueBefore = getOfflineQueue();
             const { data: candidates, error } = await supabase
                 .from('bookings')
                 .select('*, tables_layout(*), profiles(*), order_items(*, menu_items(name, category_id, is_drink_stamp_eligible, menu_categories(name, is_drink_stamp_eligible)))')
@@ -118,7 +109,8 @@ export function usePOSOrder() {
                 }
             }
 
-            const validCandidates = (candidates || []).filter(b => isBookingSessionActive(b, startOfToday, endOfToday, now));
+            const validCandidates = withUnsentChanges(candidates || [], queueBefore)
+                .filter(b => String(b.table_id) === String(tableId) && isBookingSessionActive(b, startOfToday, endOfToday, now));
             
             // A session already in progress beats one booked for later, then seated beats pending
             const data = pickActiveTableSession(validCandidates, now, () => true);
@@ -225,23 +217,19 @@ export function usePOSOrder() {
                 return mockBooking;
             }
 
+            const requestId = newRequestId();
             try {
-                const { data, error } = await supabase
-                    .from('bookings')
-                    .insert({
-                        table_id: tableId,
-                        status: 'seated',
-                        booking_type: 'walk_in',
-                        booking_time: nowIso,
-                        end_time: endIso,
-                        pax: capacity,
-                        user_id: userId || null,
-                        staff_remark: staffRemark
-                    })
-                    .select('*, tables_layout(*), profiles(*)')
-                    .single();
-
-                if (error) throw error;
+                const data = await insertBookingOnce({
+                    id: requestId,
+                    table_id: tableId,
+                    status: 'seated',
+                    booking_type: 'walk_in',
+                    booking_time: nowIso,
+                    end_time: endIso,
+                    pax: capacity,
+                    user_id: userId || null,
+                    staff_remark: staffRemark
+                }, '*, tables_layout(*), profiles(*)');
                 
                 // Cache locally
                 const bookings = posCache.getBookings().filter(b => tableId ? String(b.table_id) !== String(tableId) : true);
@@ -260,6 +248,7 @@ export function usePOSOrder() {
                     booking_time: nowIso,
                     end_time: endIso,
                     pax: capacity,
+                    user_id: userId || null,
                     staff_remark: `${staffRemark} (Offline Fallback)`,
                     tables_layout: table || null
                 };
@@ -277,7 +266,7 @@ export function usePOSOrder() {
                     bookingTime: mockBooking.booking_time,
                     endTime: mockBooking.end_time,
                     staffRemark: mockBooking.staff_remark
-                });
+                }, requestId);
 
                 toast.info('เปิดโต๊ะเรียบร้อยแล้ว (โหมดออฟไลน์)');
                 return mockBooking;
@@ -301,7 +290,7 @@ export function usePOSOrder() {
         const paxNum = parseInt(newPax) || 1;
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             const bookings = posCache.getBookings();
-            const idx = bookings.findIndex(b => b.id === bookingId);
+            const idx = bookings.findIndex(isSameBooking(bookingId));
             if (idx !== -1) {
                 bookings[idx].pax = paxNum;
                 posCache.setBookings(bookings);
@@ -378,25 +367,21 @@ export function usePOSOrder() {
             return mockBooking;
         }
 
+        const requestId = newRequestId();
         try {
-            const { data, error } = await supabase
-                .from('bookings')
-                .insert({
-                    table_id: null,
-                    source,
-                    status: 'seated',
-                    booking_type: 'pickup',
-                    booking_time: new Date().toISOString(),
-                    pax: 1,
-                    customer_note: contact,
-                    pickup_contact_name: contact,
-                    staff_remark: baseRemark,
-                    user_id: memberId
-                })
-                .select('*, profiles(*)')
-                .single();
-
-            if (error) throw error;
+            const data = await insertBookingOnce({
+                id: requestId,
+                table_id: null,
+                source,
+                status: 'seated',
+                booking_type: 'pickup',
+                booking_time: new Date().toISOString(),
+                pax: 1,
+                customer_note: contact,
+                pickup_contact_name: contact,
+                staff_remark: baseRemark,
+                user_id: memberId
+            }, '*, profiles(*)');
             
             const bookings = posCache.getBookings();
             bookings.push(data);
@@ -416,7 +401,8 @@ export function usePOSOrder() {
                 pax: 1,
                 customer_note: contact,
                 pickup_contact_name: contact,
-                staff_remark: `${baseRemark} (Offline Fallback)`
+                staff_remark: `${baseRemark} (Offline Fallback)`,
+                user_id: memberId
             };
 
             const bookings = posCache.getBookings();
@@ -428,9 +414,10 @@ export function usePOSOrder() {
                 customerNote: contact,
                 status: 'seated',
                 bookingTime: mockBooking.booking_time,
+                userId: memberId,
                 source,
                 staffRemark: lineman ? mockBooking.staff_remark : undefined
-            });
+            }, requestId);
 
             toast.warning(lineman ? 'บันทึกการเปิดบิล LINE MAN เข้าคิวออฟไลน์' : '⚠️ บันทึกการเปิดบิลรับกลับบ้านเข้าคิวออฟไลน์');
             return mockBooking;
@@ -441,7 +428,7 @@ export function usePOSOrder() {
     // The cached booking is checked as well, so a caller that forgets the flag cannot put money on it.
     const submitOrderItems = async (bookingId, rawItems, opts = {}) => {
         if (!rawItems || rawItems.length === 0) return true;
-        const cachedForPricing = (posCache.getBookings() || []).find(b => b && b.id === bookingId);
+        const cachedForPricing = (posCache.getBookings() || []).filter(Boolean).find(isSameBooking(bookingId));
         const isLinemanBill = Boolean(opts?.lineman) || isLinemanBooking(cachedForPricing);
         const items = priceLinesForBill(rawItems, isLinemanBill);
 
@@ -451,25 +438,22 @@ export function usePOSOrder() {
                 const bookings = posCache.getBookings();
                 const localBooking = bookings.find(b => b.id === bookingId);
                 if (localBooking) {
-                    const { data: newBooking, error: createErr } = await supabase
-                        .from('bookings')
-                        .insert({
-                            table_id: localBooking.table_id || null,
-                            status: localBooking.status || 'seated',
-                            booking_type: localBooking.booking_type || 'walk_in',
-                            booking_time: localBooking.booking_time || new Date().toISOString(),
-                            pax: localBooking.pax || 2,
-                            user_id: localBooking.user_id || null,
-                            staff_remark: localBooking.staff_remark || 'Walk-in Guest',
-                            // Keep what tells a take-away or LINE MAN bill apart (undefined is not sent)
-                            source: localBooking.source || undefined,
-                            customer_note: localBooking.customer_note || undefined,
-                            pickup_contact_name: localBooking.pickup_contact_name || undefined
-                        })
-                        .select('*, tables_layout(*)')
-                        .single();
+                    const newBooking = await insertBookingOnce({
+                        id: getQueuedBookingId(bookingId),
+                        table_id: localBooking.table_id || null,
+                        status: localBooking.status || 'seated',
+                        booking_type: localBooking.booking_type || 'walk_in',
+                        booking_time: localBooking.booking_time || new Date().toISOString(),
+                        pax: localBooking.pax || 2,
+                        user_id: localBooking.user_id || null,
+                        staff_remark: localBooking.staff_remark || 'Walk-in Guest',
+                        // Keep what tells a take-away or LINE MAN bill apart (undefined is not sent)
+                        source: localBooking.source || undefined,
+                        customer_note: localBooking.customer_note || undefined,
+                        pickup_contact_name: localBooking.pickup_contact_name || undefined
+                    }, '*, tables_layout(*)');
                         
-                    if (!createErr && newBooking) {
+                    if (newBooking) {
                         // Record local temp ID mapping so offline queue actions (like attach_customer) can map smoothly
                         try {
                             const idMapping = JSON.parse(localStorage.getItem('pos_offline_id_mapping')) || {};
@@ -505,6 +489,7 @@ export function usePOSOrder() {
 
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             console.log('[Offline Mode] Submitting items to offline queue');
+            const requestId = newRequestId();
             // Save order items inside booking cache for local UI consistency
             const newOrderItems = items.map((item, i) => {
                 const finalOpts = [...(item.selected_options || [])];
@@ -518,6 +503,7 @@ export function usePOSOrder() {
                     || (item.selected_options?.some(o => (typeof o === 'string' ? o : o.name || '').includes('บาร์')) ? 'bar' : (item.category_id === '7524bb8a-4698-45c6-aa17-d8ccc296f667' ? 'bar' : 'kitchen'));
                 return {
                     id: `local_item_${Date.now()}_${i}`,
+                    client_request_id: requestId,
                     booking_id: bookingId,
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,
@@ -540,18 +526,19 @@ export function usePOSOrder() {
             });
 
             const bookings = posCache.getBookings();
-            const idx = bookings.findIndex(b => b.id === bookingId);
+            const idx = bookings.findIndex(isSameBooking(bookingId));
             if (idx !== -1) {
                 const existingOrderItems = bookings[idx].order_items || [];
                 bookings[idx].order_items = [...existingOrderItems, ...newOrderItems];
                 posCache.setBookings(bookings);
             }
 
-            addToOfflineQueue('submit_items', { bookingId, items });
+            addToOfflineQueue('submit_items', { bookingId, items }, requestId);
             toast.info('บันทึกรายการอาหารเข้าคิวเรียบร้อยแล้ว (โหมดออฟไลน์)');
             return { bookingId, insertedItems: newOrderItems };
         }
 
+        const requestId = newRequestId();
         try {
             const itemsToInsert = items.map(item => {
                 const finalOpts = [...(item.selected_options || [])];
@@ -572,7 +559,8 @@ export function usePOSOrder() {
                     selected_options: finalOpts,
                     custom_name: isCustom ? customName : null,
                     is_custom: isCustom,
-                    destination: resolvedDest
+                    destination: resolvedDest,
+                    client_request_id: requestId
                 };
             });
 
@@ -637,7 +625,10 @@ export function usePOSOrder() {
             return { bookingId, insertedItems: enrichedInserted };
         } catch (err) {
             console.error('Failed to submit items online, fallback to offline queue:', err);
-            
+            // The database may have the rows although the reply was lost. This terminal prints their slip
+            // now, so its safety check must not print them again before the queue is sent.
+            addLocallyPrintedIds(bookingId, [requestId]);
+
             const newOrderItems = items.map((item, i) => {
                 const finalOpts = [...(item.selected_options || [])];
                 if (item.item_note) {
@@ -659,6 +650,7 @@ export function usePOSOrder() {
 
                 return {
                     id: `local_item_${Date.now()}_${i}`,
+                    client_request_id: requestId,
                     booking_id: bookingId,
                     menu_item_id: resolveMenuItemId(item),
                     quantity: item.quantity,
@@ -689,7 +681,7 @@ export function usePOSOrder() {
                 posCache.setBookings(bookings);
             }
 
-            addToOfflineQueue('submit_items', { bookingId, items });
+            addToOfflineQueue('submit_items', { bookingId, items }, requestId);
             toast.info('บันทึกรายการอาหารเข้าคิวเรียบร้อยแล้ว (โหมดออฟไลน์)');
             return { bookingId, insertedItems: newOrderItems };
         }
@@ -723,8 +715,9 @@ export function usePOSOrder() {
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             console.log('[Offline Mode] Checking out table offline');
             const bookings = posCache.getBookings();
+            const isThisBill = isSameBooking(bookingId);
             const updatedBookings = bookings.map(b => {
-                if (b.id === bookingId) {
+                if (isThisBill(b)) {
                     const transferTags = extractCarryOverTags(b.staff_remark);
                     const baseRemark = rewardCode 
                         ? `Paid by ${paymentMethod.toUpperCase()} | Reward: ${rewardCode}${cashTag}`
@@ -865,6 +858,7 @@ export function usePOSOrder() {
                 // JS fallback profile update if RPC failed
                 const targetProfileId = profileId;
                 if (!rpcSucceeded && targetProfileId) {
+                    let pointsSaved = false;
                     try {
                         const { data: pData } = await supabase.from('profiles')
                             .select('xhaus_balance, total_earned_xhaus, total_redeemed_xhaus')
@@ -875,14 +869,19 @@ export function usePOSOrder() {
                             const newEarned = (parseFloat(pData.total_earned_xhaus) || 0) + earned;
                             const newRedeemed = (parseFloat(pData.total_redeemed_xhaus) || 0) + redeemed;
 
-                            await supabase.from('profiles').update({
+                            await saveMemberProfile(supabase, targetProfileId, {
                                 xhaus_balance: newBalance,
                                 total_earned_xhaus: newEarned,
                                 total_redeemed_xhaus: newRedeemed
-                            }).eq('id', targetProfileId);
+                            });
+                            pointsSaved = true;
                         }
                     } catch (e) {
                         console.error('JS fallback xhaus update failed:', e);
+                    }
+                    // The bill itself is closed; only the member's points are missing
+                    if (!pointsSaved && (earned > 0 || redeemed > 0)) {
+                        toast.error('ปิดบิลแล้ว แต่บันทึกแต้มของลูกค้าไม่สำเร็จ ให้แอดมินเช็กที่หลังร้าน', { duration: 8000 });
                     }
                 }
             }
@@ -984,7 +983,8 @@ export function usePOSOrder() {
 
         const queueOffline = () => {
             const bookings = posCache.getBookings();
-            posCache.setBookings(bookings.map(b => (b.id === bookingId
+            const isThisBill = isSameBooking(bookingId);
+            posCache.setBookings(bookings.map(b => (isThisBill(b)
                 ? { ...b, ...zeroPayload, staff_remark: linemanCloseRemark(b, extractCarryOverTags(b.staff_remark)) }
                 : b)));
             addToOfflineQueue('complete_checkout', {
@@ -1178,7 +1178,8 @@ export function usePOSOrder() {
         if (!isOnline() || (typeof bookingId === 'string' && bookingId.startsWith('local_'))) {
             console.log('[Offline Mode] Attaching customer profile to local booking cache');
             const bookings = posCache.getBookings();
-            const updated = bookings.map(b => b.id === bookingId ? { ...b, user_id: userId } : b);
+            const isThisBill = isSameBooking(bookingId);
+            const updated = bookings.map(b => isThisBill(b) ? { ...b, user_id: userId } : b);
             posCache.setBookings(updated);
 
             addToOfflineQueue('attach_customer', { bookingId, userId });

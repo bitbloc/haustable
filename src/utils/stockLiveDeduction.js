@@ -7,6 +7,8 @@
 
 /** An item counted longer ago than this must be counted again before it goes live. */
 export const READY_COUNT_DAYS = 3;
+/** An item in a menu recipe with no sale for this many days has nothing to compare yet. */
+export const NO_SALE_DAYS = 30;
 /** Recipe usage / real usage between the latest two counts must sit inside this band. */
 export const READY_RATIO_MIN = 0.75;
 export const READY_RATIO_MAX = 1.33;
@@ -26,8 +28,31 @@ export const READINESS = Object.freeze({
     count_first: { label: 'นับก่อน', tone: 'muted' },
     recipe_off: { label: 'สูตรไม่ตรง', tone: 'muted' },
     no_comparison: { label: 'ยังไม่มีข้อมูลเทียบ', tone: 'muted' },
-    no_cost: { label: 'ยังไม่มีต้นทุน', tone: 'muted' }
+    no_cost: { label: 'ยังไม่มีต้นทุน', tone: 'muted' },
+    // Sales cannot move these (stock_live_deduction_status sold_by_menu / in_base_recipe /
+    // last_sold_at, supabase/migrations/20261129230000_stock_live_status_all_items.sql).
+    base_only: { label: 'ตัดตอนผลิต', tone: 'muted' },
+    no_recipe: { label: 'ไม่อยู่ในสูตร', tone: 'muted' },
+    no_sales: { label: `ไม่มีขาย ${NO_SALE_DAYS} วัน`, tone: 'muted' }
 });
+
+/**
+ * How sales reach an item, from the usage columns. null when the database does not send them
+ * yet (before 20261129230000): the panel then behaves as before.
+ * 'menu' = a menu recipe or option uses it; 'base' = only inside a stocked base (deducted when
+ * the base is produced); 'none' = nothing uses it.
+ */
+export const salesReach = (row) => {
+    if (!row || typeof row.sold_by_menu !== 'boolean') return null;
+    if (row.sold_by_menu) return 'menu';
+    return row.in_base_recipe ? 'base' : 'none';
+};
+
+/** Sales can never move this item's balance, so going live changes nothing for it. */
+export const salesCannotDeduct = (row) => {
+    const reach = salesReach(row);
+    return reach === 'base' || reach === 'none';
+};
 
 export const NEGATIVE_LABEL = 'ยอดจะติดลบ';
 
@@ -67,6 +92,24 @@ export const liveReadiness = (row, now = new Date()) => {
 
     if (row?.deduct_live_since) {
         return { ...base, state: 'live', reason: 'ยอดขยับตามการขาย' };
+    }
+
+    const reach = salesReach(row);
+    if (reach === 'base') {
+        return { ...base, state: 'base_only', reason: 'ใช้ในสูตรเบส ระบบตัดตอนกดผลิต ยอดขายไม่ตัด' };
+    }
+    if (reach === 'none') {
+        return { ...base, state: 'no_recipe', reason: 'ไม่มีเมนูหรือตัวเลือกใช้ ยอดขายตัดไม่ได้' };
+    }
+    if (reach === 'menu') {
+        const soldDays = daysSince(row.last_sold_at, now);
+        if (soldDays === null || soldDays >= NO_SALE_DAYS) {
+            return {
+                ...base,
+                state: 'no_sales',
+                reason: soldDays === null ? 'อยู่ในสูตร แต่ยังไม่เคยขาย' : `อยู่ในสูตร ขายล่าสุด ${soldDays} วันก่อน`
+            };
+        }
     }
 
     const lastMs = row?.last_count_at ? new Date(row.last_count_at).getTime() : NaN;
@@ -137,9 +180,20 @@ export const withReadiness = (rows = [], now = new Date()) =>
 
 export const LIVE_FILTERS = Object.freeze({
     all: () => true,
+    live: (r) => r.readiness?.state === 'live',
+    not_live: (r) => r.readiness?.state !== 'live',
     ready: (r) => r.readiness?.state === 'ready',
-    live: (r) => r.readiness?.state === 'live'
+    no_sales_path: (r) => r.readiness?.state === 'base_only' || r.readiness?.state === 'no_recipe'
 });
+
+/** Filter buttons, in order. Labels say what the owner picked, not system states. */
+export const FILTER_OPTIONS = Object.freeze([
+    { key: 'all', label: 'ทั้งหมด' },
+    { key: 'live', label: 'ตัดจริงอยู่' },
+    { key: 'not_live', label: 'ยังไม่ได้เลือก' },
+    { key: 'ready', label: 'พร้อมเปิด' },
+    { key: 'no_sales_path', label: 'ยอดขายไม่ตัด' }
+]);
 
 /** Rows for the current filter and category ('all' = every category). */
 export const filterLiveRows = (rows = [], { filter = 'all', category = 'all' } = {}) =>
@@ -152,12 +206,16 @@ export const filterLiveRows = (rows = [], { filter = 'all', category = 'all' } =
  * after a back-post the owner may never choose (going live starts from now by default).
  */
 export const summarizeLiveRows = (rows = []) => {
-    const out = { total: rows.length, live: 0, ready: 0, negative: 0, notReady: 0 };
+    const out = { total: rows.length, live: 0, notLive: 0, ready: 0, negative: 0, notReady: 0, noSalesPath: 0 };
     for (const r of rows) {
         const s = r.readiness?.state;
         if (s === 'live') out.live += 1;
-        else if (s === 'ready') out.ready += 1;
-        else out.notReady += 1;
+        else {
+            out.notLive += 1;
+            if (s === 'ready') out.ready += 1;
+            else out.notReady += 1;
+            if (s === 'base_only' || s === 'no_recipe') out.noSalesPath += 1;
+        }
         if (s === 'live' && r.readiness?.willGoNegative) out.negative += 1;
     }
     return out;
@@ -206,6 +264,7 @@ export const NEGATIVE_IF_BACKPOST_LABEL = 'หักย้อนแล้วต�
 export const summarizeGoLive = (rows = [], { fromLastCount = false } = {}) => ({
     count: rows.length,
     notReady: rows.filter(r => r.readiness?.state !== 'ready').length,
+    noSalesPath: rows.filter(salesCannotDeduct).length,
     negative: fromLastCount ? rows.filter(r => r.readiness?.willGoNegative).length : 0,
     withPending: fromLastCount ? rows.filter(r => Math.abs(num(r.pending_qty) || 0) > EPS).length : 0
 });
@@ -297,3 +356,69 @@ export const START_OPTION_NEEDS_UPDATE = 'ฐานข้อมูลต้อ�
  * global switch: with the switch off nothing is posted, whatever the items say.
  */
 export const isLiveDeducted = (item, livePosting) => !!(livePosting && item?.deduct_live_since);
+
+// ── Usage waiting for its booking time (stock_waiting_usage) ─────────────────────────────
+
+
+export const WAITING_TITLE = 'รอตัดตามวันนัด';
+export const WAITING_SHORT_LABEL = 'ไม่พอ';
+export const WAITING_SHADOW_LABEL = 'โหมดเงา ไม่ตัดจริง';
+/** A line of a waiting bill with no recipe usage: the order shows it, stock does not move. */
+export const WAITING_NO_RECIPE_LABEL = 'ไม่มีสูตร ไม่ตัดสต๊อก';
+
+const BOOKING_TYPE_LABELS = Object.freeze({ pickup: 'รับเอง', dine_in: 'จองโต๊ะ', walk_in: 'หน้าร้าน', delivery: 'จัดส่ง' });
+const SOURCE_LABELS = Object.freeze({ facebook: 'Facebook', lineman: 'LINE MAN', online: 'ออนไลน์', qr: 'QR', pos: 'POS', staff: 'พนักงาน', line: 'LINE' });
+
+/** "รับเอง · Facebook": how the order comes and where it was taken. Unknown codes are left out. */
+export const waitingBookingLabel = (booking) => {
+    const type = BOOKING_TYPE_LABELS[String(booking?.booking_type || '').toLowerCase()];
+    const source = SOURCE_LABELS[String(booking?.source || '').toLowerCase().split(':')[0]];
+    return [type, source].filter(Boolean).join(' · ') || 'ออเดอร์ล่วงหน้า';
+};
+
+/**
+ * Day and time of a coming booking in Bangkok, styled apart like relativeCountTime:
+ * { day: 'วันนี้' | 'พรุ่งนี้' | 'จ. 14 ธ.ค.', time: '10:30', inDays, away: 'อีก 3 วัน' | '' }.
+ */
+export const dueDayTime = (iso, now = new Date()) => {
+    if (!iso) return null;
+    const at = new Date(iso);
+    if (!Number.isFinite(at.getTime())) return null;
+    const a = new Date(`${bkkParts(at)}T12:00:00Z`).getTime();
+    const b = new Date(`${bkkParts(now)}T12:00:00Z`).getTime();
+    const inDays = Math.round((a - b) / DAY_MS);
+    const date = at.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', weekday: 'short', day: 'numeric', month: 'short' });
+    const day = inDays <= 0 ? 'วันนี้' : inDays === 1 ? 'พรุ่งนี้' : date;
+    const time = at.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
+    return { day, time, inDays, away: inDays > 1 ? `อีก ${inDays} วัน` : '' };
+};
+
+/**
+ * Shape stock_waiting_usage() for the panel. statusRows are the stock_live_deduction_status
+ * rows already on screen: a live item starts from its balance after what is due now
+ * (projected_qty); an item in shadow mode from its balance as it is.
+ *   items: { ...item, balance, waiting, after, short }  short first, then by name
+ *   counts: { bookings, items, short }
+ * Returns null when the function is missing or sent nothing usable.
+ */
+export const summarizeWaitingUsage = (payload, statusRows = []) => {
+    if (!payload || typeof payload !== 'object') return null;
+    const byId = new Map(statusRows.map(r => [r.stock_item_id, r]));
+    const items = (Array.isArray(payload.items) ? payload.items : []).map(i => {
+        const st = byId.get(i.stock_item_id);
+        const live = !!i.live;
+        const balance = (live ? num(st?.projected_qty) : null) ?? num(st?.current_quantity) ?? num(i.current_quantity) ?? 0;
+        const waiting = num(i.qty) ?? 0;
+        const after = Math.round((balance - waiting) * 10000) / 10000;
+        return { ...i, name: st?.name ?? i.name, unit: st?.unit ?? i.unit, live, balance, waiting, after, short: after < -EPS };
+    }).filter(i => Math.abs(i.waiting) >= EPS)
+        .sort((x, y) => (Number(y.short) - Number(x.short)) || String(x.name || '').localeCompare(String(y.name || ''), 'th'));
+    const bookings = (Array.isArray(payload.bookings) ? payload.bookings : [])
+        .map(b => ({ ...b, lines: Array.isArray(b.lines) ? b.lines : [] }))
+        .sort((x, y) => new Date(x.due_at).getTime() - new Date(y.due_at).getTime());
+    return {
+        bookings,
+        items,
+        counts: { bookings: bookings.length, items: items.length, short: items.filter(i => i.short).length }
+    };
+};

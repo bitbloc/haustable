@@ -1,23 +1,64 @@
-/* Hallmark · macrostructure: Workbench · genre: modern-minimal · theme: Atelier (Dieter Rams + Thai Modern OKLCH)
- * pre-emit critique: P5 H5 E5 S5 R5 V5
- * states: default · hover · focus · active · loading · error · success
- * contrast: pass (APCA / WCAG compliant)
+/**
+ * ArcadeLobby.jsx
+ * The arcade's front page: pick a game, see today's rewards, the month's top ten and the lo-fi room.
+ * It also owns the member session and saves scores for both games.
  */
-import React, { useEffect, useState, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import confetti from 'canvas-confetti';
+import { toast } from 'sonner';
 import { supabase } from '../../lib/supabaseClient';
 import { getAppOrigin } from '../../utils/urlHelper';
 import { resolveTableIdentifier } from '../../utils/tableResolver';
-import FlappyCatGame from './FlappyCatGame';
-import TaiPlaMiniGame from './game/TaiPlaMiniGame';
 import ArcadePreview from './ArcadePreview';
+import ClaimSheet, { RankBadge } from './ClaimSheet';
 import { useLofi, LofiMiniPlayer, LofiStudio } from './lofi/LofiLounge';
-import { pixelSound, getArcadeRank, normalizeLeaderboard, syncMonthlyArcadeStorage } from './game/utils/pixelSoundEngine';
-import confetti from 'canvas-confetti';
-import { toast } from 'sonner';
+import { ArcadeButton, GameLoading } from './game/ui/ArcadeScreens';
+import { REWARD_STEPS, WEEKLY_COIN_CAP } from './game/utils/arcadeRewards';
+import { pixelSound, normalizeLeaderboard, syncMonthlyArcadeStorage } from './game/utils/pixelSoundEngine';
+
+// Each game loads when it is picked, so opening the lobby never downloads a game engine
+const loadTaiPla = () => import('./game/TaiPlaMiniGame');
+const loadFlappy = () => import('./FlappyCatGame');
+
+const GAMES = [
+  {
+    id: 'tai_pla',
+    title: 'TAI-PLA RUN',
+    tagline: 'วิ่งเก็บวัตถุดิบริมโขง',
+    bestKey: 'tai_pla_high_score',
+    load: loadTaiPla,
+    Game: lazy(loadTaiPla)
+  },
+  {
+    id: 'flappy',
+    title: 'FLAPPY CAT',
+    tagline: 'บินลอดฝักสะตอ',
+    bestKey: 'flappy_high_score',
+    load: loadFlappy,
+    Game: lazy(loadFlappy)
+  }
+];
+
+const NO_STATS = { weeklyTotal: 0, todayPipe20: false, todayPipe35: false, todayRaffle40: false };
+const CARD = 'rounded-3xl border-2 border-[var(--charcoal)] bg-[var(--cream)]';
+
+function readBests() {
+  syncMonthlyArcadeStorage();
+  return Object.fromEntries(GAMES.map((g) => [g.id, parseInt(localStorage.getItem(g.bestKey) || '0', 10) || 0]));
+}
+
+function rewardMessage(data) {
+  const parts = [];
+  if (Number(data?.coins_awarded) > 0) parts.push(`${Number(data.coins_awarded)} XH`);
+  if (data?.raffle_awarded) parts.push('ตั๋วสุ่มรางวัล 1 ใบ');
+  if (parts.length) return `ได้รับ ${parts.join(' และ ')} แล้ว`;
+  if (Number(data?.weekly_total) >= WEEKLY_COIN_CAP) return `สัปดาห์นี้รับครบ ${WEEKLY_COIN_CAP} XH แล้ว คะแนนขึ้นอันดับตามปกติ`;
+  return 'คะแนนอยู่ในอันดับของเดือนนี้แล้ว';
+}
 
 export default function ArcadeLobby() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryTableId = searchParams.get('tableId');
   const [activeTableId, setActiveTableId] = useState(null);
@@ -26,43 +67,29 @@ export default function ArcadeLobby() {
   const [leaderboard, setLeaderboard] = useState([]);
   const queryTab = searchParams.get('tab');
   const queryGame = searchParams.get('game');
-  const [activeMode, setActiveMode] = useState(() => {
-    if (queryGame === 'tai_pla' || queryTab === 'tai_pla' || queryTab === 'sator_chill') return 'tai_pla';
-    if (queryGame === 'flappy' || queryTab === 'game') return 'flappy';
-    return 'hub';
-  });
+  const activeGame =
+    queryGame === 'tai_pla' || queryTab === 'tai_pla' || queryTab === 'sator_chill'
+      ? GAMES[0]
+      : queryGame === 'flappy' || queryTab === 'game'
+        ? GAMES[1]
+        : null;
+  const openedHereRef = useRef(false);
   const [showStudioModal, setShowStudioModal] = useState(() => queryTab === 'lofi' || queryTab === 'chill');
-  const [taiPlaHighScore, setTaiPlaHighScore] = useState(() => {
-    syncMonthlyArcadeStorage();
-    return parseInt(localStorage.getItem('tai_pla_high_score') || '0', 10);
-  });
-  const [activeTab, setActiveTab] = useState(() => {
-    if (queryTab === 'lofi' || queryTab === 'chill') return 'lofi';
-    if (queryTab === 'tai_pla' || queryTab === 'sator_chill') return 'tai_pla';
-    return 'game';
-  });
+  const [bests, setBests] = useState(readBests);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Authentication & Claiming states
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [userStats, setUserStats] = useState({
-    weeklyTotal: 0,
-    todayPipe20: false,
-    todayPipe35: false,
-    todayRaffle40: false
-  });
-  const [rewards, setRewards] = useState([]);
-  const [rewardsLoading, setRewardsLoading] = useState(false);
+  const [userStats, setUserStats] = useState(NO_STATS);
 
   const [showClaimModal, setShowClaimModal] = useState(false);
   const [claimScore, setClaimScore] = useState(0);
-  const [claimStatus, setClaimStatus] = useState('idle'); // 'idle' | 'checking_gps' | 'saving' | 'success' | 'error'
+  const [claimStatus, setClaimStatus] = useState('idle'); // 'idle' | 'saving' | 'success' | 'error'
   const [claimError, setClaimError] = useState('');
-  const [distance, setDistance] = useState(null);
-  const [gpsLoading, setGpsLoading] = useState(false);
-  const [isGameFullscreen, setIsGameFullscreen] = useState(false);
+  const [lineBusy, setLineBusy] = useState(false);
+  const onSavedRef = useRef(null); // tells the game its score really was saved
   const [claimResultMessage, setClaimResultMessage] = useState('');
 
   // Guest leaderboard submission
@@ -70,24 +97,6 @@ export default function ArcadeLobby() {
   const [isSubmittingGuest, setIsSubmittingGuest] = useState(false);
 
   const lofi = useLofi();
-
-  const SHOP_LAT = 17.39008981227407;
-  const SHOP_LNG = 104.79292770946343;
-  const MAX_RADIUS_KM = 1.0; // Allowed radius limit (1 km)
-
-  function getDistanceInKm(lat1, lon1, lat2, lon2) {
-    const R = 6371; // Earth radius in km
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLon / 2) *
-        Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-  }
 
   // Fetch session on load
   useEffect(() => {
@@ -132,12 +141,6 @@ export default function ArcadeLobby() {
 
       const { monthStartISO } = syncMonthlyArcadeStorage();
 
-      // Purge any stale leaderboard records from previous months so no old scores remain stuck
-      await supabase
-        .from('leaderboard')
-        .delete()
-        .lt('created_at', monthStartISO);
-
       const { data, error } = await supabase
         .from('leaderboard')
         .select(`
@@ -175,11 +178,11 @@ export default function ArcadeLobby() {
       const normalizedTop10 = normalizeLeaderboard(formatted, localScores).slice(0, 10);
       setLeaderboard(normalizedTop10);
       if (isManual) {
-        toast.success('รีเฟรชข้อมูลทำเนียบ 10 อันดับเรียบร้อย');
+        toast.success('อัปเดตอันดับแล้ว');
       }
     } catch (e) {
       console.error('Failed to fetch leaderboard:', e);
-      if (isManual) toast.error('ไม่สามารถรีเฟรชคะแนนได้');
+      if (isManual) toast.error('โหลดอันดับไม่ได้ ลองใหม่อีกครั้ง');
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -199,25 +202,6 @@ export default function ArcadeLobby() {
       }
     } catch (err) {
       console.error('Failed to fetch user profile:', err);
-    }
-  };
-
-  // Fetch rewards catalog
-  const fetchRewards = async () => {
-    setRewardsLoading(true);
-    try {
-      const { data, error } = await supabase
-        .from('xhaus_rewards')
-        .select('*')
-        .eq('is_active', true)
-        .order('xhaus_cost', { ascending: true });
-      if (!error && data) {
-        setRewards(data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch rewards:', err);
-    } finally {
-      setRewardsLoading(false);
     }
   };
 
@@ -279,7 +263,6 @@ export default function ArcadeLobby() {
   // --- Flexible Table Resolver (Table H1 Bug Fix & Active Booking Check) ---
   useEffect(() => {
     fetchLeaderboard();
-    fetchRewards();
 
     if (searchParams.get('clearTable') === 'true') {
       localStorage.removeItem('active_customer_table_id');
@@ -371,45 +354,76 @@ export default function ArcadeLobby() {
       } else {
         setProfile(null);
       }
-      setUserStats({
-        weeklyTotal: 0,
-        todayPipe20: false,
-        todayPipe35: false,
-        todayRaffle40: false
-      });
+      setUserStats(NO_STATS);
     }
   }, [session]);
 
-  // Callback triggered when the Phaser game ends
-  const handleGameOver = (score) => {
-    fetchLeaderboard();
+  const openGame = (id) => {
+    pixelSound.play('ui_click');
+    openedHereRef.current = true;
+    setSearchParams((prev) => {
+      prev.set('game', id);
+      return prev;
+    });
   };
 
-  const handleClaimScore = (score) => {
+  // Leaving a game goes back to the lobby entry it was opened from, so the phone's Back button agrees
+  const closeGame = useCallback(() => {
+    pixelSound.play('ui_click');
+    if (openedHereRef.current) {
+      openedHereRef.current = false;
+      navigate(-1);
+      return;
+    }
+    setSearchParams(
+      (prev) => {
+        prev.delete('game');
+        prev.delete('tab');
+        return prev;
+      },
+      { replace: true }
+    );
+  }, [navigate, setSearchParams]);
+
+  const activeGameId = activeGame?.id;
+  useEffect(() => {
+    if (!activeGameId) setBests(readBests());
+  }, [activeGameId]);
+
+  const handleClaimScore = (score, onSaved) => {
+    onSavedRef.current = onSaved || null;
     setClaimScore(score);
-    setShowClaimModal(true);
-    setClaimStatus('idle');
     setClaimError('');
-    setDistance(null);
     setGuestName(profile?.nickname || profile?.display_name || '');
+    setShowClaimModal(true);
+    if (session) saveScoreToDatabase(score);
+    else setClaimStatus('idle');
   };
+
+  const closeClaim = useCallback(() => {
+    pixelSound.play('ui_click');
+    setShowClaimModal(false);
+  }, []);
 
   const handleLineLogin = async () => {
     try {
-      setGpsLoading(true);
+      setLineBusy(true);
       localStorage.setItem('pending_claim_score', claimScore.toString());
       localStorage.setItem('pending_claim_ts', Date.now().toString());
 
+      // Come back to the lobby address without the game in it, as sign-in has always done
+      const back = new URL(window.location.href);
+      back.searchParams.delete('game');
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'line',
         options: {
-          redirectTo: window.location.href
+          redirectTo: back.toString()
         }
       });
       if (error) throw error;
     } catch (e) {
-      setGpsLoading(false);
-      toast.error('เข้าสู่ระบบ LINE ล้มเหลว กรุณาลองใหม่อีกครั้ง');
+      setLineBusy(false);
+      toast.error('เปิด LINE ไม่ได้ ลองใหม่อีกครั้ง');
     }
   };
 
@@ -487,33 +501,28 @@ export default function ArcadeLobby() {
         console.warn('Supabase guest upsert warning, persisted locally:', dbError);
       }
 
-      confetti({
-        particleCount: 90,
-        spread: 70,
-        origin: { y: 0.6 }
-      });
-
-      const earnedRank = getArcadeRank(claimScore, activeMode === 'tai_pla' ? 'tai_pla' : 'flappy');
-      toast.success(`บันทึกคะแนน ${claimScore} PTS (${earnedRank.badge}) ของคุณ ${finalName} ลงบอร์ดแล้ว!`);
+      if (dbError) {
+        toast.warning('ยังส่งขึ้นอันดับไม่ได้ เก็บคะแนนไว้ในเครื่องนี้ก่อน');
+      } else {
+        toast.success(`บันทึก ${safeScore} แต้มของ ${finalName} แล้ว`);
+        confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 }, disableForReducedMotion: true });
+        onSavedRef.current?.();
+      }
       setShowClaimModal(false);
       fetchLeaderboard();
     } catch (err) {
       console.error('Guest submit error:', err);
-      toast.error('ไม่สามารถบันทึกแต้ม กรุณาลองใหม่อีกครั้ง');
+      toast.error('บันทึกคะแนนไม่ได้ ลองใหม่อีกครั้ง');
     } finally {
       setIsSubmittingGuest(false);
     }
   };
 
-  const processClaimScore = () => {
-    saveScoreToDatabase(true);
-  };
-
-  const saveScoreToDatabase = async () => {
+  const saveScoreToDatabase = async (score) => {
     try {
       setClaimStatus('saving');
       const { monthStartISO } = syncMonthlyArcadeStorage();
-      const safeScore = Math.max(0, Math.floor(Number(claimScore) || 0));
+      const safeScore = Math.max(0, Math.floor(Number(score) || 0));
       
       const { data: profileData, error: profileError } = await supabase
         .from('profiles')
@@ -566,22 +575,23 @@ export default function ArcadeLobby() {
         const { data: rpcData, error: rpcError } = await supabase
           .rpc('claim_arcade_rewards', { p_score: safeScore });
 
-        if (rpcError) console.warn('P2E RPC error:', rpcError);
-        const message = rpcData?.message || 'สะสมประวัติคะแนนและรับเหรียญ xhaus สำเร็จ!';
-        setClaimResultMessage(message);
+        if (rpcError) throw rpcError;
+        setClaimResultMessage(rewardMessage(rpcData));
       } catch (rpcErr) {
-        console.warn('RPC execution exception:', rpcErr);
-        setClaimResultMessage('บันทึกคะแนนเข้าทำเนียบยอดฝีมือประจำเดือนสำเร็จ!');
+        console.warn('Reward claim failed:', rpcErr);
+        setClaimResultMessage('คะแนนขึ้นอันดับแล้ว แต่ส่งรางวัลไม่สำเร็จ บันทึกคะแนนรอบหน้าเพื่อรับอีกครั้งได้');
       }
 
       confetti({
         particleCount: 120,
         spread: 80,
         origin: { y: 0.6 },
-        colors: ['#E05315', '#06C755', '#222222', '#F2F2EC']
+        colors: ['#41032A', '#D0B5C1', '#F6F2EA', '#1A1A1A'],
+        disableForReducedMotion: true
       });
 
       setClaimStatus('success');
+      onSavedRef.current?.();
       fetchLeaderboard();
       if (session?.user) {
         fetchUserProfile(session.user.id);
@@ -589,7 +599,7 @@ export default function ArcadeLobby() {
       }
     } catch (e) {
       console.error('Failed to submit score:', e);
-      setClaimError('ไม่สามารถบันทึกคะแนน กรุณาลองใหม่อีกครั้ง');
+      setClaimError('ส่งคะแนนไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่');
       setClaimStatus('error');
     }
   };
@@ -604,674 +614,262 @@ export default function ArcadeLobby() {
       });
       if (error) throw error;
     } catch (e) {
-      toast.error('เข้าสู่ระบบ LINE ล้มเหลว กรุณาลองใหม่อีกครั้ง');
+      toast.error('เปิด LINE ไม่ได้ ลองใหม่อีกครั้ง');
     }
   };
 
-  const renderClaimModal = () => {
-    if (!showClaimModal) return null;
-    const earnedRank = getArcadeRank(claimScore, activeMode === 'tai_pla' ? 'tai_pla' : 'flappy');
+  const claimSheet = showClaimModal && (
+    <ClaimSheet
+      score={claimScore}
+      isMember={!!session}
+      stats={session ? userStats : undefined}
+      status={claimStatus}
+      error={claimError}
+      result={claimResultMessage}
+      lineBusy={lineBusy}
+      guestName={guestName}
+      onGuestName={setGuestName}
+      guestBusy={isSubmittingGuest}
+      onGuestSubmit={handleGuestSubmit}
+      onLine={handleLineLogin}
+      onSave={() => saveScoreToDatabase(claimScore)}
+      onClose={closeClaim}
+    />
+  );
+
+  if (activeGame) {
+    const { Game, title } = activeGame;
     return (
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-[fadeIn_0.15s_ease-out] font-sans">
-        <div className="w-full max-w-md bg-[var(--color-paper)] border-2 border-[#181615] rounded-3xl p-6 sm:p-8 shadow-xl text-left relative">
-          <button 
-            onClick={() => {
-              pixelSound.play('ui_click');
-              setShowClaimModal(false);
-            }}
-            className="absolute top-5 right-5 text-[#78716c] hover:text-[#181615] transition-colors cursor-pointer font-mono text-[10px] font-bold"
-          >
-            [ CLOSE ]
-          </button>
-
-          {!session && (
-            <div className="flex flex-col gap-4 mt-2 font-mono text-xs">
-              <div>
-                <h2 className="text-[10px] font-bold tracking-widest text-[#bd4924] uppercase mb-1">
-                  // SCORE RECORDING & REWARDS
-                </h2>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <h3 className="text-xl font-bold text-[#181615] font-pixel uppercase tracking-wide">
-                    FINAL SCORE: {claimScore} PTS
-                  </h3>
-                  <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${earnedRank.badgeBg} ${earnedRank.badgeText} ${earnedRank.badgeBorder}`}>
-                    [ RANK {earnedRank.rank} // {earnedRank.titleTh} ]
-                  </span>
-                </div>
-                <p className="text-[10px] font-bold text-[#bd4924] mb-1">
-                  {earnedRank.rewardText}
-                </p>
-                <p className="text-[11px] text-[#57534e] leading-relaxed font-sans">
-                  เข้าสู่ระบบ LINE เพื่อรับเหรียญ xhaus และตั๋วสุ่มรายสัปดาห์ หรือใส่ชื่อเพื่อบันทึกสถิติลง Leaderboard ทันที
-                </p>
-              </div>
-
-              <button
-                onClick={() => {
-                  pixelSound.play('ui_click');
-                  handleLineLogin();
-                }}
-                className="w-full bg-[#06C755] hover:bg-[#05b04b] text-white font-bold py-3 rounded-2xl flex items-center justify-center gap-2 cursor-pointer font-mono text-[11px] uppercase shadow-sm border-2 border-[#05b04b]"
-              >
-                <span>[ CONNECT LINE // รับเหรียญ XHAUS ]</span>
-              </button>
-
-              <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-[var(--color-rule)]"></div>
-                <span className="flex-shrink mx-3 text-[9px] text-[#78716c] uppercase">[ OR SUBMIT AS GUEST ]</span>
-                <div className="flex-grow border-t border-[var(--color-rule)]"></div>
-              </div>
-
-              <form onSubmit={handleGuestSubmit} className="flex gap-2">
-                <input 
-                  type="text"
-                  placeholder="ใส่ชื่อหรือชื่อเล่น…"
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  maxLength={15}
-                  className="flex-1 bg-[#FAF7F2] border-2 border-[#181615] px-3 py-2 text-xs font-mono rounded-xl outline-none focus:border-[#bd4924]"
-                />
-                <button
-                  type="submit"
-                  disabled={isSubmittingGuest}
-                  className="px-5 py-2 bg-[#181615] hover:bg-[#252220] text-[#FAF7F5] text-[10px] font-bold uppercase rounded-xl cursor-pointer transition-colors"
-                >
-                  {isSubmittingGuest ? '[ บันทึก… ]' : '[ บันทึกบอร์ด ]'}
-                </button>
-              </form>
-            </div>
-          )}
-
-          {session && claimStatus === 'idle' && (
-            <div className="flex flex-col gap-4 mt-2 font-mono text-xs">
-              <div>
-                <h2 className="text-[10px] font-bold tracking-widest text-[#bd4924] uppercase mb-1">
-                  // SCORE & REWARD VERIFICATION
-                </h2>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <h3 className="text-xl font-bold text-[#181615] font-pixel uppercase tracking-wide">
-                    VERIFY SCORE: {claimScore} PTS
-                  </h3>
-                  <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${earnedRank.badgeBg} ${earnedRank.badgeText} ${earnedRank.badgeBorder}`}>
-                    [ RANK {earnedRank.rank} // {earnedRank.titleTh} ]
-                  </span>
-                </div>
-                <p className="text-[10px] font-bold text-[#bd4924] mb-1">
-                  {earnedRank.rewardText}
-                </p>
-                <p className="text-[11px] text-[#57534e] leading-relaxed font-sans">
-                  บันทึกคะแนนลงอันดับประจำเดือนและรับเหรียญ xhaus ตามเกณฑ์คะแนนทันที
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  pixelSound.play('ui_click');
-                  processClaimScore();
-                }}
-                className="w-full bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--cream)] font-bold py-3.5 rounded-2xl cursor-pointer font-mono text-xs uppercase shadow-xs border-2 border-[#181615]"
-              >
-                [ บันทึกสถิติ & รับเหรียญ XHAUS ]
-              </button>
-            </div>
-          )}
-
-          {claimStatus === 'checking_gps' && (
-            <div className="py-8 flex flex-col items-center justify-center gap-3">
-              <div className="w-6 h-6 rounded-full border-2 border-[#181615] border-t-[var(--brand-plum)] animate-spin" />
-              <p className="text-[10px] text-[#181615] font-mono uppercase tracking-wider">[ VERIFYING GPS COORDINATES… ]</p>
-            </div>
-          )}
-
-          {claimStatus === 'saving' && (
-            <div className="py-8 flex flex-col items-center justify-center gap-3">
-              <div className="w-6 h-6 rounded-full border-2 border-[#181615] border-t-[var(--brand-plum)] animate-spin" />
-              <p className="text-[10px] text-[#181615] font-mono uppercase tracking-wider">[ COMMITTING DATA TO LEDGER… ]</p>
-            </div>
-          )}
-
-          {claimStatus === 'success' && (
-            <div className="flex flex-col gap-4 mt-2 font-mono text-xs">
-              <div>
-                <h2 className="text-[10px] font-bold tracking-widest text-emerald-700 uppercase mb-1">
-                  // CLAIM GRANTED SUCCESS
-                </h2>
-                <h3 className="text-xl font-bold text-[#181615] mb-2 font-pixel uppercase">
-                  TRANSACTION CONFIRMED
-                </h3>
-                <div className="bg-[#FAF7F2] border-2 border-[#181615] rounded-2xl py-3 px-4 w-full my-2 flex justify-between items-center">
-                  <span className="text-[#57534e] text-[10px] uppercase">[ RECORDED SCORE ]</span>
-                  <div className="flex items-center gap-2">
-                    <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${earnedRank.badgeBg} ${earnedRank.badgeText} ${earnedRank.badgeBorder}`}>
-                      [ {earnedRank.rank} ]
-                    </span>
-                    <span className="text-base font-bold text-[#bd4924]">{claimScore} PTS</span>
-                  </div>
-                </div>
-                {claimResultMessage && (
-                  <div className="bg-[#FAF7F2] border border-[#181615]/30 rounded-xl py-3 px-4 w-full text-center text-[10px] font-bold text-[#181615] my-2 leading-relaxed">
-                    {claimResultMessage}
-                  </div>
-                )}
-              </div>
-              <button
-                onClick={() => {
-                  pixelSound.play('ui_click');
-                  setShowClaimModal(false);
-                }}
-                className="w-full bg-[#181615] hover:bg-[#252220] text-[#FAF7F5] font-bold py-3 rounded-2xl cursor-pointer font-mono text-[10px] uppercase shadow-sm"
-              >
-                [ DISMISS PANEL ]
-              </button>
-            </div>
-          )}
-
-          {claimStatus === 'error' && (
-            <div className="flex flex-col gap-4 mt-2 font-mono text-xs">
-              <div>
-                <h2 className="text-[10px] font-bold tracking-widest text-red-600 uppercase mb-1">
-                  // TRANSACTION REJECTED
-                </h2>
-                <h3 className="text-sm font-bold text-[#181615] mb-1 font-mono uppercase">การบันทึกสถิติล้มเหลว</h3>
-                <p className="text-[11px] text-red-600/90 leading-relaxed font-sans">
-                  {claimError}
-                </p>
-              </div>
-              <div className="flex w-full gap-3 mt-2">
-                <button
-                  onClick={session ? processClaimScore : handleLineLogin}
-                  className="flex-1 bg-[#181615] hover:bg-[#252220] text-[#FAF7F5] font-bold py-2.5 rounded-xl cursor-pointer font-mono text-[10px] uppercase text-center"
-                >
-                  [ RETRY ]
-                </button>
-                <button
-                  onClick={() => setShowClaimModal(false)}
-                  className="flex-1 bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#181615] font-bold py-2.5 rounded-xl text-[10px] uppercase text-center border-2 border-[#181615] cursor-pointer"
-                >
-                  [ CANCEL ]
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  if (activeMode === 'tai_pla') {
-    return (
-      <div id="arcade-lobby-root" className="min-h-screen bg-[#FAF7F2] font-sans">
-        <TaiPlaMiniGame 
-          session={session}
-          onClaimScore={handleClaimScore}
-          onRequireLogin={handleRequireLogin}
-          isDedicated={true}
-          onBackToHub={() => {
-            pixelSound.play('ui_click');
-            setActiveMode('hub');
-            setTaiPlaHighScore(parseInt(localStorage.getItem('tai_pla_high_score') || '0', 10));
-          }}
-          onCoinEarned={(coinAmount) => {
-            if (session?.user) {
-              fetchUserStats(session.user.id);
-              fetchUserProfile(session.user.id);
-            }
-          }}
-        />
-        <LofiMiniPlayer lofi={lofi} onOpenStudio={() => setShowStudioModal(true)} />
-        <LofiStudio lofi={lofi} open={showStudioModal} onClose={() => setShowStudioModal(false)} />
-        {renderClaimModal()}
+      <div id="arcade-lobby-root" className="min-h-screen bg-[var(--brand-plum)] font-sans">
+        <Suspense fallback={<GameLoading title={title} />}>
+          <Game
+            onClaimScore={handleClaimScore}
+            onBackToHub={closeGame}
+            stats={session ? userStats : undefined}
+            locked={showClaimModal}
+            musicOff={lofi.playing}
+          />
+        </Suspense>
+        {claimSheet}
       </div>
     );
   }
 
-  if (activeMode === 'flappy') {
-    return (
-      <div id="arcade-lobby-root" className="min-h-screen bg-[#181615] font-sans">
-        <FlappyCatGame 
-          onGameOver={handleGameOver} 
-          leaderboard={leaderboard} 
-          onClaimScore={handleClaimScore} 
-          session={session} 
-          onRequireLogin={handleRequireLogin} 
-          isFullscreen={true}
-          setIsFullscreen={(val) => {
-            if (!val) setActiveMode('hub');
-          }}
-          onBackToHub={() => {
-            pixelSound.play('ui_click');
-            setActiveMode('hub');
-          }}
-        />
-        <LofiMiniPlayer lofi={lofi} onOpenStudio={() => setShowStudioModal(true)} />
-        <LofiStudio lofi={lofi} open={showStudioModal} onClose={() => setShowStudioModal(false)} />
-        {renderClaimModal()}
-      </div>
-    );
-  }
-
-  const taiPlaRank = getArcadeRank(taiPlaHighScore, 'tai_pla');
+  const memberName = profile?.nickname || profile?.display_name || 'สมาชิก';
+  // Some tables are already named "Table 5" or "โต๊ะ 5"
+  const tableLabel = String(activeTableName || activeTableId || '').replace(/^(table|โต๊ะ)\s*/i, '');
+  const balance = parseFloat(profile?.xhaus_balance || 0).toFixed(2);
 
   return (
-    <div id="arcade-lobby-root" className="min-h-screen flex flex-col relative select-none font-sans bg-[var(--color-paper)]">
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
-
-        html, body {
-          overflow-x: clip !important;
-        }
-
-        #arcade-lobby-root,
-        #arcade-lobby-root .font-sans {
-          font-family: 'IBM Plex Sans Thai', ui-sans-serif, system-ui, sans-serif;
-        }
-        #arcade-lobby-root .font-mono {
-          font-family: 'Space Mono', 'IBM Plex Sans Thai', ui-monospace, monospace;
-        }
-
-        .arcade-card {
-          transition: transform 140ms ease-out, box-shadow 140ms ease-out;
-        }
-        @media (hover: hover) {
-          .arcade-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 8px 0 0 #181615;
-          }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .arcade-card { transition: none; }
-          .arcade-card:hover { transform: none; }
-        }
-
-        #arcade-lobby-root {
-          --color-paper: oklch(96.20% 0.0115 84.58);
-          --color-paper-2: oklch(92.60% 0.0095 352.37);
-          --color-paper-3: oklch(89.47% 0.0128 345.51);
-          --color-rule: oklch(85.05% 0.0113 348.48);
-          --color-neutral: oklch(48.01% 0.0120 345.78);
-          --color-muted: oklch(41.84% 0.0124 345.90);
-          --color-ink: oklch(21.78% 0 0);
-          --color-ink-2: oklch(35% 0.01 348.33);
-          --color-accent: oklch(25.18% 0.1001 348.33);
-          --color-accent-2: oklch(45% 0.08 140);
-          --color-brand: oklch(25.18% 0.1001 348.33);
-          background-color: var(--color-paper);
-          color: var(--color-ink);
-        }
-      `}</style>
-
+    <div
+      id="arcade-lobby-root"
+      className={`min-h-screen flex flex-col font-sans bg-[var(--color-paper-2)] text-[var(--charcoal)] ${lofi.playing ? 'pb-24' : ''}`}
+    >
       {activeTableId && (
-        <div className="w-full bg-[var(--brand-plum)] text-[var(--color-paper)] py-2 px-4 sm:px-8 flex items-center justify-between border-b border-[var(--brand-plum)] shadow-md sticky top-0 z-40">
-          <div className="flex items-center gap-2 font-mono text-[11px]">
-            <span className="w-2 h-2 rounded-full bg-emerald-300 animate-ping"></span>
-            <span className="font-bold uppercase tracking-wider">
-              [ TABLE SESSION // โต๊ะ {activeTableName || `T-${activeTableId}`} ]
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => navigate(`/table/${activeTableId}/status`)}
-              className="btn-action px-3 py-1 rounded-xl bg-[var(--color-paper)] text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] text-[10px] font-mono font-bold uppercase tracking-wider shadow-xs active:scale-95 cursor-pointer whitespace-nowrap"
-            >
-              [ ← กลับโต๊ะ {activeTableName || `#${activeTableId}`} ]
-            </button>
-            <button
-              onClick={() => {
-                setActiveTableId(null);
-                setActiveTableName('');
-                localStorage.removeItem('active_customer_table_id');
-                localStorage.removeItem('active_customer_table_name');
-              }}
-              title="ปิดแถบแจ้งเตือนโต๊ะ"
-              className="px-2 py-1 rounded-lg bg-black/20 hover:bg-[#252220]/40 text-[var(--color-paper)] font-mono text-[10px] font-bold transition-colors cursor-pointer"
-            >
-              [ × ]
-            </button>
+        <div className="sticky top-0 z-40 border-b-2 border-[var(--charcoal)] bg-[var(--cream)]">
+          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-2 sm:px-6">
+            <span className="min-w-0 truncate text-base font-bold leading-relaxed">โต๊ะ {tableLabel}</span>
+            <div className="flex shrink-0 gap-2">
+              <ArcadeButton kind="secondary" onClick={() => navigate(`/table/${activeTableId}/status`)}>
+                กลับหน้าโต๊ะ
+              </ArcadeButton>
+              <ArcadeButton
+                kind="outline"
+                onClick={() => {
+                  setActiveTableId(null);
+                  setActiveTableName('');
+                  localStorage.removeItem('active_customer_table_id');
+                  localStorage.removeItem('active_customer_table_name');
+                }}
+              >
+                ซ่อน
+              </ArcadeButton>
+            </div>
           </div>
         </div>
       )}
 
-      <header className="w-full border-b-2 border-[#181615] bg-[#FAF7F2] py-4 px-4 sm:px-8 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 select-none">
-        <div className="flex items-center gap-3">
-          <Link to="/" className="w-10 h-10 bg-[#181615] flex items-center justify-center p-1.5 rounded-2xl border-2 border-[#181615] shrink-0 shadow-xs hover:border-[#bd4924] active:scale-95 transition-transform">
-            <img 
-              src="/logo.png" 
-              alt="ในบ้าน" 
-              className="w-full h-full object-contain" 
-            />
+      <header className="bg-[var(--brand-plum)] text-[var(--cream)]">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link
+            to="/"
+            aria-label="กลับหน้าแรกของร้านในบ้าน"
+            className="flex min-h-12 items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--cream)]"
+          >
+            <img src="/logo-inbaan-wordmark-cream-96.png" alt="" width="175" height="96" className="h-9 w-auto" />
+            <span className="font-pixel text-2xl font-medium leading-none">ARCADE</span>
           </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-pixel text-xl sm:text-2xl font-bold tracking-wider text-[#181615] uppercase">
-                HAUS ARCADE // 026
-              </h1>
-              <span className="font-mono text-[9px] bg-emerald-500/10 text-emerald-800 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold uppercase">
-                ONLINE
-              </span>
-            </div>
-            <p className="text-[10px] text-[#78716c] font-mono uppercase tracking-widest">
-              [ NAKHON PHANOM MEKONG RETRO-ARCADE & LOUNGE ]
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 self-end md:self-auto">
-          <div className="flex items-center gap-1.5 bg-[var(--brand-plum)] text-[var(--cream)] border-2 border-[#181615] px-3.5 py-1.5 rounded-2xl font-mono font-bold text-xs shadow-xs">
-            <span className="text-[9px] uppercase tracking-wider text-[#181615]/70">WALLET:</span>
-            <span>{session ? parseFloat(profile?.xhaus_balance || 0).toFixed(2) : "0.00"} XH</span>
-          </div>
-
           {session ? (
-            <div className="flex items-center gap-2 px-3 py-1.5 text-[10px] font-mono text-[#181615] bg-[#FAF7F2] border-2 border-[#181615] rounded-2xl shadow-xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span className="font-bold uppercase tracking-wider">
-                {profile?.nickname || profile?.display_name || 'MEMBER'}
-              </span>
+            <div className="min-w-0 text-right">
+              <p className="truncate text-base leading-relaxed text-[var(--on-plum-2)]">{memberName}</p>
+              <p className="font-mono text-lg font-medium leading-tight">{balance} XH</p>
             </div>
           ) : (
             <button
+              type="button"
               onClick={handleRequireLogin}
-              className="flex items-center gap-2 px-3.5 py-1.5 bg-[#181615] hover:bg-[#252220] text-[#FAF7F5] text-[10px] font-mono font-bold uppercase tracking-wider rounded-2xl border-2 border-[#181615] shadow-xs transition-transform active:scale-95 cursor-pointer"
+              className="min-h-12 shrink-0 cursor-pointer rounded-2xl border-2 border-[var(--cream)] px-4 text-base font-bold leading-normal transition-transform duration-150 ease-out hover:bg-[var(--brand-plum-2)] active:scale-[0.98] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cream)]"
             >
-              <span className="w-2 h-2 rounded-full bg-[var(--brand-plum)]"></span>
-              <span>[ CONNECT LINE ]</span>
+              เข้าด้วย LINE
             </button>
           )}
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-8">
-        <div className="flex flex-col gap-1 text-left select-none">
-          <h2 className="font-pixel text-xl sm:text-2xl font-bold uppercase tracking-wider text-[#181615]">
-            PICK A GAME
-          </h2>
-          <p className="text-sm text-[#57534e] font-sans leading-relaxed">
-            เลือกเกมแล้วแตะเพื่อเริ่มเล่นได้ทันที ไม่ต้องสมัครสมาชิก
-          </p>
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
+        <div>
+          <h1 className="font-display text-3xl leading-normal">เลือกเกม</h1>
+          <p className="text-base leading-relaxed text-[var(--color-muted)]">แตะแล้วเล่นได้เลย ไม่ต้องสมัครสมาชิก</p>
         </div>
 
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <article className="arcade-card bg-[#FAF7F2] border-2 border-[#181615] rounded-3xl overflow-hidden shadow-sm flex flex-col">
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-hidden="true"
-              onClick={() => {
-                pixelSound.play('ui_click');
-                setActiveMode('tai_pla');
-              }}
-              className="relative block w-full cursor-pointer border-b-2 border-[#181615] bg-[#3B7BA8]"
-            >
-              <ArcadePreview game="tai_pla" />
-              {taiPlaHighScore > 0 && (
-                <span className="absolute top-3 left-3 bg-[#181615] text-[#FAF7F5] font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg">
-                  BEST {taiPlaHighScore}
-                </span>
-              )}
-            </button>
-
-            <div className="flex items-center justify-between gap-4 p-5 sm:p-6">
-              <div>
-                <h3 className="font-pixel text-xl sm:text-2xl font-bold text-[#181615] uppercase tracking-wider">
-                  TAI-PLA RUN
-                </h3>
-                <p className="text-xs text-[#57534e] font-sans mt-0.5">
-                  วิ่งเก็บวัตถุดิบริมโขง
-                </p>
-              </div>
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6">
+          {GAMES.map((game) => (
+            <article key={game.id} className={`${CARD} flex flex-col overflow-hidden`} onPointerEnter={game.load}>
               <button
                 type="button"
-                onClick={() => {
-                  pixelSound.play('ui_click');
-                  setActiveMode('tai_pla');
-                }}
-                className="px-6 py-3 bg-[var(--brand-plum)] hover:bg-[var(--brand-plum-2)] text-[var(--cream)] font-sans font-bold text-sm rounded-2xl border-2 border-[#181615] shadow-xs active:scale-[0.98] cursor-pointer whitespace-nowrap transition-transform duration-100 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#bd4924]"
+                tabIndex={-1}
+                aria-hidden="true"
+                onClick={() => openGame(game.id)}
+                className="block w-full cursor-pointer border-b-2 border-[var(--charcoal)]"
               >
-                เล่นเลย
+                <ArcadePreview game={game.id} />
               </button>
+              <div className="flex items-center justify-between gap-4 p-4 sm:p-5">
+                <div className="min-w-0">
+                  <h2 className="font-pixel text-2xl font-medium leading-tight">{game.title}</h2>
+                  <p className="text-base leading-relaxed text-[var(--color-muted)]">
+                    {bests[game.id] > 0 ? (
+                      <>
+                        สถิติของคุณ <span className="font-mono font-medium text-[var(--charcoal)]">{bests[game.id]}</span>
+                      </>
+                    ) : (
+                      game.tagline
+                    )}
+                  </p>
+                </div>
+                <ArcadeButton big onClick={() => openGame(game.id)} aria-label={`เล่น ${game.title}`} className="shrink-0 px-8">
+                  เล่น
+                </ArcadeButton>
+              </div>
+            </article>
+          ))}
+        </section>
+
+        <div className="grid grid-cols-1 items-start gap-4 md:gap-6 lg:grid-cols-[2fr_3fr]">
+          <section className={`${CARD} flex flex-col gap-4 p-4 sm:p-5`}>
+            <div>
+              <h2 className="font-display text-2xl leading-normal">รางวัลวันนี้</h2>
+              <p className="text-base leading-relaxed text-[var(--color-muted)]">ทำแต้มจากเกมไหนก็ได้ รับได้วันละครั้ง</p>
             </div>
-          </article>
+            <ul className="flex flex-col">
+              {REWARD_STEPS.map((step) => (
+                <li
+                  key={step.target}
+                  className="flex min-h-12 items-center gap-3 border-t border-[var(--color-rule)] py-2 text-base leading-normal"
+                >
+                  <span className="w-20 shrink-0">
+                    <span className="font-mono text-lg font-medium">{step.target}</span> แต้ม
+                  </span>
+                  <span className="flex-1">{step.gives}</span>
+                  {session && userStats[step.statKey] && <span className="shrink-0 font-bold text-[var(--brand-plum)]">รับแล้ว</span>}
+                </li>
+              ))}
+            </ul>
+            {session ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-base leading-normal">
+                  สัปดาห์นี้ได้แล้ว <span className="font-mono font-medium">{userStats.weeklyTotal}</span> จาก{' '}
+                  <span className="font-mono font-medium">{WEEKLY_COIN_CAP}</span> XH
+                </p>
+                <div className="h-3 overflow-hidden rounded-full border-2 border-[var(--charcoal)]" aria-hidden="true">
+                  <div
+                    className="h-full bg-[var(--brand-plum)]"
+                    style={{ width: `${Math.min(100, (userStats.weeklyTotal / WEEKLY_COIN_CAP) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-base leading-relaxed text-[var(--color-muted)]">เข้าด้วย LINE เพื่อรับรางวัล</p>
+            )}
+          </section>
 
-          <article className="arcade-card bg-[#FAF7F2] border-2 border-[#181615] rounded-3xl overflow-hidden shadow-sm flex flex-col">
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-hidden="true"
-              onClick={() => {
-                pixelSound.play('ui_click');
-                setActiveMode('flappy');
-              }}
-              className="relative block w-full cursor-pointer border-b-2 border-[#181615] bg-[#3B7BA8]"
-            >
-              <ArcadePreview game="flappy" />
-            </button>
-
-            <div className="flex items-center justify-between gap-4 p-5 sm:p-6">
+          <section className={`${CARD} flex flex-col gap-4 p-4 sm:p-5`}>
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-pixel text-xl sm:text-2xl font-bold text-[#181615] uppercase tracking-wider">
-                  FLAPPY CAT
-                </h3>
-                <p className="text-xs text-[#57534e] font-sans mt-0.5">
-                  บินลอดฝักสะตอรับเหรียญ XHAUS
-                </p>
+                <h2 className="font-display text-2xl leading-normal">อันดับเดือนนี้</h2>
+                <p className="text-base leading-relaxed text-[var(--color-muted)]">รวมสองเกม เริ่มใหม่ทุกวันที่ 1</p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  pixelSound.play('ui_click');
-                  setActiveMode('flappy');
-                }}
-                className="px-6 py-3 bg-[#181615] hover:bg-[#252220] text-[#FAF7F5] font-sans font-bold text-sm rounded-2xl border-2 border-[#181615] shadow-xs active:scale-[0.98] cursor-pointer whitespace-nowrap transition-transform duration-100 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#bd4924]"
+              <ArcadeButton kind="outline" onClick={() => fetchLeaderboard(true)} disabled={isRefreshing} className="shrink-0">
+                รีเฟรช
+              </ArcadeButton>
+            </div>
+
+            {leaderboard.length > 0 ? (
+              <ol
+                className="grid grid-cols-1 gap-x-6 sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-[repeat(var(--rows),auto)]"
+                style={{ '--rows': Math.ceil(leaderboard.length / 2) }}
               >
-                เล่นเลย
-              </button>
-            </div>
-          </article>
-
-          <article className="arcade-card md:col-span-2 bg-[#FAF7F2] border-2 border-[#181615] rounded-3xl overflow-hidden shadow-sm grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <div className="relative border-b-2 md:border-b-0 md:border-r-2 border-[#181615] bg-[#0B1026]">
-              <ArcadePreview game="lofi" />
-              <span className={`absolute top-3 left-3 font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg ${lofi.playing ? 'bg-[var(--brand-plum)] text-[var(--cream)]' : 'bg-[#181615] text-[#FAF7F5]'}`}>
-                {lofi.playing ? 'กำลังเล่น' : 'ห้องฟังเพลง'}
-              </span>
-              <div className="absolute bottom-3 left-3 flex items-end gap-1 h-8" aria-hidden="true">
-                <span className={`w-1.5 bg-[var(--brand-plum)] ${lofi.playing ? 'h-5 animate-bounce' : 'h-2'}`} />
-                <span className={`w-1.5 bg-[var(--brand-plum)] ${lofi.playing ? 'h-7 animate-bounce [animation-delay:0.15s]' : 'h-3'}`} />
-                <span className={`w-1.5 bg-[var(--brand-plum)] ${lofi.playing ? 'h-4 animate-bounce [animation-delay:0.3s]' : 'h-2'}`} />
-                <span className={`w-1.5 bg-[var(--brand-plum)] ${lofi.playing ? 'h-6 animate-bounce [animation-delay:0.2s]' : 'h-3'}`} />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-4 p-5 sm:p-6 justify-center">
-              <div className="flex flex-col gap-1">
-                <h3 className="font-pixel text-2xl font-bold text-[#181615] uppercase tracking-wider">
-                  HAUS LO-FI
-                </h3>
-                <p className="text-sm text-[#57534e] font-sans leading-relaxed">
-                  เพลงคลอเบาๆ 6 บรรยากาศ พร้อมเสียงแม่น้ำโขง เปิดทิ้งไว้ระหว่างรออาหารหรือนั่งทำงานได้
-                </p>
-                <p className="font-mono text-[11px] font-bold text-[#181615] mt-1 truncate leading-relaxed">
-                  {lofi.track.name}
-                  {lofi.chordName ? ` · ${lofi.chordName}` : ''}
-                </p>
-              </div>
-              <div className="flex gap-2 font-mono">
-                <button
-                  type="button"
-                  onClick={lofi.toggle}
-                  className={`flex-1 py-3.5 px-3 rounded-2xl border-2 border-[#181615] font-bold text-sm cursor-pointer transition-colors shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#bd4924] ${
-                    lofi.playing
-                      ? 'bg-[#FAF7F2] text-[#181615] hover:bg-[#F2ECE4]'
-                      : 'bg-[var(--brand-plum)] text-[var(--cream)] hover:bg-[var(--brand-plum-2)]'
-                  }`}
-                >
-                  {lofi.playing ? 'พักเพลง' : 'เปิดเพลง'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    pixelSound.play('ui_click');
-                    setShowStudioModal(true);
-                  }}
-                  className="py-3.5 px-4 bg-[#181615] hover:bg-[#252220] text-[#FAF7F5] rounded-2xl border-2 border-[#181615] font-bold text-sm cursor-pointer transition-colors shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#bd4924]"
-                >
-                  เลือกเพลง
-                </button>
-              </div>
-            </div>
-          </article>
-        </section>
-
-        <section className="w-full bg-[#FAF7F2] border-2 border-[#181615] rounded-3xl p-4 sm:p-5 shadow-sm">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 divide-y sm:divide-y-0 sm:divide-x-2 divide-[#181615]/20 font-mono text-center">
-            <div className="flex flex-col items-center justify-center p-2">
-              <span className="text-[9px] text-[#78716c] uppercase tracking-wider block mb-0.5">
-                XHAUS COIN BALANCE
-              </span>
-              <span className="text-xl sm:text-2xl font-bold text-[#181615] tracking-tight">
-                {session ? parseFloat(profile?.xhaus_balance || 0).toFixed(2) : "0.00"} <span className="text-xs font-normal">XH</span>
-              </span>
-            </div>
-
-            <div className="flex flex-col items-center justify-center p-2 pt-3 sm:pt-2">
-              <span className="text-[9px] text-[#78716c] uppercase tracking-wider block mb-0.5">
-                WEEKLY CAP (สัปดาห์นี้)
-              </span>
-              <span className="text-xl sm:text-2xl font-bold text-[#181615] tracking-tight">
-                {session ? userStats.weeklyTotal.toFixed(2) : "0.00"} <span className="text-xs font-normal">/ 5.00 XH</span>
-              </span>
-            </div>
-
-            <div className="flex flex-col items-center justify-center p-2 pt-3 sm:pt-2">
-              <span className="text-[9px] text-[#78716c] uppercase tracking-wider block mb-0.5">
-                TODAY QUESTS (ภารกิจวัน)
-              </span>
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#181615] mt-1">
-                <span className={`px-1.5 py-0.5 rounded border text-[10px] ${userStats.todayPipe20 ? 'bg-emerald-100 border-emerald-400 text-emerald-800' : 'bg-[#FAF7F2] border-[#181615]/20 text-neutral-500'}`}>
-                  20P: {userStats.todayPipe20 ? '✓' : 'รอ'}
-                </span>
-                <span className={`px-1.5 py-0.5 rounded border text-[10px] ${userStats.todayPipe35 ? 'bg-emerald-100 border-emerald-400 text-emerald-800' : 'bg-[#FAF7F2] border-[#181615]/20 text-neutral-500'}`}>
-                  35P: {userStats.todayPipe35 ? '✓' : 'รอ'}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center justify-center p-2 pt-3 sm:pt-2">
-              <span className="text-[9px] text-[#78716c] uppercase tracking-wider block mb-0.5">
-                WEEKLY RAFFLE (ตั๋วสุ่ม)
-              </span>
-              <span className={`text-base sm:text-lg font-bold mt-0.5 ${userStats.todayRaffle40 ? 'text-[#bd4924]' : 'text-[#78716c]'}`}>
-                {userStats.todayRaffle40 ? '1 TICKET // ได้รับแล้ว' : 'สะสมครบ 40 แต้ม'}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        <section className="w-full bg-[#FAF7F2] border-2 border-[#181615] rounded-3xl p-5 sm:p-7 shadow-sm flex flex-col gap-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-[#181615] pb-3 gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-[var(--brand-plum)] border border-[#181615]" />
-              <h3 className="font-pixel text-base sm:text-lg font-bold uppercase tracking-wider text-[#181615]">
-                MONTHLY TOP 10 // อันดับสูงสุดประจำเดือน (รีเซ็ตทุกวันที่ 1)
-              </h3>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="hidden md:inline-block font-mono text-[9px] text-[#78716c] uppercase">
-                [ S+:40+ | S:35+ | A:20+ | B:10+ ]
-              </span>
-              <button
-                onClick={() => {
-                  pixelSound.play('ui_click');
-                  fetchLeaderboard(true);
-                }}
-                disabled={isRefreshing}
-                className="px-3 py-1.5 bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#181615] font-mono text-xs font-bold rounded-xl border-2 border-[#181615] cursor-pointer shadow-xs active:scale-95 transition-transform disabled:opacity-60 flex items-center gap-1.5"
-              >
-                <span>{isRefreshing ? '[ กำลังรีเฟรช… ]' : '[ REFRESH // รีเฟรช ]'}</span>
-              </button>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="py-8 text-center text-[#78716c] font-mono text-xs animate-pulse">
-              LOADING ROSTER DATA…
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
-              {Array.from({ length: 10 }).map((_, index) => {
-                const entry = leaderboard[index];
-                const rankNum = (index + 1).toString().padStart(2, '0');
-
-                if (entry) {
-                  const playerRank = getArcadeRank(entry.score, 'leaderboard');
-                  return (
-                    <div 
-                      key={entry.id || `rank-${index}`}
-                      className={`flex items-center justify-between py-2.5 px-3.5 rounded-xl border-2 transition-colors ${
-                        index === 0 
-                          ? 'bg-[var(--paper-3)] border-[#181615] text-[#181615] font-bold shadow-2xs' 
-                          : index === 1 || index === 2
-                            ? 'bg-[#FAF7F2] border-[#181615] text-[#181615] font-semibold'
-                            : 'bg-[#FAF7F2] border-[#181615]/30 hover:border-[#181615] text-[#181615]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className={`font-bold shrink-0 ${
-                          index === 0 
-                            ? 'text-[#bd4924]' 
-                            : index < 3 
-                              ? 'text-[#181615]' 
-                              : 'text-[#78716c]'
-                        }`}>
-                          [ #{rankNum} ]
-                        </span>
-                        <span className="truncate max-w-[110px] sm:max-w-[130px] uppercase font-bold tracking-tight">
-                          {entry.display_name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${playerRank.badgeBg} ${playerRank.badgeText} ${playerRank.badgeBorder}`}>
-                          [{playerRank.rank}]
-                        </span>
-                        <span className="font-bold text-[#181615]">
-                          {entry.score.toString().padStart(3, '0')} PTS
-                        </span>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div 
-                    key={`empty-rank-${index}`}
-                    className="flex items-center justify-between py-2.5 px-3.5 rounded-xl border border-dashed border-[#181615]/25 bg-[#FAF7F2]/40 text-[#78716c]/60 select-none"
+                {leaderboard.map((entry, index) => (
+                  <li
+                    key={entry.id || `rank-${index}`}
+                    className="flex min-h-12 items-center gap-3 border-t border-[var(--color-rule)] py-2 text-base"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="font-mono text-[#78716c]/40 shrink-0">
-                        [ #{rankNum} ]
-                      </span>
-                      <span className="truncate text-[11px] uppercase tracking-wider text-[#78716c]/50 font-sans">
-                        ว่าง (รอผู้ท้าชิง)
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-[10px] text-[#78716c]/40 font-mono">
-                      --- PTS
-                    </span>
-                  </div>
-                );
-              })}
+                    <span className="w-6 shrink-0 text-right font-mono text-[var(--color-muted)]">{index + 1}</span>
+                    <span className={`min-w-0 flex-1 truncate leading-relaxed ${index < 3 ? 'font-bold' : ''}`}>{entry.display_name}</span>
+                    <RankBadge score={entry.score} />
+                    <span className="w-10 shrink-0 text-right font-mono text-lg font-medium">{entry.score}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="border-t border-[var(--color-rule)] pt-4 text-base leading-relaxed text-[var(--color-muted)]">
+                {loading ? 'กำลังโหลดอันดับ' : 'เดือนนี้ยังไม่มีใครขึ้นอันดับ เล่นแล้วบันทึกคะแนนเป็นคนแรกได้เลย'}
+              </p>
+            )}
+            {leaderboard.length > 0 && leaderboard.length < 10 && (
+              <p className="text-base leading-relaxed text-[var(--color-muted)]">
+                ยังว่างอีก <span className="font-mono">{10 - leaderboard.length}</span> อันดับ
+              </p>
+            )}
+          </section>
+        </div>
+
+        <section className={`${CARD} grid grid-cols-1 overflow-hidden md:grid-cols-[2fr_3fr]`}>
+          <div className="border-b-2 border-[var(--charcoal)] bg-[var(--charcoal)] md:border-b-0 md:border-r-2">
+            <ArcadePreview game="lofi" className="md:h-full md:object-cover" />
+          </div>
+          <div className="flex flex-col justify-center gap-4 p-4 sm:p-5">
+            <div>
+              <h2 className="font-pixel text-2xl font-medium leading-tight">HAUS LO-FI</h2>
+              <p className="text-base leading-relaxed text-[var(--color-muted)]">
+                เพลงคลอเบาๆ พร้อมเสียงแม่น้ำโขง เปิดทิ้งไว้ระหว่างรออาหารหรือนั่งทำงานได้
+              </p>
+              <p className="mt-1 text-base font-bold leading-relaxed">
+                {lofi.playing ? 'กำลังเล่น ' : ''}
+                {lofi.track.name}
+              </p>
             </div>
-          )}
+            <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
+              <ArcadeButton kind={lofi.playing ? 'outline' : 'secondary'} onClick={lofi.toggle}>
+                {lofi.playing ? 'พักเพลง' : 'เปิดเพลง'}
+              </ArcadeButton>
+              <ArcadeButton
+                kind="outline"
+                onClick={() => {
+                  pixelSound.play('ui_click');
+                  setShowStudioModal(true);
+                }}
+              >
+                เลือกเพลง
+              </ArcadeButton>
+            </div>
+          </div>
         </section>
       </main>
 
-      <footer className="w-full py-6 border-t-2 border-[#181615] text-center text-xs text-[#78716c] font-mono select-none bg-[#FAF7F2]">
-        IN THE HAUS © {new Date().getFullYear()} — HAUS ARCADE SYSTEM // MODEL IH-FC-026
-      </footer>
-
-      {/* Modals & Persistent Overlays */}
       <LofiMiniPlayer lofi={lofi} onOpenStudio={() => setShowStudioModal(true)} />
       <LofiStudio lofi={lofi} open={showStudioModal} onClose={() => setShowStudioModal(false)} />
-      {renderClaimModal()}
+      {claimSheet}
     </div>
   );
 }

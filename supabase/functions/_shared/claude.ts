@@ -174,3 +174,61 @@ export async function generateWithClaude(
     },
   }
 }
+
+// ---------------------------------------------------------------------------
+// Message Batches (50% off, results within 24 h). For jobs that are not latency-sensitive,
+// e.g. the stock AI review. Server-side `fallbacks` are not accepted on batches: callers
+// handle stop_reason "refusal" themselves.
+// ---------------------------------------------------------------------------
+
+export type ClaudeBatchRequest = { custom_id: string; params: Record<string, unknown> }
+
+function batchClient() {
+  return new Anthropic({ apiKey: Deno.env.get('ANTHROPIC_API_KEY'), timeout: 60_000, maxRetries: 2 })
+}
+
+function asCallError(err: unknown): ClaudeCallError {
+  if (err instanceof Anthropic.APIError) return new ClaudeCallError(err.status ?? 0, err.message)
+  return new ClaudeCallError(0, `NETWORK: ${(err as Error)?.message ?? err}`)
+}
+
+/** Submit one batch. Returns its id and processing_status ('in_progress'). */
+export async function createClaudeBatch(requests: ClaudeBatchRequest[]) {
+  if (!requests.length) throw new ClaudeCallError(400, 'EMPTY_BATCH')
+  try {
+    const batch = await batchClient().messages.batches.create({ requests: requests as any })
+    return { id: batch.id, processing_status: batch.processing_status }
+  } catch (err) {
+    throw asCallError(err)
+  }
+}
+
+/** Current state of a batch: processing_status 'in_progress' | 'canceling' | 'ended'. */
+export async function retrieveClaudeBatch(id: string) {
+  try {
+    const b = await batchClient().messages.batches.retrieve(id)
+    return { id: b.id, processing_status: b.processing_status, request_counts: b.request_counts, ended_at: b.ended_at ?? null }
+  } catch (err) {
+    throw asCallError(err)
+  }
+}
+
+/** Every result line of an ended batch ({ custom_id, result }), in whatever order the API sends them. */
+export async function claudeBatchResults(id: string): Promise<any[]> {
+  try {
+    const out: any[] = []
+    for await (const line of await batchClient().messages.batches.results(id)) out.push(line)
+    return out
+  } catch (err) {
+    throw asCallError(err)
+  }
+}
+
+/** Ask the API to stop a batch we gave up on (requests not yet processed are not billed). */
+export async function cancelClaudeBatch(id: string) {
+  try {
+    await batchClient().messages.batches.cancel(id)
+  } catch (err) {
+    console.warn('[Claude] batch cancel failed:', (err as Error)?.message)
+  }
+}

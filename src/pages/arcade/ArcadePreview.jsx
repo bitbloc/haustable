@@ -1,26 +1,13 @@
-/* Hallmark · component: ArcadePreview · genre: modern-minimal · theme: Atelier (pixel attract loop)
- * pre-emit critique: P5 H5 E5 S5 R5 V5
- */
+/** The little looping scene on each lobby card. Holds still under reduced motion. */
 import React, { useEffect, useRef } from 'react';
 import { taiPlaRenderer } from './game/renderers/TaiPla128Renderer';
-import { buildFlappyArt, ART_SCALE } from './game/utils/flappyArt';
+import { getFlappySprites } from './game/utils/flappySprites';
 import { hash01 } from './game/utils/pixelArtKit';
 
 const W = 480;
 const H = 270;
 const GROUND_Y = 222;
 const ROSTER = ['tai_pla', 'som_satow', 'khao_lam', 'barista_cat', 'baby_naga'];
-
-let flappyCache = null;
-function flappySprites() {
-  if (!flappyCache) {
-    flappyCache = {};
-    Object.entries(buildFlappyArt()).forEach(([key, pix]) => {
-      flappyCache[key] = pix.toCanvas(ART_SCALE);
-    });
-  }
-  return flappyCache;
-}
 
 const even = (v) => Math.round(v / 2) * 2;
 
@@ -43,7 +30,7 @@ function drawRunner(ctx, t) {
 
 // The cat threads sataw pods on its own
 function drawFlappy(ctx, t, state) {
-  const s = flappySprites();
+  const s = getFlappySprites();
   const skyShift = even(t * 0.3) % s.bg_wall.width;
   for (let x = -skyShift; x < W; x += s.bg_wall.width) {
     ctx.drawImage(s.bg_wall, 0, 330, s.bg_wall.width, 210, x, 0, s.bg_wall.width, 210);

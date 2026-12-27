@@ -1,7 +1,7 @@
 import { createContext, useContext, useReducer, useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { bookingReducer, initialState } from './bookingReducer'
 import { supabase } from '../lib/supabaseClient'
-import { fetchAndSortMenu, invalidateMenuCache } from '../utils/menuHelper'
+import { fetchAndSortMenu, invalidateMenuCache, hideStaffOnly } from '../utils/menuHelper'
 import { safeTimestampUrl } from '../utils/urlHelper'
 import { BOOKING_SETTING_KEYS, fetchSettingsMap } from '../utils/publicSettings'
 import { ensureLiff, liffNeededEarly } from '../utils/liffLoader'
@@ -113,7 +113,9 @@ export function BookingProvider({ children }) {
         dispatch({ type: 'LOAD_MENU_START' })
         try {
             if (force) invalidateMenuCache()
-            const { menuItems, categories } = await fetchAndSortMenu(force)
+            // Guests booking ahead never see the staff-only categories
+            const loaded = await fetchAndSortMenu(force)
+            const { menuItems, categories } = hideStaffOnly(loaded.menuItems, loaded.categories)
             if (mountedRef.current) {
                 dispatch({ type: 'LOAD_MENU_SUCCESS', payload: { menuItems: menuItems || [], categories: categories || [] } })
             }

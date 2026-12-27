@@ -12,6 +12,7 @@ import { format } from 'date-fns'
 import { toast } from 'sonner'
 import { ADMIN_MODULES, ROLE_PERMISSIONS } from './utils/rbacHelper'
 import { logStaffActivity } from './utils/auditLogger'
+import { saveMemberProfile } from './utils/memberProfileSave'
 
 const THAI_MONTHS = [
     'มกราคม (Jan)', 'กุมภาพันธ์ (Feb)', 'มีนาคม (Mar)', 'เมษายน (Apr)',
@@ -196,12 +197,7 @@ export default function AdminMembers() {
         if (!window.confirm(confirmMsg)) return
 
         try {
-            const { error } = await supabase
-                .from('profiles')
-                .update({ role: newRole })
-                .eq('id', member.id)
-
-            if (error) throw error
+            await saveMemberProfile(supabase, member.id, { role: newRole })
 
             setMembers(prev => prev.map(m => m.id === member.id ? { ...m, role: newRole } : m))
             toast.success(`อัปเดตสิทธิ์ ${member.display_name} เป็น ${newRole.toUpperCase()} เรียบร้อย`)
@@ -326,12 +322,7 @@ export default function AdminMembers() {
                 admin_permissions: finalPermissions
             }
 
-            const { error } = await supabase
-                .from('profiles')
-                .update(payload)
-                .eq('id', editingMember.id)
-
-            if (error) throw error
+            await saveMemberProfile(supabase, editingMember.id, payload)
 
             setMembers(prev => prev.map(m => m.id === editingMember.id ? {
                 ...m,
@@ -363,15 +354,10 @@ export default function AdminMembers() {
 
         setIsAdjustingStamps(true)
         try {
-            const { error } = await supabase
-                .from('profiles')
-                .update({
-                    drink_stamp_count: countNum,
-                    free_drink_quota: quotaNum
-                })
-                .eq('id', adjustingStampMember.id)
-
-            if (error) throw error
+            await saveMemberProfile(supabase, adjustingStampMember.id, {
+                drink_stamp_count: countNum,
+                free_drink_quota: quotaNum
+            })
 
             setMembers(prev => prev.map(m => m.id === adjustingStampMember.id ? { 
                 ...m, 

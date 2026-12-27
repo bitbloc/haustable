@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { motion } from 'framer-motion';
-import { posCache, isOnline } from '../utils/offlineHelper';
+import { posCache, isOnline, getOfflineQueue, withUnsentChanges } from '../utils/offlineHelper';
 import { 
     ReceiptText, 
     Search, 
@@ -73,6 +73,7 @@ export default function POSOpenBillsGrid({ onSelectOrder, onOpenSlip, refreshKey
             const today = new Date();
             const startOfYesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 0, 0, 0, 0).toISOString();
 
+            const queueBefore = getOfflineQueue();
             const { data, error } = await supabase
                 .from('bookings')
                 .select('*, tables_layout(*), profiles(*), order_items(*, menu_items(name, category_id, is_drink_stamp_eligible, menu_categories(name, is_drink_stamp_eligible)))')
@@ -81,7 +82,7 @@ export default function POSOpenBillsGrid({ onSelectOrder, onOpenSlip, refreshKey
 
             if (error) throw error;
 
-            setOrders(data || []);
+            setOrders(withUnsentChanges(data || [], queueBefore));
         } catch (err) {
             console.error('Failed to fetch open & voided bills:', err);
             try {

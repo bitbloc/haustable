@@ -19,7 +19,8 @@ const PREVIEW_ALLOWED_RPCS = new Set([
   'get_staff_list_safe',
   'search_member_crm_pos',
   'get_member_tier_details',
-  'stock_closing_status'
+  'stock_closing_status',
+  'menu_choice_follow_ups'
 ])
 
 function readOnlyPreviewFetch(input, init = {}) {

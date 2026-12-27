@@ -145,6 +145,10 @@
             "destination": "/api/link"
         },
         {
+            "source": "/cafe",
+            "destination": "/api/link"
+        },
+        {
             "source": "/(.*)",
             "destination": "/index.html"
         }

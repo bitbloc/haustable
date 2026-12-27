@@ -8,8 +8,11 @@ import { getThaiDate, formatThaiTimeOnly, formatThaiDateOnly, calculateDurationM
 import { parseTableTransferInfo, isGhostPickupBooking, isInternalBlockBooking, isDuplicateGhostBooking } from '../../../utils/tableTransferHelper'
 import { formatOrderItemOptions } from '../../../utils/menuHelper'
 import { isLinemanBooking } from '../../../utils/linemanHelper'
+import { linemanDisplay, linePriceText } from '../../../utils/linemanDisplay'
+import { LinemanTag, LinemanStockOnly } from '../../shared/LinemanBillTag'
 import { groupOrderItemsIntoRounds } from '../../../utils/orderRoundHelper'
 import { playAdminOrderAlert } from '../../../utils/audioHelper'
+import { detectNewOrders } from '../../../utils/newOrderDetector'
 import OnlineAdvanceOrdersHub from './OnlineAdvanceOrdersHub'
 import { AdminFilterChips } from '../AdminKit'
 import AdminPopover, { AdminPopoverGroup } from '../AdminPopover'
@@ -703,6 +706,7 @@ function OverviewTableCard({
 export default function SimplifiedLiveOverview({ 
     tables: parentTables = [],
     bookings: parentBookings = [], 
+    bookingsDate = null, // the date `bookings` was loaded for; lags selectedDate while a fetch runs
     omniOnlineBookings = [],
     revenueToday = 0, 
     yesterdayRevenue = 0,
@@ -720,6 +724,7 @@ export default function SimplifiedLiveOverview({
 }) {
     const [internalTables, setInternalTables] = useState([])
     const [internalBookings, setInternalBookings] = useState([])
+    const [internalBookingsDate, setInternalBookingsDate] = useState(null)
     const [loadingInternal, setLoadingInternal] = useState(false)
     const [selectedFilter, setSelectedFilter] = useState('occupied')
     const [zoomMode, setZoomMode] = useState('card') // 'card' | 'list'
@@ -774,7 +779,8 @@ export default function SimplifiedLiveOverview({
     // Driver by parent if provided, avoiding redundant duplicate fetches
     const isParentDriven = parentTables.length > 0 || parentBookings.length > 0
     const tables = parentTables.length > 0 ? parentTables : internalTables
-    const liveBookings = parentBookings.length > 0 ? parentBookings : internalBookings
+    // A day with no bills is an empty list, not a reason to show the internal fetch's bills
+    const liveBookings = isParentDriven ? parentBookings : internalBookings
 
     // Omni-Date Online & Advance Orders Feed
     const onlineOrdersFeed = useMemo(() => {
@@ -792,104 +798,38 @@ export default function SimplifiedLiveOverview({
         })
     }, [omniOnlineBookings, liveBookings])
 
-    // Snapshot tracker for triggering bell "Ting!" chime on new order or additional item orders
-    const prevOrderSnapshotRef = useRef({
-        isInitialized: false,
-        dateKey: selectedDate,
-        knownItemIds: new Set(),
-        totalItemQty: 0
-    })
+    // Snapshot of the orders last seen, for the bell "Ting!" chime on new orders or added items
+    const prevOrderSnapshotRef = useRef(null)
 
-    // Reset baseline snapshot whenever selectedDate changes
-    useEffect(() => {
-        prevOrderSnapshotRef.current = {
-            isInitialized: false,
-            dateKey: selectedDate,
-            knownItemIds: new Set(),
-            totalItemQty: 0
-        }
-    }, [selectedDate])
+    // Which data set liveBookings holds. Null while the selected day is still loading, when the
+    // list is the previous day's: comparing across days rang the bell on every date switch.
+    const orderSetKey = isParentDriven
+        ? (bookingsDate && bookingsDate === selectedDate ? `parent:${bookingsDate}` : null)
+        : (internalBookingsDate ? `internal:${internalBookingsDate}` : null)
 
     // Watch liveBookings for new orders or additional item orders ("ติ๊ง!")
     useEffect(() => {
-        if (!liveBookings || liveBookings.length === 0) return
+        if (!orderSetKey) return
 
-        const currentItemIds = new Set()
-        let currentTotalQty = 0
+        const { snapshot, hasNew, newTableIds } = detectNewOrders(prevOrderSnapshotRef.current, liveBookings, orderSetKey)
+        prevOrderSnapshotRef.current = snapshot
+        if (!hasNew) return
 
-        liveBookings.forEach(b => {
-            if (['cancelled', 'void'].includes(b.status)) return
-            const items = b.order_items || []
-            items.forEach(it => {
-                if (it?.id) currentItemIds.add(String(it.id))
-                currentTotalQty += Number(it?.quantity || 1)
-            })
-        })
+        playAdminOrderAlert('simplified_overview_new_order', 500)
+        toast.info('[NEW ORDER] มีออเดอร์ใหม่ / สั่งอาหารเพิ่ม', { duration: 3000 })
 
-        const snapshot = prevOrderSnapshotRef.current
-
-        if (!snapshot.isInitialized) {
-            // First load snapshot: record baseline quietly without playing sound
-            prevOrderSnapshotRef.current = {
-                isInitialized: true,
-                dateKey: selectedDate,
-                knownItemIds: currentItemIds,
-                totalItemQty: currentTotalQty
-            }
-            return
+        // Track table IDs that received new items
+        if (newTableIds.size > 0) {
+            setRecentAlertTableIds(prev => new Set([...prev, ...newTableIds]))
+            setTimeout(() => {
+                setRecentAlertTableIds(prev => {
+                    const next = new Set(prev)
+                    newTableIds.forEach(id => next.delete(id))
+                    return next
+                })
+            }, 180000)
         }
-
-        // Check if new items were added (new item ID or overall quantity increase)
-        let hasNewOrderOrItems = false
-
-        for (const itemId of currentItemIds) {
-            if (!snapshot.knownItemIds.has(itemId)) {
-                hasNewOrderOrItems = true
-                break
-            }
-        }
-
-        if (!hasNewOrderOrItems && currentTotalQty > snapshot.totalItemQty) {
-            hasNewOrderOrItems = true
-        }
-
-        if (hasNewOrderOrItems) {
-            console.log('[Simplified Overview] New order / additional items detected! Triggering notiadmin.mp3')
-            playAdminOrderAlert('simplified_overview_new_order', 500)
-            toast.info('[NEW ORDER] มีออเดอร์ใหม่ / สั่งอาหารเพิ่ม', { duration: 3000 })
-
-            // Track table IDs that received new items
-            const newTableIds = new Set()
-            liveBookings.forEach(b => {
-                if (['cancelled', 'void'].includes(b.status)) return
-                const items = b.order_items || []
-                for (const it of items) {
-                    if (it?.id && !snapshot.knownItemIds.has(String(it.id))) {
-                        if (b.table_id) newTableIds.add(b.table_id)
-                        break
-                    }
-                }
-            })
-            if (newTableIds.size > 0) {
-                setRecentAlertTableIds(prev => new Set([...prev, ...newTableIds]))
-                setTimeout(() => {
-                    setRecentAlertTableIds(prev => {
-                        const next = new Set(prev)
-                        newTableIds.forEach(id => next.delete(id))
-                        return next
-                    })
-                }, 180000)
-            }
-        }
-
-        // Update snapshot
-        prevOrderSnapshotRef.current = {
-            isInitialized: true,
-            dateKey: selectedDate,
-            knownItemIds: currentItemIds,
-            totalItemQty: currentTotalQty
-        }
-    }, [liveBookings, selectedDate])
+    }, [liveBookings, orderSetKey])
 
 
     // Total guests across bookings for selected date
@@ -949,6 +889,7 @@ export default function SimplifiedLiveOverview({
 
             if (bErr) throw bErr
             setInternalBookings(bData || [])
+            setInternalBookingsDate(today)
         } catch (err) {
             console.error('Error in SimplifiedLiveOverview fetch:', err)
         } finally {
@@ -1796,6 +1737,9 @@ export default function SimplifiedLiveOverview({
             <AnimatePresence>
             {inspectingTable && (() => {
                 const inspectingRounds = inspectingTable.orderRoundsInfo || groupOrderItemsIntoRounds(inspectingTable.orderItems, inspectingTable.startTime)
+                // A LINE MAN bill opened from the online hub: stock only, so no money on screen
+                const inspectLm = linemanDisplay(inspectingTable.booking)
+                const inspectBill = inspectingTable.booking
                 return (
                     <motion.div
                         key="inspect-table"
@@ -1816,15 +1760,26 @@ export default function SimplifiedLiveOverview({
                             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--color-rule)]">
                                 <div className="min-w-0">
                                     <div className="flex items-center gap-2">
-                                        <h3 className="tabular-nums text-xl font-bold text-[var(--color-ink)]">
-                                            {inspectingTable.table.table_name}
-                                        </h3>
-                                        <span className="tabular-nums text-xs px-2 py-0.5 bg-[var(--color-paper-3)] rounded-md text-[var(--color-ink)] font-semibold">
-                                            {inspectingTable.table.capacity} ที่นั่ง
-                                        </span>
+                                        {inspectLm ? (
+                                            <LinemanTag booking={inspectBill} size="lg" />
+                                        ) : (
+                                            <>
+                                                <h3 className="tabular-nums text-xl font-bold text-[var(--color-ink)]">
+                                                    {inspectingTable.table.table_name}
+                                                </h3>
+                                                <span className="tabular-nums text-xs px-2 py-0.5 bg-[var(--color-paper-3)] rounded-md text-[var(--color-ink)] font-semibold">
+                                                    {inspectingTable.table.capacity} ที่นั่ง
+                                                </span>
+                                            </>
+                                        )}
                                     </div>
                                     <div className="text-[13px] text-[var(--color-neutral)] mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                                        {inspectingTable.state.status === 'occupied' ? (
+                                        {inspectLm ? (
+                                            <>
+                                                <span>เปิดบิล <span className="tabular-nums font-semibold text-[var(--color-ink)]">{formatThaiTimeOnly(inspectBill?.booking_time || inspectBill?.created_at)}</span></span>
+                                                <span className="font-semibold text-[var(--brand-plum)]">{inspectLm.stateLabel}</span>
+                                            </>
+                                        ) : inspectingTable.state.status === 'occupied' ? (
                                             <>
                                                 <span>เปิดโต๊ะ <span className="tabular-nums font-semibold text-[var(--color-ink)]">{formatThaiTimeOnly(inspectingTable.booking?.booking_time)}</span></span>
                                                 <span>นั่งมาแล้ว <span className="font-semibold text-[var(--brand-plum)]"><LiveDuration startTime={inspectingTable.startTime} /></span></span>
@@ -1930,7 +1885,7 @@ export default function SimplifiedLiveOverview({
                                                             )}
                                                         </div>
                                                         <span className="font-bold text-[var(--brand-plum)] tabular-nums text-xs">
-                                                            {round.items.length} รายการ · ฿{round.totalAmount.toLocaleString()}
+                                                            {round.items.length} รายการ{inspectLm ? '' : ` · ฿${round.totalAmount.toLocaleString()}`}
                                                         </span>
                                                     </div>
 
@@ -1964,9 +1919,9 @@ export default function SimplifiedLiveOverview({
                                                                     </div>
                                                                     <div className="text-right shrink-0">
                                                                         <span className=" font-bold text-[var(--color-ink)] tabular-nums text-sm">
-                                                                            ฿{lineTotal.toLocaleString()}
+                                                                            {linePriceText(inspectBill, lineTotal)}
                                                                         </span>
-                                                                        {item.quantity > 1 && (
+                                                                        {item.quantity > 1 && !inspectLm && (
                                                                             <span className="block text-xs text-[var(--color-neutral)] tabular-nums">
                                                                                 (@ ฿{price.toLocaleString()})
                                                                             </span>
@@ -2001,7 +1956,7 @@ export default function SimplifiedLiveOverview({
                                                         )}
                                                     </div>
                                                     <span className="tabular-nums text-[var(--color-neutral)]">
-                                                        {round.items.length} รายการ · ฿{round.totalAmount.toLocaleString()}
+                                                        {round.items.length} รายการ{inspectLm ? '' : ` · ฿${round.totalAmount.toLocaleString()}`}
                                                     </span>
                                                 </div>
 
@@ -2035,9 +1990,9 @@ export default function SimplifiedLiveOverview({
                                                                 </div>
                                                                 <div className="text-right shrink-0">
                                                                     <span className=" tabular-nums text-sm text-[var(--color-muted)]">
-                                                                        ฿{lineTotal.toLocaleString()}
+                                                                        {linePriceText(inspectBill, lineTotal)}
                                                                     </span>
-                                                                    {item.quantity > 1 && (
+                                                                    {item.quantity > 1 && !inspectLm && (
                                                                         <span className="block text-xs text-[var(--color-neutral)] tabular-nums">
                                                                             (@ ฿{price.toLocaleString()})
                                                                         </span>
@@ -2092,9 +2047,9 @@ export default function SimplifiedLiveOverview({
                                             </div>
                                             <div className="text-right shrink-0">
                                                 <span className=" font-bold text-[var(--color-ink)] tabular-nums text-sm">
-                                                    ฿{lineTotal.toLocaleString()}
+                                                    {linePriceText(inspectBill, lineTotal)}
                                                 </span>
-                                                {item.quantity > 1 && (
+                                                {item.quantity > 1 && !inspectLm && (
                                                     <span className="block text-xs text-[var(--color-neutral)] tabular-nums">
                                                         (@ ฿{price.toLocaleString()})
                                                     </span>
@@ -2108,7 +2063,7 @@ export default function SimplifiedLiveOverview({
 
                         {/* Bill Total Footer */}
                         <div className="pt-3 border-t border-[var(--color-rule)] bg-[var(--color-paper-2)] p-3 rounded-sm space-y-2 text-xs">
-                            {inspectingRounds.hasAdditionalOrders && (
+                            {inspectingRounds.hasAdditionalOrders && !inspectLm && (
                                 <div className="flex items-center gap-1.5 flex-wrap tabular-nums text-xs text-[var(--color-muted)] pb-2 border-b border-[var(--color-paper-3)]">
                                     <span className="font-bold text-[var(--color-ink)]">สรุปยอดตามรอบ:</span>
                                     {inspectingRounds.rounds.map(r => (
@@ -2118,12 +2073,19 @@ export default function SimplifiedLiveOverview({
                                     ))}
                                 </div>
                             )}
-                            <div className="flex justify-between items-center text-sm font-bold text-[var(--color-ink)]">
-                                <span>ยอดรวมค่าอาหารทั้งบิล ({inspectingTable.orderItems.length} รายการ):</span>
-                                <span className=" text-base text-[var(--brand-plum)] tabular-nums">
-                                    ฿{inspectingTable.billTotal.toLocaleString()}
-                                </span>
-                            </div>
+                            {inspectLm ? (
+                                <div className="flex justify-between items-baseline gap-3 text-sm font-bold text-[var(--color-ink)]">
+                                    <span>{inspectingTable.orderItems.length} รายการ</span>
+                                    <LinemanStockOnly booking={inspectBill} long className="text-base text-right" />
+                                </div>
+                            ) : (
+                                <div className="flex justify-between items-center text-sm font-bold text-[var(--color-ink)]">
+                                    <span>ยอดรวมค่าอาหารทั้งบิล ({inspectingTable.orderItems.length} รายการ):</span>
+                                    <span className=" text-base text-[var(--brand-plum)] tabular-nums">
+                                        ฿{inspectingTable.billTotal.toLocaleString()}
+                                    </span>
+                                </div>
+                            )}
                         </div>
 
                         {/* Modal Footer (Read-only Remote Cockpit) */}

@@ -14,6 +14,8 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { EASE } from './stockUi';
 import ScanStrip from './ScanStrip';
 import BarcodeLinkSheet from './BarcodeLinkSheet';
+import BillMatchSheet from './BillMatchSheet';
+import { rowsToReceiveLines, aliasPayload, vendorLabel } from '../../utils/stockBillMatch';
 
 const DRAFT_KEY = 'stock_receive_draft_v1';
 const newRef = () => (globalThis.crypto?.randomUUID?.() || `r_${Date.now()}_${Math.random().toString(36).slice(2)}`);
@@ -67,7 +69,10 @@ export default function StockReceivePage() {
     const [expenseMode, setExpenseMode] = useState(saved?.expenseMode || 'new');
     const [payment, setPayment] = useState(saved?.payment || 'CASH');
     const [vatIncluded, setVatIncluded] = useState(saved?.vatIncluded ?? false);
-    const [linkedExpenseId, setLinkedExpenseId] = useState(null);
+    const [linkedExpenseId, setLinkedExpenseId] = useState(saved?.linkedExpenseId || null);
+    // Bill read with "อ่านจากบิล": the confirmed lines, remembered once receive_stock succeeds
+    const [billMemo, setBillMemo] = useState(saved?.billMemo || null);
+    const [billOpen, setBillOpen] = useState(false);
     const [recentExpenses, setRecentExpenses] = useState([]);
     const [search, setSearch] = useState('');
     const [errors, setErrors] = useState({});
@@ -89,7 +94,7 @@ export default function StockReceivePage() {
         Promise.all([
             supabase.from('stock_items').select('*').order('name'),
             supabase.from('stock_item_barcodes').select('barcode, stock_item_id, units_per_scan'),
-            supabase.from('store_expenses').select('id, expense_date, title, vendor_name, amount, category')
+            supabase.from('store_expenses').select('id, expense_date, title, vendor_name, amount, category, receipt_image_url')
                 .gte('expense_date', since).order('expense_date', { ascending: false }).limit(40)
         ]).then(([it, bc, ex]) => {
             if (it.error) throw it.error;
@@ -136,8 +141,8 @@ export default function StockReceivePage() {
     }, [lineIds, result]);
 
     useEffect(() => {
-        if (!result) writeDraft({ vendor, note, lines, expenseMode, payment, vatIncluded, clientRef });
-    }, [vendor, note, lines, expenseMode, payment, vatIncluded, clientRef, result]);
+        if (!result) writeDraft({ vendor, note, lines, expenseMode, payment, vatIncluded, clientRef, linkedExpenseId, billMemo });
+    }, [vendor, note, lines, expenseMode, payment, vatIncluded, clientRef, linkedExpenseId, billMemo, result]);
 
     const itemsById = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
     const basesById = useMemo(() => new Map(bases.map(i => [i.id, i])), [bases]);
@@ -145,11 +150,13 @@ export default function StockReceivePage() {
     const check = useMemo(() => validateReceiveLines(lines), [lines]);
     const problem = expenseProblem(expenseMode, check, linkedExpenseId);
 
-    const matches = useMemo(() => {
-        const q = search.trim().toLowerCase();
+    // One search for the list below and for changing a bill line's item
+    const searchItems = useCallback((text) => {
+        const q = String(text || '').trim().toLowerCase();
         if (!q) return [];
         return items.filter(i => i.name.toLowerCase().includes(q)).slice(0, 8);
-    }, [items, search]);
+    }, [items]);
+    const matches = useMemo(() => searchItems(search), [searchItems, search]);
     const baseMatches = useMemo(() => {
         const q = search.trim().toLowerCase();
         if (!q) return [];
@@ -192,6 +199,32 @@ export default function StockReceivePage() {
 
     const performedBy = user?.user_metadata?.full_name || user?.email || 'Staff';
 
+    // Confirmed bill rows join the sheet as ordinary lines: validation, cost preview, expense and
+    // receive_stock stay as they are. Lines from an earlier bill read are replaced, not added twice.
+    const applyBill = ({ rows, bill, expense }) => {
+        const fromBill = rowsToReceiveLines(rows, nextKey);
+        const replaced = lines.some(l => l.fromBill);
+        setLines(prev => [...fromBill, ...prev.filter(l => !l.fromBill)]);
+        setBillMemo({
+            vendor: bill.vendor_for_aliases || bill.vendor || '',
+            rows: rows.filter(r => r.confirmed).map(r => ({
+                code: r.code, bill_name: r.bill_name, kind: r.kind, stock_item_id: r.stock_item_id, factor: r.factor, confirmed: true,
+            })),
+        });
+        if (!vendor.trim() && (bill.vendor || expense?.vendor_name)) setVendor(vendorLabel(bill.vendor || expense.vendor_name));
+        if (expense?.id) { setExpenseMode('link'); setLinkedExpenseId(expense.id); }
+        setBillOpen(false);
+        toast.success(`เพิ่มจากบิล ${fromBill.length} รายการ${replaced ? ' แทนรายการจากบิลก่อนหน้า' : ''}`);
+    };
+
+    // Never blocks or undoes the receipt: a failure here only means the lines are not remembered
+    const rememberBill = async (memo, keptIds) => {
+        const p_lines = aliasPayload(memo?.rows || [], keptIds);
+        if (!p_lines.length) return;
+        const { error } = await supabase.rpc('save_stock_bill_aliases', { p_vendor: memo.vendor || '', p_lines });
+        if (error) console.warn('[receive] bill lines not remembered:', error.message);
+    };
+
     const linkUnknown = async (item, perScan) => {
         if (!unknownCode || linking) return;
         setLinking(true);
@@ -233,6 +266,7 @@ export default function StockReceivePage() {
                 metadata: { module: 'stock', receipt_id: data?.receipt_id, expense_id: data?.expense_id }
             });
             setResult(data);
+            if (billMemo && !data?.duplicate) rememberBill(billMemo, new Set(check.lines.map(l => l.stock_item_id)));
             try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
             toast.success(data?.duplicate ? 'บิลนี้บันทึกไปแล้ว' : `รับเข้า ${data?.line_count} รายการแล้ว`);
         } catch (err) {
@@ -249,6 +283,7 @@ export default function StockReceivePage() {
         setLines([]);
         setNote('');
         setLinkedExpenseId(null);
+        setBillMemo(null);
         setClientRef(newRef());
         gateRef.current.reset();
     };
@@ -307,6 +342,17 @@ export default function StockReceivePage() {
                     </motion.section>
                 ) : (
                     <>
+                        {/* Read from a bill */}
+                        <section className={`p-3 border-b ${RULE} flex items-center gap-3`} aria-label="อ่านจากบิล">
+                            <p className={`flex-1 min-w-0 text-[14px] leading-[1.5] ${MUTED}`}>
+                                มีบิล Makro หรือบิลร้านค้า ให้ระบบอ่านรายการแล้วจับคู่กับวัตถุดิบ ตรวจแล้วค่อยเพิ่ม
+                            </p>
+                            <button type="button" onClick={() => setBillOpen(true)} disabled={loading}
+                                className="h-12 px-5 shrink-0 rounded-md bg-[var(--brand-plum)] text-[var(--cream)] font-semibold text-base transition-colors duration-150 hover:bg-[var(--brand-plum-2)] disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-plum)]">
+                                อ่านจากบิล
+                            </button>
+                        </section>
+
                         {/* Bill */}
                         <section className={`p-3 border-b ${RULE} bg-[var(--color-paper)] grid gap-2 sm:grid-cols-2`} aria-label="ข้อมูลบิล">
                             <label className="block">
@@ -377,7 +423,10 @@ export default function StockReceivePage() {
                                     return (
                                         <motion.li key={l.key} layout={!reduceMotion} {...fade} className={`px-3 py-3 space-y-2 ${err ? 'bg-[var(--color-paper)]' : ''}`}>
                                             <div className="grid grid-cols-[1fr_auto] gap-3 items-baseline">
-                                                <span className="font-bold text-base leading-6 break-words min-w-0">{item?.name || 'ไม่พบวัตถุดิบ'}</span>
+                                                <span className="font-bold text-base leading-6 break-words min-w-0">
+                                                    {item?.name || 'ไม่พบวัตถุดิบ'}
+                                                    {l.billText && <span className={`block font-normal text-[12px] leading-5 ${NEUTRAL}`}>จากบิล: {l.billText}</span>}
+                                                </span>
                                                 <button type="button" onClick={() => setLines(prev => prev.filter(x => x.key !== l.key))}
                                                     className={`text-[12px] font-bold ${NEUTRAL} hover:text-[var(--error-red)] cursor-pointer`}>ลบ</button>
                                             </div>
@@ -498,6 +547,11 @@ export default function StockReceivePage() {
                         </button>
                     </div>
                 </footer>
+            )}
+
+            {billOpen && (
+                <BillMatchSheet itemsById={itemsById} searchItems={searchItems} expenses={recentExpenses}
+                    vendor={vendor} onApply={applyBill} onClose={() => setBillOpen(false)} />
             )}
 
             {unknownCode && (

@@ -15,6 +15,19 @@ import { displayUnit } from '../../utils/stockCount';
 import { logStaffActivity } from '../../utils/auditLogger';
 import { rescaleForCountUnitChange } from '../../utils/stockUnitChange';
 import { askUnitChange } from './UnitChangeDialog';
+import {
+    findStockDeleteBlockers,
+    hasStockDeleteBlockers,
+    describeStockDeleteBlockers,
+    isForeignKeyViolation,
+} from '../../utils/stockDeleteBlockers';
+
+// Long enough to read a list of recipe names; the toast can also be closed by hand.
+const showDeleteBlocked = (lines) =>
+    toast.error('ลบรายการนี้ไม่ได้', {
+        description: lines.map((line) => <span key={line} className="block leading-[1.6]">{line}</span>),
+        duration: 12000,
+    });
 
 export default function StockItemForm({ item, categories, onClose, onUpdate }) {
     const isEdit = Boolean(item?.id);
@@ -910,7 +923,22 @@ export default function StockItemForm({ item, categories, onClose, onUpdate }) {
                         <button
                             type="button"
                             onClick={async () => {
-                                if (confirm('คุณแน่ใจหรือไม่ที่จะลบสินค้านี้? การลบจะไม่สามารถกู้คืนได้')) {
+                                // The database refuses the delete while a recipe, a menu option or a
+                                // purchase bill still points at the item: say which, before asking.
+                                setLoading(true);
+                                let blockers = null;
+                                try {
+                                    blockers = await findStockDeleteBlockers(supabase, item.id);
+                                } catch (err) {
+                                    console.error(err);
+                                } finally {
+                                    setLoading(false);
+                                }
+                                if (hasStockDeleteBlockers(blockers)) {
+                                    showDeleteBlocked(describeStockDeleteBlockers(blockers));
+                                    return;
+                                }
+                                if (confirm('คุณแน่ใจหรือไม่ที่จะลบสินค้านี้? ประวัติรับ-จ่ายของรายการนี้จะถูกลบไปด้วย และกู้คืนไม่ได้')) {
                                     setLoading(true);
                                     try {
                                         const { error } = await supabase.from('stock_items').delete().eq('id', item.id);
@@ -931,7 +959,13 @@ export default function StockItemForm({ item, categories, onClose, onUpdate }) {
                                         onClose();
                                     } catch (err) {
                                         console.error(err);
-                                        toast.error('ลบไม่สำเร็จ');
+                                        if (isForeignKeyViolation(err)) {
+                                            // Something started using the item between the check and the delete,
+                                            // or a table this form does not know about holds it.
+                                            showDeleteBlocked(['ยังถูกใช้อยู่ในสูตร ตัวเลือกเมนู หรือบิลรับของ']);
+                                        } else {
+                                            toast.error(`ลบไม่สำเร็จ: ${err?.message || 'ลองใหม่อีกครั้ง'}`);
+                                        }
                                     } finally {
                                         setLoading(false);
                                     }

@@ -6,14 +6,15 @@ import { toast } from 'sonner'
 import AdminPageHeader from './AdminPageHeader'
 import { AdminSkeletonRows } from './AdminKit'
 import { bangkokMonthNow, buildMonthlyOwnerReport, buildReportPrompt, fetchHrLabor, fetchMonthDailySales, fetchMonthlyStock, laborVsSales, splitStockLoss, stepMonth } from '../../utils/monthlyOwnerReport'
+import { laborUpTo, withLabor } from '../../utils/monthlyComparison'
 import { callGemini } from '../../utils/geminiOcrHelper'
 import LaborGauge from './LaborGauge'
+import MonthComparison, { salesChangeLabel } from './MonthComparison'
 import { postRecurringExpenses } from '../../utils/recurringExpenses'
 import { exportElementImage, downloadDataUrl } from '../../utils/reportImageExport'
 
 const baht = (n) => `฿${Math.round(Number(n) || 0).toLocaleString('th-TH')}`
 const pctText = (n) => (n === null || n === undefined ? '—' : `${n.toLocaleString('th-TH', { maximumFractionDigits: 1 })}%`)
-const signed = (n, partial) => (n === null || n === undefined ? 'ไม่มีข้อมูลเดือนก่อน' : `${n > 0 ? '+' : ''}${n.toLocaleString('th-TH', { maximumFractionDigits: 1 })}% จากเดือนก่อน${partial ? ' (เดือนนี้ยังไม่จบ)' : ''}`)
 
 const THAI_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม']
 const monthLabel = (ym) => {
@@ -95,7 +96,7 @@ function ShareRows({ rows, empty, max }) {
 }
 
 /** The month as one sum: sales minus costs minus labour equals what is left. */
-function BottomLine({ sales, expenses, labor, left, laborPending }) {
+function BottomLine({ sales, expenses, labor, left, laborPending, partial }) {
     const term = (label, value, sign) => (
         <div className="min-w-0">
             <span className="block text-xs leading-5 text-[var(--on-plum-2)]">{label}</span>
@@ -107,7 +108,7 @@ function BottomLine({ sales, expenses, labor, left, laborPending }) {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 items-end">
                 {term('ยอดขายสุทธิ', sales, '')}
                 {term('ค่าใช้จ่ายที่บันทึก', expenses, '− ')}
-                {labor ? term('ค่าแรงจากระบบ HR', labor, '− ') : (
+                {labor ? term(partial ? 'ค่าแรงจากระบบ HR ถึงวันนี้' : 'ค่าแรงจากระบบ HR', labor, '− ') : (
                     <div className="min-w-0">
                         <span className="block text-xs leading-5 text-[var(--on-plum-2)]">ค่าแรงจากระบบ HR</span>
                         <span className="block text-sm leading-8 text-[var(--on-plum-2)]">{laborPending ? 'กำลังโหลด…' : 'ยังไม่รวม (อ่าน HR ไม่ได้)'}</span>
@@ -131,7 +132,7 @@ export default function MonthlyOwnerReport() {
     const [aiLoading, setAiLoading] = useState(false)
     const [stock, setStock] = useState(null)
     const [stockState, setStockState] = useState('idle') // idle | loading | done | error
-    const [labor, setLabor] = useState(null) // { ym, hr, daily } from the HR system
+    const [labor, setLabor] = useState(null) // { ym, hr, prevHr, daily } from the HR system
     const [laborState, setLaborState] = useState('idle')
     const reportRef = useRef(null)
 
@@ -144,14 +145,15 @@ export default function MonthlyOwnerReport() {
         // Stock loss is slow (one reconciliation per counted day): it fills in after the rest.
         setLabor(null)
         setLaborState('loading')
-        Promise.all([fetchHrLabor(ym), fetchMonthDailySales(ym)])
-            .then(([hr, daily]) => { setLabor(hr ? { ym, hr, daily } : null); setLaborState(hr ? 'done' : 'unavailable') })
+        Promise.all([fetchHrLabor(ym), fetchHrLabor(stepMonth(ym, -1)), fetchMonthDailySales(ym)])
+            .then(([hr, prevHr, daily]) => { setLabor(hr ? { ym, hr, prevHr, daily } : null); setLaborState(hr ? 'done' : 'unavailable') })
             .catch(() => setLaborState('unavailable'))
         fetchMonthlyStock(ym)
             .then((st) => { setStock({ ym, ...st }); setStockState('done') })
             .catch((err) => { console.error('Monthly stock error:', err); setStockState('error') })
         try {
-            await postRecurringExpenses(ym) // fixed costs due this month count in the report
+            // Fixed costs due count in the report, and in the month it is compared with.
+            await Promise.all([postRecurringExpenses(ym), postRecurringExpenses(stepMonth(ym, -1))])
             setReport(await buildMonthlyOwnerReport(ym))
         } catch (err) {
             console.error('Monthly report error:', err)
@@ -170,9 +172,10 @@ export default function MonthlyOwnerReport() {
         try {
             const withStock = {
                 ...report,
+                comparison,
                 stock: stockView || 'ยังโหลดข้อมูลสต็อกไม่เสร็จ',
                 hrLabor: hr
-                    ? { gross: hr.gross, net: hr.net, headcount: hr.headcount, overtime: hr.overtime, laborPctMonth: laborRatio?.monthToDate?.pct ?? null, laborPctLast7: laborRatio?.last7?.pct ?? null, salesMinusExpensesAndHrLabor: resultAfterLabor }
+                    ? { gross: laborSoFar, net: report.partial ? null : hr.net, headcount: hr.headcount, overtime: hr.overtime, laborPctMonth: laborRatio?.monthToDate?.pct ?? null, laborPctLast7: laborRatio?.last7?.pct ?? null, salesMinusExpensesAndHrLabor: resultAfterLabor }
                     : 'ไม่มีข้อมูลค่าแรงจากระบบ HR',
             }
             const res = await callGemini('gemini-4-argon', {
@@ -205,7 +208,10 @@ export default function MonthlyOwnerReport() {
     const laborRatio = hr && labor?.daily ? laborVsSales(labor.daily, hr, lastDayWithData) : null
     // With HR labour: wages recorded as expenses are replaced by HR's figure, not counted twice.
     const recordedWages = report?.expenses?.byCategory?.find((c) => c.id === 'staff_wages')?.amount || 0
-    const resultAfterLabor = report && hr ? Math.round((report.result + recordedWages - hr.gross) * 100) / 100 : null
+    // A running month: HR's gross already holds the whole month's fixed pay, so count labour up to today like sales.
+    const laborSoFar = report && hr ? (laborUpTo(hr, month, Number(lastDayWithData.slice(8, 10))) ?? hr.gross) : null
+    const resultAfterLabor = report && hr ? Math.round((report.result + recordedWages - laborSoFar) * 100) / 100 : null
+    const comparison = report ? withLabor(report.comparison, hr, labor && labor.ym === month ? labor.prevHr : null) : null
     const isFuture = month > bangkokMonthNow()
 
     return (
@@ -245,10 +251,15 @@ export default function MonthlyOwnerReport() {
                     <BottomLine
                         sales={baht(s.net)}
                         expenses={baht(hr ? report.expenses.total - recordedWages : report.expenses.total)}
-                        labor={hr ? baht(hr.gross) : null}
+                        labor={hr ? baht(laborSoFar) : null}
                         left={baht(hr ? resultAfterLabor : report.result)}
                         laborPending={laborState === 'loading'}
+                        partial={Boolean(report.partial)}
                     />
+
+                    <Group title="เทียบกับเดือนที่แล้ว">
+                        <MonthComparison comparison={comparison} laborPending={laborState === 'loading'} />
+                    </Group>
 
                     <section className="border border-[var(--color-rule)] bg-[var(--color-paper-2)]">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3">
@@ -270,7 +281,7 @@ export default function MonthlyOwnerReport() {
                         )}
                     </section>
 
-                    <Group title="ยอดขาย" figure={baht(s.net)} figureNote={signed(report.change.netPct, report.partial)}>
+                    <Group title="ยอดขาย" figure={baht(s.net)} figureNote={salesChangeLabel(comparison)}>
                         <Panel title="ภาพรวม" note={`เปิดขาย ${s.openDays} วัน`}>
                             <Rows rows={[
                                 { label: 'จำนวนบิล', value: s.bills.toLocaleString('th-TH') },
@@ -325,7 +336,7 @@ export default function MonthlyOwnerReport() {
                     </Group>
 
                     <Group title="ต้นทุนและค่าแรง"
-                        figure={baht(hr ? report.expenses.total - recordedWages + hr.gross : report.expenses.total)}
+                        figure={baht(hr ? report.expenses.total - recordedWages + laborSoFar : report.expenses.total)}
                         figureNote={hr ? `ค่าแรงเฉลี่ย ${pctText(laborRatio?.monthToDate?.pct)} ของยอดขาย` : `${pctText(report.ratios.expensesPct)} ของยอดขาย`}>
                         <Panel title="ค่าใช้จ่ายตามหมวด" note={`${report.expenses.count} รายการ`}>
                             <ShareRows rows={report.expenses.byCategory.map((c) => ({ key: c.id, label: c.label, amount: c.amount, value: baht(c.amount) }))}
@@ -353,7 +364,8 @@ export default function MonthlyOwnerReport() {
                                         </div>
                                     </div>
                                     <Rows rows={[
-                                        { key: 'gross', label: 'ค่าแรงรวม (ต้นทุนของร้าน)', value: baht(hr.gross) },
+                                        ...(report.partial ? [{ key: 'sofar', label: 'ค่าแรงถึงวันนี้ (ใช้ในยอดสรุป)', value: baht(laborSoFar) }] : []),
+                                        { key: 'gross', label: report.partial ? 'ค่าแรงที่ HR คำนวณไว้ทั้งเดือน' : 'ค่าแรงรวม (ต้นทุนของร้าน)', value: baht(hr.gross) },
                                         { key: 'wages', label: 'ค่าจ้างและเงินเดือน', value: baht(hr.wages) },
                                         { key: 'ot', label: 'ค่าล่วงเวลา', value: baht(hr.overtime) },
                                         { key: 'allow', label: 'เบี้ยเลี้ยงและโบนัส', value: baht(hr.allowances) },

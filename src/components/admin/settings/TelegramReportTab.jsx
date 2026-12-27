@@ -8,9 +8,12 @@ const EVENT_TOGGLES = [
     { key: 'telegram_notify_items', label: 'ลูกค้าสั่งอาหาร', desc: 'ทุกครั้งที่มีรายการเพิ่มเข้าบิล' },
     { key: 'telegram_notify_bill', label: 'เช็คบิล', desc: 'ยอดชำระ ส่วนลด และช่องทางจ่าย' },
     { key: 'telegram_notify_online', label: 'ออเดอร์ออนไลน์', desc: 'จองโต๊ะ, รับที่ร้าน, HAUSMADE' },
+    { key: 'telegram_notify_feedback', label: 'ลูกค้าบอกร้าน', desc: 'ข้อความจากหน้าเช็คบิลของลูกค้า พร้อมเลขโต๊ะและเวลา' },
     { key: 'telegram_notify_shift', label: 'ปิดรอบเงินสด', desc: 'ยอดรอบและส่วนต่างเงินสด' },
     { key: 'telegram_notify_stock', label: 'นับปิดร้าน (สต๊อก)', desc: 'รายการผิดปกติ มูลค่าที่ขาด และของที่ต้องสั่ง' },
     { key: 'telegram_notify_stock_live', label: 'สรุปและแจ้งเตือนตัดสต๊อกจริง', desc: 'สรุปรายวัน แจ้งทันทีเมื่อติดลบหรือระบบค้าง' },
+    { key: 'telegram_notify_stock_ai_daily', label: 'AI ตรวจผลต่างสต๊อก (รายวัน)', desc: 'หลัง 05:30 หาสาเหตุของรายการผิดปกติ และเสนอวิธีแก้ ส่งเฉพาะวันที่มีข้อเสนอ' },
+    { key: 'telegram_notify_stock_ai_weekly', label: 'AI ตรวจสูตร (ทุกวันจันทร์)', desc: 'สูตรที่บันทึกในสัปดาห์ หาบรรทัดที่ดูผิด และเสนอวิธีแก้' },
     { key: 'telegram_daily_summary', label: 'สรุปรายวัน', desc: 'ส่งอัตโนมัติวันละครั้งตามเวลาที่ตั้ง' }
 ];
 
@@ -40,10 +43,10 @@ export default function TelegramReportTab({ settings, handleSave }) {
     const enabled = settings.telegram_enabled === 'true';
     const isOn = (key) => settings[key] === undefined || settings[key] === 'true';
 
-    const invoke = async (event, label) => {
+    const invoke = async (event, label, fn = 'telegram-report') => {
         setBusy(event);
         try {
-            const { data, error } = await supabase.functions.invoke('telegram-report', {
+            const { data, error } = await supabase.functions.invoke(fn, {
                 body: { event, chat_id: chatId.trim() || undefined }
             });
             if (error) {
@@ -56,7 +59,8 @@ export default function TelegramReportTab({ settings, handleSave }) {
                 throw new Error(msg);
             }
             if (data?.error) throw new Error(data.error);
-            if (label) toast.success(label);
+            if (typeof label === 'function') label(data);
+            else if (label) toast.success(label);
             return data;
         } catch (err) {
             toast.error(`Telegram: ${err.message}`);
@@ -64,6 +68,18 @@ export default function TelegramReportTab({ settings, handleSave }) {
         } finally {
             setBusy('');
         }
+    };
+
+    // stock-ai-review answers with what it did: a batch takes minutes, so the result comes later.
+    const AI_RESULT = {
+        submitted: 'ส่งให้ AI ตรวจแล้ว ผลจะเข้า Telegram เมื่อเสร็จ (อาจใช้เวลาหลายนาที)',
+        resent: 'ส่งผลตรวจล่าสุดเข้า Telegram แล้ว',
+        busy: 'AI กำลังตรวจอยู่ ผลจะเข้า Telegram เมื่อเสร็จ',
+        skipped: 'ไม่มีอะไรให้ AI ตรวจ แจ้งใน Telegram แล้ว'
+    };
+    const aiToast = (data) => {
+        if (data?.result === 'failed') toast.error('Telegram: ส่งให้ AI ตรวจไม่สำเร็จ');
+        else toast.success(AI_RESULT[data?.result] || 'ส่งแล้ว');
     };
 
     const saveChatId = () => {
@@ -163,6 +179,12 @@ export default function TelegramReportTab({ settings, handleSave }) {
                     </button>
                     <button type="button" onClick={() => invoke('stock_live_summary_now', 'ส่งสรุปตัดสต๊อกแล้ว')} disabled={!!busy || !chatId} className={btnGhost}>
                         {busy === 'stock_live_summary_now' ? 'กำลังส่ง…' : 'ส่งสรุปตัดสต๊อกจริง'}
+                    </button>
+                    <button type="button" onClick={() => invoke('daily_now', aiToast, 'stock-ai-review')} disabled={!!busy || !chatId} className={btnGhost}>
+                        {busy === 'daily_now' ? 'กำลังส่ง…' : 'AI ตรวจผลต่างสต๊อก'}
+                    </button>
+                    <button type="button" onClick={() => invoke('weekly_now', aiToast, 'stock-ai-review')} disabled={!!busy || !chatId} className={btnGhost}>
+                        {busy === 'weekly_now' ? 'กำลังส่ง…' : 'AI ตรวจสูตร'}
                     </button>
                 </div>
 
