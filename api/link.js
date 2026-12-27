@@ -2434,8 +2434,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         }
         updateOpenStatus();
         (function() {
-            const EVERY = 60000;
-            let timer = 0, askedAt = 0;
+            const EVERY = 60000, RETRY = 5000;
+            let timer = 0, askedAt = 0, misses = 0;
             function ask() {
                 clearTimeout(timer);
                 if (document.hidden) return; // visibilitychange asks again when the page is back in view
@@ -2443,17 +2443,23 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 if (!hausIsOpen) return;
                 askedAt = Date.now();
                 fetch('/link?part=tables').then(function(r) { return r.ok ? r.json() : {}; }).then(function(d) {
-                    hausTables = d.level === 'free' || d.level === 'busy' ? d.level : '';
+                    return d.level === 'free' || d.level === 'busy' ? d.level : '';
+                }).catch(function() { return ''; }).then(function(level) {
+                    // One answer can be lost (a cold server, a weak signal): keep the last level and ask again soon.
+                    // After a second miss the line goes away; after a third, back to once a minute.
+                    misses = level ? 0 : misses + 1;
+                    if (level || misses > 1) hausTables = level;
                     showTableLevel();
-                }).catch(function() { hausTables = ''; showTableLevel(); });
+                    if (misses && misses < 3 && !document.hidden) { clearTimeout(timer); timer = setTimeout(ask, RETRY); }
+                });
             }
             document.addEventListener('visibilitychange', function() {
                 if (document.hidden) clearTimeout(timer);
                 else if (Date.now() - askedAt >= EVERY) ask();
                 else { clearTimeout(timer); timer = setTimeout(ask, EVERY - (Date.now() - askedAt)); }
             });
-            if (document.readyState === 'complete') ask();
-            else window.addEventListener('load', ask, { once: true });
+            // Just after the first paint, not on load: slow photos further down would hold the line back
+            timer = setTimeout(ask, 1200);
         })();
 
         // ─── LIVE COUNTDOWN in the hours card: last order / closing / opening ───
