@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
-import { findMemberByPhone, isPhoneComplete, linkMemberToBill, loadMember, registerMember, rememberMember } from '../utils/memberJoin';
+import { findMemberByPhone, isPhoneComplete, loadMember, registerMember, rememberMember } from '../utils/memberJoin';
+import { joinBill } from '../utils/customerBill';
 import { saveMemberCard } from '../utils/memberCardFields';
 import { isValidUuid } from '../utils/urlHelper';
 import { billSummary, formatCoins, stampProgress } from './billPageState';
@@ -133,7 +134,7 @@ function JoinSection({ booking, stage, onJoined, tt }) {
             }
             rememberMember(member);
             // A closed bill cannot be credited any more, so only an open one takes the member
-            const linked = stage === 'requested' && !booking.user_id && await linkMemberToBill(booking.id, member.id);
+            const linked = stage === 'requested' && !booking.has_member && await joinBill(booking.id, member.id);
             onJoined(member, linked);
         } catch (err) {
             console.warn('[Bill] Join failed:', err?.message);
@@ -216,7 +217,7 @@ function MemberSection({ member, booking, stage, justLinked, tt }) {
             {free > 0 && <p className="text-base leading-relaxed font-semibold text-[var(--color-plum)]">{tt('blFreeDrinks', { n: free })}</p>}
             {/* A till that already has this table open does not see a member added now, so staff need the number */}
             {stage === 'requested' && isTheirBill && !justLinked && <p className={BODY}>{tt('blStampsAfterPay')}</p>}
-            {stage === 'requested' && (justLinked || !booking.user_id) && member.phone_number && (
+            {stage === 'requested' && (justLinked || !booking.has_member) && member.phone_number && (
                 <p className={BODY}>{tt('blStampsTellStaff', { phone: member.phone_number })}</p>
             )}
             {stage === 'paid' && isTheirBill && earned > 0 && (
@@ -273,20 +274,11 @@ function usePhoneMember(booking, stage) {
             .catch(() => {});
     }, [memberId]);
 
-    useEffect(() => {
-        if (!isValidUuid(memberId)) return undefined;
-        const channel = supabase
-            .channel(`bill_page_member_${memberId}`)
-            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${memberId}` }, reload)
-            .subscribe();
-        return () => { supabase.removeChannel(channel); };
-    }, [memberId, reload]);
-
-    // Coins and stamps land a moment after the bill closes; ask once more in case the live update is missed
+    // Coins and stamps land a moment after the bill closes; guests get no live update, so ask again
     useEffect(() => {
         if (stage !== 'paid') return undefined;
-        const timer = setTimeout(reload, 4000);
-        return () => clearTimeout(timer);
+        const timers = [4000, 12000].map(ms => setTimeout(reload, ms));
+        return () => timers.forEach(clearTimeout);
     }, [stage, booking.xhaus_earned, reload]);
 
     return { member, setMember, ready };

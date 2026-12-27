@@ -7,6 +7,7 @@ import { useLanguage } from '../../context/LanguageContext'
 import { useBooking } from '../../hooks/useBooking'
 import { supabase } from '../../lib/supabaseClient'
 import { safeCssUrl } from '../../utils/urlHelper'
+import { pollWhileVisible } from '../../utils/customerBill'
 import { isTableTooSmall } from '../../utils/tableCapacity'
 
 export default function StepTableSelection() {
@@ -45,13 +46,8 @@ export default function StepTableSelection() {
     useEffect(() => {
         refreshAvailability()
 
-        // 1. Database Real-time (Bookings) with unique channel ID
-        const dbChannel = supabase
-            .channel(`booking-table-realtime-${sessionId}`)
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-                refreshAvailability()
-            })
-            .subscribe()
+        // 1. Tables taken by someone else: guests cannot listen to bookings, so ask again while the page is open
+        const stopPolling = pollWhileVisible(refreshAvailability, 15000)
 
         // 2. Presence Real-time (Table Locks scoped to Date & Time)
         const presenceChannel = supabase.channel('table_locks', {
@@ -118,7 +114,7 @@ export default function StepTableSelection() {
                 } catch (e) {}
                 lastTrackedRef.current = null
             }
-            supabase.removeChannel(dbChannel)
+            stopPolling()
             supabase.removeChannel(presenceChannel)
             channelRef.current = null
         }

@@ -24,3 +24,13 @@ export const toMemberCard = (profile) => (
 export const saveMemberCard = (profile) => {
     localStorage.setItem('customer_member_profile', JSON.stringify(toMemberCard(profile)));
 };
+
+/** Id of the member kept on this phone, or null. */
+export const readPhoneMemberId = () => {
+    try {
+        const id = JSON.parse(localStorage.getItem('customer_member_profile') || 'null')?.id;
+        return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id || '') ? id : null;
+    } catch {
+        return null;
+    }
+};

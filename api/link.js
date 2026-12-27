@@ -624,11 +624,10 @@ export function tableLevel(tables, bookings, now = Date.now()) {
 async function fetchTableLevel(now = Date.now()) {
     const [tables, bookings] = await Promise.all([
         supabase.from('tables_layout').select('id, is_active'),
-        supabase.from('bookings').select('table_id, status, booking_type, booking_time, end_time')
-            .not('table_id', 'is', null)
-            .in('status', [...TABLE_SEATED, ...TABLE_BOOKED])
-            .gte('booking_time', new Date(now - 6 * HOUR_MS).toISOString())
-            .lte('booking_time', new Date(now + TABLE_HELD_MS).toISOString())
+        supabase.rpc('table_occupancy', {
+            p_from: new Date(now - 6 * HOUR_MS).toISOString(),
+            p_to: new Date(now + TABLE_HELD_MS).toISOString()
+        })
     ])
     if (tables.error || bookings.error) throw (tables.error || bookings.error)
     return tableLevel(tables.data, bookings.data, now)

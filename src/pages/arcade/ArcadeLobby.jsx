@@ -7,6 +7,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import { toast } from 'sonner';
+import { fetchTableBill } from '../../utils/customerBill';
 import { supabase } from '../../lib/supabaseClient';
 import { getAppOrigin } from '../../utils/urlHelper';
 import { resolveTableIdentifier } from '../../utils/tableResolver';
@@ -287,14 +288,7 @@ export default function ArcadeLobby() {
           // If not explicitly provided in URL params, verify if there is an active booking
           if (!queryTableId) {
             try {
-              const { data: activeBookings } = await supabase
-                .from('bookings')
-                .select('id, status')
-                .eq('table_id', tableData.id)
-                .in('status', ['pending', 'confirmed', 'seated', 'ready'])
-                .limit(1);
-
-              if (!activeBookings || activeBookings.length === 0) {
+              if (!(await fetchTableBill(tableData.id))) {
                 localStorage.removeItem('active_customer_table_id');
                 localStorage.removeItem('active_customer_table_name');
                 setActiveTableId(null);

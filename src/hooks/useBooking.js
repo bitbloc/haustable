@@ -4,6 +4,7 @@ import { useBookingContext } from '../context/BookingContext'
 import { supabase } from '../lib/supabaseClient'
 import { toThaiISO } from '../utils/timeUtils'
 import { isBookingOverlap, withPublicHoldTag } from '../utils/availabilityUtils'
+import { fetchOccupancy } from '../utils/customerBill'
 import { useOrderSubmission } from './useOrderSubmission'
 import { getLiffIdToken } from '../utils/liffLoader'
 import { isTableTooSmall } from '../utils/tableCapacity'
@@ -76,14 +77,7 @@ export function useBooking() {
             const dayStart = `${dateStr}T00:00:00+07:00`
             const dayEnd = `${dateStr}T23:59:59+07:00`
 
-            const { data, error } = await supabase
-                .from('bookings')
-                .select('table_id, booking_time, end_time, booking_type, status, source, deposit_amount')
-                .in('status', ['pending', 'confirmed', 'seated', 'ready', 'approved', 'paid'])
-                .gte('booking_time', dayStart)
-                .lte('booking_time', dayEnd)
-
-            if (error) throw error
+            const data = await fetchOccupancy(dayStart, dayEnd)
 
             const bookedIds = []
             const statuses = {}
@@ -152,13 +146,7 @@ export function useBooking() {
             const requestedStart = new Date(bookingDateTime)
             const requestedEnd = new Date(requestedStart.getTime() + (2 * 60 * 60 * 1000))
 
-            const { data: conflictBookings } = await supabase
-                .from('bookings')
-                .select('id, booking_time, end_time, status, booking_type, source, deposit_amount')
-                .eq('table_id', state.selectedTable.id)
-                .in('status', ['pending', 'confirmed', 'seated', 'ready', 'approved', 'paid'])
-                .gte('booking_time', `${state.date}T00:00:00+07:00`)
-                .lte('booking_time', `${state.date}T23:59:59+07:00`)
+            const conflictBookings = await fetchOccupancy(`${state.date}T00:00:00+07:00`, `${state.date}T23:59:59+07:00`, state.selectedTable.id)
 
             if (conflictBookings && conflictBookings.length > 0) {
                 const now = new Date()

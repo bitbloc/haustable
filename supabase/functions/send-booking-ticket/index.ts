@@ -1,8 +1,25 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+}
+
+// A guest who books with a member's phone number: the database links the booking to that member, and
+// the LINE account is read here, so the browser never sees it. Only for a booking made just now.
+async function findLineAccount(trackingToken: unknown) {
+  if (typeof trackingToken !== 'string' || trackingToken.length < 32) return null
+  const db = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '')
+  const { data, error } = await db
+    .from('bookings')
+    .select('profiles ( line_user_id, display_name )')
+    .eq('tracking_token', trackingToken)
+    .gte('created_at', new Date(Date.now() - 15 * 60 * 1000).toISOString())
+    .maybeSingle()
+  if (error) throw error
+  // deno-lint-ignore no-explicit-any
+  return (data as any)?.profiles ?? null
 }
 
 serve(async (req) => {
@@ -11,7 +28,7 @@ serve(async (req) => {
   }
 
   try {
-    const { 
+    let { 
       lineUserId, 
       bookingId, 
       trackingToken, 
@@ -24,7 +41,14 @@ serve(async (req) => {
     } = await req.json()
 
     if (!lineUserId) {
-        throw new Error('lineUserId is required')
+        const account = await findLineAccount(trackingToken)
+        if (!account?.line_user_id) {
+            return new Response(JSON.stringify({ success: true, skipped: 'no_line_account' }), {
+                headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+            })
+        }
+        lineUserId = account.line_user_id
+        customerName = account.display_name || customerName
     }
 
     const channelAccessToken = Deno.env.get('LINE_CHANNEL_ACCESS_TOKEN_OA')
