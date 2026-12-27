@@ -134,11 +134,13 @@ export function storyPhoto(url, built = BUILT_STORY_PHOTO) {
     return { href: at(900), srcset: [600, 900, 1080].map(w => `${at(w)} ${w}w`).join(', '), sizes: '(max-width: 560px) 100vw, 560px', avif: built && built.source === url ? built.srcset : '' }
 }
 
+// 'chill' names craft beer as a plain fact by the owner's decision (2026-12-27). Keep it that way: no brand, beer photo
+// or inviting words, because this page is the Google Ads landing page.
 const MOODS = [
     { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['น้ำตก คั่วกลิ้งใต้ พาสต้าเผ็ด', 'Nam tok, southern dry curry, spicy pasta', '泰式烤肉沙拉、泰南干咖喱、辣意面', 'ນ້ຳຕົກ ຄົ່ວກິ້ງ ພາສຕ້າເຜັດ'] },
     { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
     { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
-    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟ เครื่องดื่ม ของกินเล่น', 'Coffee, drinks and snacks', '咖啡、饮品和小吃', 'ກາເຟ ເຄື່ອງດື່ມ ຂອງກິນຫຼິ້ນ'] }
+    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟ คราฟต์เบียร์ ของกินเล่น', 'Coffee, craft beer and snacks', '咖啡、精酿啤酒和小吃', 'ກາເຟ ຄຣາຟເບຍ ຂອງກິນຫຼິ້ນ'] }
 ]
 // Doors with the dishes that are on the menu right now; a door with none is left out
 export function buildMoods(menuItems, picks) {
