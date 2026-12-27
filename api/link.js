@@ -64,7 +64,9 @@ const DEFAULT_SETTINGS = {
     // One-line identity band at the very top (kept short so it never truncates). The shop is sold as an all-day
     // place with bold taste, not as a Southern restaurant (owner 2026-12-27): Southern is one of the tastes, never the
     // headline. Keep the Google Ads headlines in step with this line (message match).
-    link_usp: "ร้านอาหารและคาเฟ่ริมโขง นั่งได้ทั้งวัน · มีทั้งเมนูจัดจ้านและไม่เผ็ด",
+    // This line is the page's H1, so it opens with the words people search for (owner's search data, 2026-12-27).
+    link_usp: "ร้านอาหารและคาเฟ่ริมโขง นครพนม · นั่งได้ทั้งวัน มีทั้งเมนูจัดจ้านและไม่เผ็ด",
+    link_usp_cafe: "คาเฟ่ริมโขง นครพนม · นั่งได้ทั้งวัน มีทั้งกาแฟ มัทฉะ และอาหาร",
     link_sig_name_en_1: "Southern Fish Entrails Curry (Gaeng Tai Pla)",
     link_sig_name_en_2: "Stir-fried Liang Leaves (House Style)",
     link_sig_name_en_3: "Stir-fried Stink Beans with Shrimp",
@@ -1080,7 +1082,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         /* Each USP phrase is its own line, so no separator is ever left dangling on a line of its own */
         .marquee .nb { display: block; white-space: normal; }
         .marquee { display: flex; align-items: center; gap: var(--space-3); background: var(--brand-plum); color: var(--color-paper); border-bottom: 1px solid var(--color-ink); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); font-size: var(--text-sm); font-weight: 600; line-height: 1.5; }
-        .marquee-text { flex: 1; min-width: 0; text-align: center; text-wrap: balance; }
+        .marquee-text { flex: 1; min-width: 0; margin: 0; font-family: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; letter-spacing: inherit; text-align: center; text-wrap: balance; }
         /* Language cells: each language named in its own script, so a visitor who can't read Thai still finds theirs */
         .lang-row { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--color-ink); background: var(--color-paper); }
         .lang-cell { min-height: 48px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); font-weight: 600; line-height: 1.5; text-align: center; color: var(--color-muted); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
@@ -1547,13 +1549,13 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NPVTXNM9"
     height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div class="container">
-        <div class="marquee"><p class="marquee-text">${tt(phrasesHtml(settings.link_usp || DEFAULT_SETTINGS.link_usp, '·', ' '), phrasesHtml(settings.link_usp_en || DEFAULT_SETTINGS.link_usp_en, '·', ' '), phrasesHtml(settings.link_usp_zh || DEFAULT_SETTINGS.link_usp_zh, '·', ' '), phrasesHtml(settings.link_usp_lo || DEFAULT_SETTINGS.link_usp_lo, '·', ' '))}</p></div>
+        <div class="marquee"><h1 class="marquee-text">${tt(phrasesHtml(isCafe ? settings.link_usp_cafe || DEFAULT_SETTINGS.link_usp_cafe : settings.link_usp || DEFAULT_SETTINGS.link_usp, '·', ' '), phrasesHtml(settings.link_usp_en || DEFAULT_SETTINGS.link_usp_en, '·', ' '), phrasesHtml(settings.link_usp_zh || DEFAULT_SETTINGS.link_usp_zh, '·', ' '), phrasesHtml(settings.link_usp_lo || DEFAULT_SETTINGS.link_usp_lo, '·', ' '))}</h1></div>
         <div class="lang-row" role="group" aria-label="Language / ภาษา / 语言 / ພາສາ"><button type="button" class="lang-cell" data-lang="th" lang="th" onclick="setLang('th')">ไทย</button><button type="button" class="lang-cell" data-lang="en" lang="en" onclick="setLang('en')">English</button><button type="button" class="lang-cell" data-lang="zh" lang="zh-Hans" onclick="setLang('zh')">中文</button><button type="button" class="lang-cell" data-lang="lo" lang="lo" onclick="setLang('lo')">ລາວ</button></div>
 
         <header class="masthead">
             <div class="brand">
                 <img src="${optImg(logoUrl, 120, 80)}" alt="${shopName}" class="logo-box" width="48" height="48">
-                <h1 class="shop-name"><span class="shop-title">${escapeHtml(mastTitle)}</span><span class="shop-sub">${escapeHtml(mastSub)}</span></h1>
+                <div class="shop-name"><span class="shop-title">${escapeHtml(mastTitle)}</span><span class="shop-sub">${escapeHtml(mastSub)}</span></div>
             </div>
             <!-- Live status: can I go now? -->
             <div class="status-cell" aria-live="polite">
@@ -1865,6 +1867,13 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 <span>Facebook<span class="row-sub">In the haus</span></span>
                 <span class="arrow">→</span>
             </a>
+            ${isCafe ? `<a href="/link" class="row-link" onclick="trackClick('click_link_page', '/link')">
+                <span>${tt('ร้านอาหารริมโขง นครพนม', 'Riverside restaurant, Nakhon Phanom', '那空拍侬湄公河畔餐厅', 'ຮ້ານອາຫານແຄມຂອງ ນະຄອນພະນົມ')}<span class="row-sub">${tt('ดูหน้าอาหารของร้าน', 'See our food page', '查看本店餐点', 'ເບິ່ງໜ້າອາຫານຂອງຮ້ານ')}</span></span>
+                <span class="arrow">→</span>
+            </a>` : `<a href="/cafe" class="row-link" onclick="trackClick('click_cafe_page', '/cafe')">
+                <span>${tt('คาเฟ่ริมโขง นครพนม', 'Mekong riverside café, Nakhon Phanom', '那空拍侬湄公河畔咖啡馆', 'ຄາເຟ່ແຄມຂອງ ນະຄອນພະນົມ')}<span class="row-sub">${tt('กาแฟ มัทฉะ และเครื่องดื่มแนะนำ', 'Coffee, matcha and drinks to try', '咖啡、抹茶和推荐饮品', 'ກາເຟ ມັດສະ ແລະ ເຄື່ອງດື່ມແນະນຳ')}</span></span>
+                <span class="arrow">→</span>
+            </a>`}
             <a href="/qa" class="row-link" onclick="trackClick('click_faq', '/qa')">
                 <span>${tt('คำถามที่พบบ่อย', 'FAQ')}<span class="row-sub">${tt('รวมคำถามที่ลูกค้าถามบ่อย', 'Questions guests often ask')}</span></span>
                 <span class="arrow">→</span>
