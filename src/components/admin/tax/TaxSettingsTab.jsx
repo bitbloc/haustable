@@ -27,6 +27,7 @@ import { validateThaiTaxId, formatTaxId, formatBranch } from '../../../utils/tha
 import { saveTaxCustomerProfile } from '../../../utils/taxCustomerDirectory';
 import { GEMINI_SUPPORTED_MODELS, saveGeminiApiKey } from '../../../utils/geminiOcrHelper';
 import { withoutSecretSettings } from '../../../utils/secretSettingKeys';
+import { saveLocalCopy } from '../../../utils/localCopy';
 import { toast } from 'sonner';
 
 export default function TaxSettingsTab({ 
@@ -92,7 +93,7 @@ export default function TaxSettingsTab({
 
             if (!error && data) {
                 setCustomers(data);
-                localStorage.setItem('onhaus_tax_customer_profiles', JSON.stringify(data));
+                saveLocalCopy('onhaus_tax_customer_profiles', data);
             } else {
                 const local = localStorage.getItem('onhaus_tax_customer_profiles');
                 if (local) setCustomers(JSON.parse(local));
@@ -175,7 +176,7 @@ export default function TaxSettingsTab({
         }
         const dataUrl = canvas.toDataURL('image/png');
         handleSettingChange('tax_signature_image', dataUrl);
-        localStorage.setItem('onhaus_tax_signature_image', dataUrl);
+        saveLocalCopy('onhaus_tax_signature_image', dataUrl);
         toast.success('นำลายเซ็นจากการวาดไปใช้งานแล้ว (อย่าลืมกดปุ่มบันทึกการตั้งค่า)');
     };
 
@@ -190,7 +191,7 @@ export default function TaxSettingsTab({
         reader.onload = (event) => {
             const dataUrl = event.target.result;
             handleSettingChange('tax_signature_image', dataUrl);
-            localStorage.setItem('onhaus_tax_signature_image', dataUrl);
+            saveLocalCopy('onhaus_tax_signature_image', dataUrl);
             toast.success('อัปโหลดรูปลายเซ็น/ตรายางเรียบร้อยแล้ว');
         };
         reader.readAsDataURL(file);
@@ -225,12 +226,12 @@ export default function TaxSettingsTab({
             }
 
             // 2. LocalStorage Sync
-            localStorage.setItem('onhaus_tax_settings', JSON.stringify(withoutSecretSettings(settings)));
+            saveLocalCopy('onhaus_tax_settings', withoutSecretSettings(settings));
             if (settings.tax_signature_image) {
-                localStorage.setItem('onhaus_tax_signature_image', settings.tax_signature_image);
+                saveLocalCopy('onhaus_tax_signature_image', settings.tax_signature_image);
             }
             if (settings.gemini_model) {
-                localStorage.setItem('onhaus_gemini_model', settings.gemini_model.trim());
+                saveLocalCopy('onhaus_gemini_model', settings.gemini_model.trim());
             }
 
             toast.success('บันทึกการตั้งค่าระบบภาษี ลายเซ็น และ Gemini AI เรียบร้อยแล้ว');
@@ -284,7 +285,7 @@ export default function TaxSettingsTab({
             const updatedList = [savedRecord, ...customers.filter(c => c.id !== savedRecord.id && c.id !== editingCustomer?.id)];
             if (mergedIntoExisting) toast.info('มีลูกค้ารายนี้อยู่แล้ว อัปเดตข้อมูลให้แทนการเพิ่มซ้ำ');
             setCustomers(updatedList);
-            localStorage.setItem('onhaus_tax_customer_profiles', JSON.stringify(updatedList));
+            saveLocalCopy('onhaus_tax_customer_profiles', updatedList);
 
             toast.success('บันทึกข้อมูลลูกค้าเรียบร้อยแล้ว');
             setShowCustomerModal(false);
@@ -305,7 +306,7 @@ export default function TaxSettingsTab({
         }
         const updated = customers.filter(c => c.id !== id);
         setCustomers(updated);
-        localStorage.setItem('onhaus_tax_customer_profiles', JSON.stringify(updated));
+        saveLocalCopy('onhaus_tax_customer_profiles', updated);
         toast.success(`ลบรายชื่อ ${name} แล้ว`);
     };
 

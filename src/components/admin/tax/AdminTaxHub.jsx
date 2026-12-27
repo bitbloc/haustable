@@ -24,6 +24,7 @@ import { formatTaxId, formatBranch, toBangkokDateKey, bangkokYearStartIso, isTax
 import { toast } from 'sonner';
 import { logStaffActivity } from '../../../utils/auditLogger';
 import { SECRET_SETTING_KEYS, withoutSecretSettings } from '../../../utils/secretSettingKeys';
+import { saveLocalCopy, readLocalCopy } from '../../../utils/localCopy';
 
 // Sub Tabs Components
 import SalesTaxReportTab from './SalesTaxReportTab';
@@ -98,29 +99,33 @@ export default function AdminTaxHub() {
 
     // Fetch Invoices
     const fetchInvoices = async () => {
+        let data = null;
         try {
-            const { data, error } = await supabase
+            ({ data } = await supabase
                 .from('tax_invoices')
                 .select('*')
-                .order('issued_at', { ascending: false });
+                .order('issued_at', { ascending: false }));
+        } catch { /* handled below like any failed load */ }
 
-            if (!error && data) {
-                setInvoices(data);
-                localStorage.setItem('onhaus_tax_invoices', JSON.stringify(data));
-            } else {
-                const local = localStorage.getItem('onhaus_tax_invoices');
-                if (local) setInvoices(JSON.parse(local));
-            }
-        } catch {
-            const local = localStorage.getItem('onhaus_tax_invoices');
-            if (local) setInvoices(JSON.parse(local));
+        if (data) {
+            setInvoices(data);
+            saveLocalCopy('onhaus_tax_invoices', data);
+            return;
         }
+        const copy = readLocalCopy('onhaus_tax_invoices');
+        if (copy) setInvoices(copy);
+        // Say so: an old list on screen looks the same as a receipt that was never issued
+        toast.error('โหลดรายการใบเสร็จไม่ได้ ใบล่าสุดอาจยังไม่แสดง ลองกดโหลดใหม่', { id: 'tax-invoices-load' });
     };
 
     // Initial Load & Realtime Sync
     useEffect(() => {
         let isMounted = true;
         let debounceTimer = null;
+
+        // Older versions kept two years of bills here. That alone filled an iPhone's storage, so
+        // nothing else on this site could be stored; free it on phones that still hold it.
+        try { localStorage.removeItem('onhaus_tax_bookings_cache'); } catch { /* storage unavailable */ }
         
         const loadInitialData = async (silent = false) => {
             if (!silent) setLoading(true);
@@ -137,7 +142,7 @@ export default function AdminTaxHub() {
                         if (!SECRET_SETTING_KEYS.has(item.key)) mapped[item.key] = item.value;
                     });
                     setCompanySettings(mapped);
-                    localStorage.setItem('onhaus_tax_settings', JSON.stringify(mapped));
+                    saveLocalCopy('onhaus_tax_settings', mapped);
                 }
             } catch {
                 if (isMounted) {
@@ -210,7 +215,6 @@ export default function AdminTaxHub() {
 
                 if (!bookingsErr && bookingsData && isMounted) {
                     setAllYearBookings(bookingsData);
-                    try { localStorage.setItem('onhaus_tax_bookings_cache', JSON.stringify(bookingsData)); } catch {}
                 } else if (bookingsErr && isMounted) {
                     console.warn('[AdminTaxHub] Primary query failed, using basic select fallback:', bookingsErr.message);
                     let fallbackData = [];
@@ -229,18 +233,11 @@ export default function AdminTaxHub() {
 
                     if (fallbackData && isMounted) {
                         setAllYearBookings(fallbackData);
-                        try { localStorage.setItem('onhaus_tax_bookings_cache', JSON.stringify(fallbackData)); } catch {}
                     }
                 }
             } catch (err) {
                 console.error('[AdminTaxHub] Error loading bookings:', err);
-                if (isMounted) {
-                    try {
-                        const local = localStorage.getItem('onhaus_tax_bookings_cache');
-                        if (local) setAllYearBookings(JSON.parse(local));
-                    } catch {}
-                    toast.error('โหลดบิลขายจากเซิร์ฟเวอร์ไม่ได้ กำลังแสดงข้อมูลที่บันทึกไว้ล่าสุด');
-                }
+                if (isMounted) toast.error('โหลดบิลขายไม่ครบ ตัวเลขภาษีอาจไม่ถูกต้อง ลองกดโหลดใหม่');
             }
 
             if (isMounted && !silent) setLoading(false);
@@ -366,7 +363,7 @@ export default function AdminTaxHub() {
                 i.id === cancellationTarget.id ? { ...i, ...updatedPayload } : i
             );
             setInvoices(updatedInvoices);
-            localStorage.setItem('onhaus_tax_invoices', JSON.stringify(updatedInvoices));
+            saveLocalCopy('onhaus_tax_invoices', updatedInvoices);
 
             toast.success(`ยกเลิกเอกสาร ${cancellationTarget.invoice_number} เรียบร้อยแล้ว`);
 

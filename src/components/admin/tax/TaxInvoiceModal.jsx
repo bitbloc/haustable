@@ -1,5 +1,5 @@
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · macrostructure: Workbench · theme: Atelier (Thai Modern OKLCH) */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
     X, 
     Check, 
@@ -29,6 +29,7 @@ import {
     calculateDocumentTotals 
 } from '../../../utils/thaiTaxHelper';
 import { getShortBookingId } from '../../../utils/printerHelper';
+import { saveLocalCopy, readLocalCopy } from '../../../utils/localCopy';
 import ReceiptPickerModal from './ReceiptPickerModal';
 import { toast } from 'sonner';
 
@@ -244,6 +245,8 @@ export default function TaxInvoiceModal({
     // An issued document is never edited in place: saving it cancels it and issues a new number
     const isReissue = Boolean(existingInvoice?.id && existingInvoice?.status !== 'cancelled' && !String(existingInvoice.id).startsWith('local_'));
     const [reissueReason, setReissueReason] = useState('');
+    const [reasonMissing, setReasonMissing] = useState(false);
+    const reasonInputRef = useRef(null);
     const [saving, setSaving] = useState(false);
 
     // Handler when user selects a receipt from picker
@@ -371,6 +374,12 @@ export default function TaxInvoiceModal({
             toast.error('กรุณากรอกที่อยู่จดทะเบียนผู้ซื้อ สำหรับใบกำกับภาษีเต็มรูป');
             return;
         }
+        // Not a failure, just a field left to fill: point at it instead of reporting an error
+        if (isReissue && !reissueReason.trim()) {
+            setReasonMissing(true);
+            reasonInputRef.current?.focus();
+            return;
+        }
 
         setSaving(true);
         try {
@@ -433,10 +442,6 @@ export default function TaxInvoiceModal({
                 if (other) {
                     throw new Error(`บิลนี้มีเอกสาร ${other.invoice_number} อยู่แล้ว ยกเลิกใบเดิมก่อนถ้าต้องการออกใหม่`);
                 }
-            }
-
-            if (isReissue && !reissueReason.trim()) {
-                throw new Error(`กรุณาระบุเหตุผลที่แก้ไข ใบเดิม ${existingInvoice.invoice_number} จะถูกยกเลิกและออกเลขใหม่แทน`);
             }
 
             // The database assigns the real running number on insert (tax_invoices_before_insert).
@@ -513,15 +518,15 @@ export default function TaxInvoiceModal({
             }
             invoiceNumber = savedRecord.invoice_number;
 
-            // 2. LocalStorage Persistence Sync
-            const localInvoices = JSON.parse(localStorage.getItem('onhaus_tax_invoices') || '[]');
+            // 2. The document is issued from here on: nothing below may stop it from being shown
+            const localInvoices = readLocalCopy('onhaus_tax_invoices', []);
             const existingIdx = localInvoices.findIndex(inv => inv.invoice_number === invoiceNumber);
             if (existingIdx >= 0) {
                 localInvoices[existingIdx] = savedRecord;
             } else {
                 localInvoices.unshift(savedRecord);
             }
-            localStorage.setItem('onhaus_tax_invoices', JSON.stringify(localInvoices));
+            saveLocalCopy('onhaus_tax_invoices', localInvoices);
 
             // 3. Save customer profile to Directory if opted
             if (saveCustomerToDirectory && customerName.trim()) {
@@ -547,10 +552,10 @@ export default function TaxInvoiceModal({
                 }
 
                 const key = taxCustomerKey(savedProfile);
-                const localProfiles = JSON.parse(localStorage.getItem('onhaus_tax_customer_profiles') || '[]')
+                const localProfiles = readLocalCopy('onhaus_tax_customer_profiles', [])
                     .filter(p => taxCustomerKey(p) !== key);
                 localProfiles.unshift(savedProfile);
-                localStorage.setItem('onhaus_tax_customer_profiles', JSON.stringify(localProfiles));
+                saveLocalCopy('onhaus_tax_customer_profiles', localProfiles);
             }
 
             toast.success(`ออกเอกสาร ${invoiceNumber} เรียบร้อยแล้ว!`);
@@ -1183,17 +1188,26 @@ export default function TaxInvoiceModal({
 
                 {/* Correcting an issued document = cancel it and issue a new number, with a reason */}
                 {isReissue && (
-                    <div className="px-4 pt-3 bg-white border-t border-[#D1D1CD] shrink-0">
-                        <label className="block text-xs font-bold text-[var(--color-ink)] mb-1">
+                    <div className="px-4 py-3 bg-white border-t border-[#D1D1CD] shrink-0">
+                        <label htmlFor="reissue-reason" className="block text-xs font-bold text-[var(--color-ink)] mb-1">
                             เหตุผลที่แก้ไข (ใบเดิม {existingInvoice.invoice_number} จะถูกยกเลิก และออกเลขใหม่แทน)
                         </label>
                         <input
+                            id="reissue-reason"
+                            ref={reasonInputRef}
                             type="text"
                             value={reissueReason}
-                            onChange={(e) => setReissueReason(e.target.value)}
+                            onChange={(e) => { setReissueReason(e.target.value); setReasonMissing(false); }}
                             placeholder="เช่น แก้ชื่อบริษัทผู้ซื้อ / แก้ที่อยู่"
-                            className="w-full border border-[var(--color-rule)] bg-[var(--color-paper)] px-3 py-2 text-sm text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-ink)]"
+                            aria-invalid={reasonMissing}
+                            aria-describedby={reasonMissing ? 'reissue-reason-error' : undefined}
+                            className={`w-full border bg-[var(--color-paper)] px-3 py-2 text-base text-[var(--color-ink)] focus:outline-none ${reasonMissing ? 'border-[var(--error-red)]' : 'border-[var(--color-rule)] focus:border-[var(--color-ink)]'}`}
                         />
+                        {reasonMissing && (
+                            <p id="reissue-reason-error" role="alert" className="mt-1 text-sm leading-normal text-[var(--error-red)]">
+                                พิมพ์เหตุผลสั้น ๆ ในช่องนี้ก่อน แล้วกดบันทึกอีกครั้ง
+                            </p>
+                        )}
                     </div>
                 )}
 

@@ -21,6 +21,7 @@ import {
     toBangkokDateKey
 } from '../../../utils/thaiTaxHelper';
 import { generateTaxDocumentPdf, downloadTaxPdf } from '../../../utils/taxPdfHelper';
+import { saveLocalCopy } from '../../../utils/localCopy';
 import { toast } from 'sonner';
 
 export default function WithholdingTaxTab({ 
@@ -92,7 +93,7 @@ export default function WithholdingTaxTab({
 
             if (!error && data) {
                 setRecords(data);
-                localStorage.setItem('onhaus_wht_records', JSON.stringify(data));
+                saveLocalCopy('onhaus_wht_records', data);
             }
         } catch (e) {
             console.warn('WHT fetch fallback to local:', e);
@@ -207,7 +208,7 @@ export default function WithholdingTaxTab({
             // LocalStorage sync
             const updated = [saved, ...records];
             setRecords(updated);
-            localStorage.setItem('onhaus_wht_records', JSON.stringify(updated));
+            saveLocalCopy('onhaus_wht_records', updated);
 
             toast.success(`บันทึกภาษีหัก ณ ที่จ่าย ${saved.doc_number || docNumber} เรียบร้อยแล้ว`);
             setShowCreateModal(false);
@@ -243,7 +244,7 @@ export default function WithholdingTaxTab({
         }
         const updated = records.map(r => (r.id === id ? { ...r, ...patch } : r));
         setRecords(updated);
-        localStorage.setItem('onhaus_wht_records', JSON.stringify(updated));
+        saveLocalCopy('onhaus_wht_records', updated);
         toast.success(`ยกเลิกเอกสาร ${docNo} แล้ว`);
     };
 
