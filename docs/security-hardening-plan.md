@@ -209,6 +209,15 @@ Once those exist: remove `anon` from `bookings`, `order_items`, `pos_shifts`, `t
 staff; restrict `promotion_codes` SELECT; replace the `auth.role() = 'authenticated'` policies
 (audit finding 5) with `is_backoffice_staff()`; throttle PIN attempts per device.
 
+**Update 2026-12-27.** API logs show every POS terminal and staff browser is signed in to Supabase, so
+the POS needed no device session. The customer pages moved to functions that return only the bill itself
+(`20261227120000_customer_bill_functions.sql`, additive). `20261227130000_close_public_booking_access.sql`
+then removes the public access. Order of release: functions, `send-booking-ticket`, site, and the closing
+file last, while the shop is closed with the owner present. Rollback:
+`supabase/security_hardening/08_close_public_booking_access_ROLLBACK.sql`. Proof:
+`supabase/tests/close_public_booking_access.pglite.mjs`. Still open: arcade scores, checking prices of
+online orders on the server, and point functions that any signed-in customer can call.
+
 ## 6. What could interrupt the POS, and when
 
 | Step | Risk to `/pos` | Mitigation |

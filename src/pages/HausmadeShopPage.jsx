@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useNavigate } from 'react-router-dom'
-import { supabase } from '../lib/supabaseClient'
 import { useHausmadeShop, isPreOrderItem, getPreOrderEta, getProductImages } from '../hooks/useHausmadeShop'
 import { useServiceGuard } from '../hooks/useServiceGuard'
 import HausmadeProductModal from '../components/hausmade/HausmadeProductModal'
@@ -65,41 +64,19 @@ export default function HausmadeShopPage() {
 
     // Quick Order Tracking State
     const [quickTrackQuery, setQuickTrackQuery] = useState('')
-    const [quickTrackLoading, setQuickTrackLoading] = useState(false)
     const [quickTrackError, setQuickTrackError] = useState('')
 
-    const handleQuickTrack = async (e) => {
+    // Opens the tracking page, which checks the code. Orders are not looked up by phone number:
+    // anyone who knows a number would see that person's name and address.
+    const handleQuickTrack = (e) => {
         e.preventDefault()
-        const clean = quickTrackQuery.trim()
-        if (!clean) return
-
-        setQuickTrackLoading(true)
-        setQuickTrackError('')
-
-        try {
-            // Search for matching booking by tracking_token or pickup_contact_phone
-            const { data: match, error } = await supabase
-                .from('bookings')
-                .select('tracking_token, id')
-                .or(`tracking_token.ilike.%${clean}%,pickup_contact_phone.ilike.%${clean}%`)
-                .order('created_at', { ascending: false })
-                .limit(1)
-                .maybeSingle()
-
-            if (match && (match.tracking_token || match.id)) {
-                navigate(`/tracking/${match.tracking_token || match.id}`)
-            } else if (clean.length >= 4) {
-                // If it looks like a direct token, attempt direct route
-                navigate(`/tracking/${clean}`)
-            } else {
-                setQuickTrackError('ไม่พบข้อมูลคำสั่งซื้อ กรุณาตรวจสอบรหัส Token หรือเบอร์โทรศัพท์อีกครั้ง')
-            }
-        } catch (err) {
-            console.warn('Quick track lookup error:', err)
-            setQuickTrackError('เกิดข้อผิดพลาดในการตรวจสอบ กรุณาลองใหม่อีกครั้ง')
-        } finally {
-            setQuickTrackLoading(false)
+        const code = quickTrackQuery.trim().split(/[?#]/)[0].split('/').filter(Boolean).pop() || ''
+        if (!/^[a-z0-9_-]{8,64}$/i.test(code) || /^\d+$/.test(code)) {
+            setQuickTrackError('กรุณาวางลิงก์หรือรหัสติดตามที่ได้รับหลังสั่งซื้อ')
+            return
         }
+        setQuickTrackError('')
+        navigate(`/tracking/${code.toLowerCase()}`)
     }
 
     // Featured Hero Items (items marked is_featured or first 4 items with images)
@@ -769,7 +746,7 @@ export default function HausmadeShopPage() {
                                 track your order.
                             </h3>
                             <p className="font-sans text-xs sm:text-[13px] text-[var(--color-ink)]/80 leading-relaxed mt-1">
-                                กรอกรหัสติดตามคำสั่งซื้อ (เช่น <strong className="font-mono">HM-XXXX</strong>) หรือเบอร์โทรศัพท์ที่ใช้สั่งซื้อ เพื่อตรวจสอบขั้นตอนการผลิตและเลขพัสดุขนส่งแบบเรียลไทม์
+                                วางลิงก์หรือรหัสติดตามที่ได้รับหลังสั่งซื้อ เพื่อตรวจสอบขั้นตอนการผลิตและเลขพัสดุ
                             </p>
 
                             <form onSubmit={handleQuickTrack} className="flex flex-col gap-2 pt-2">
@@ -777,21 +754,16 @@ export default function HausmadeShopPage() {
                                     <input
                                         type="text"
                                         required
-                                        placeholder="รหัสออเดอร์ เช่น HM-XXXX หรือ เบอร์โทร..."
+                                        placeholder="วางลิงก์หรือรหัสติดตาม..."
                                         value={quickTrackQuery}
                                         onChange={(e) => setQuickTrackQuery(e.target.value)}
-                                        className="flex-1 px-3.5 py-2.5 bg-[var(--color-paper)] border border-[var(--color-ink)]/30 font-mono text-xs text-[var(--color-ink)] placeholder:text-[var(--color-neutral)] focus:outline-none focus:border-[var(--color-ink)] focus-visible:ring-2 focus-visible:ring-[var(--color-ink)] uppercase"
+                                        className="flex-1 min-w-0 px-3.5 py-2.5 bg-[var(--color-paper)] border border-[var(--color-ink)]/30 font-mono text-xs text-[var(--color-ink)] placeholder:text-[var(--color-neutral)] focus:outline-none focus:border-[var(--color-ink)] focus-visible:ring-2 focus-visible:ring-[var(--color-ink)] uppercase"
                                     />
                                     <button
                                         type="submit"
-                                        disabled={quickTrackLoading}
                                         className="px-5 py-2.5 bg-[var(--color-ink)] hover:bg-[var(--color-ink)] text-[var(--color-paper)] font-mono text-xs font-bold uppercase transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ink)] flex items-center justify-center gap-1.5 shadow-xs"
                                     >
-                                        {quickTrackLoading ? (
-                                            <span>[ ⏳ ตรวจสอบ... ]</span>
-                                        ) : (
-                                            <span>[ 🔍 ค้นหา ➔ ]</span>
-                                        )}
+                                        <span>[ 🔍 ค้นหา ➔ ]</span>
                                     </button>
                                 </div>
                                 {quickTrackError && (

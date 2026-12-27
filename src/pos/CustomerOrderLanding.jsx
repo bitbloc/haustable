@@ -20,8 +20,9 @@ import { getShortBookingId } from '../utils/printerHelper';
 import { sendPOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeNotifier';
 import { recordTableStaffCall } from '../utils/tableStaffCalls';
 import { isValidUuid, safeUuid } from '../utils/urlHelper';
-import { MEMBER_CARD_SELECT, saveMemberCard } from '../utils/memberCardFields';
-import { cleanPhone, findMemberByPhone, isPhoneComplete, linkMemberToBill, registerMember, rememberMember } from '../utils/memberJoin';
+import { readPhoneMemberId, saveMemberCard } from '../utils/memberCardFields';
+import { cleanPhone, findMemberByPhone, isPhoneComplete, loadMember, registerMember, rememberMember } from '../utils/memberJoin';
+import { callFromBill, fetchFollowedBill, fetchTableBill, joinBill, markBillUnverified, pollWhileVisible, setBillPax } from '../utils/customerBill';
 import { resolveTableIdentifier } from '../utils/tableResolver';
 import { billClosedAt, isPaidBillVisible, savePaidBill } from './billPageState';
 import { detectDeviceLanguage } from '../utils/languageHelper';
@@ -172,10 +173,6 @@ const buildSearchMatcher = (query) => {
         return -1;
     };
 };
-
-// An unseated advance table reservation (dine_in, pending/confirmed) is not a live table session:
-// QR orders must never merge into it. Mirrors submit_customer_qr_order in the DB.
-const QR_SESSION_EXCLUDE_ADVANCE_RESERVATIONS = 'status.in.(seated,ready),booking_type.is.null,booking_type.neq.dine_in';
 
 // Session freshness validator (Discards sessions older than 16 hours from previous days)
 function isBookingActiveAndFresh(booking) {
@@ -444,13 +441,9 @@ export default function CustomerOrderLanding() {
     const fetchFreshProfile = async (userId) => {
         if (!userId) return null;
         try {
-            const { data, error } = await supabase
-                .from('profiles')
-                .select(MEMBER_CARD_SELECT)
-                .eq('id', userId)
-                .maybeSingle();
+            const data = await loadMember(userId);
 
-            if (!error && data) {
+            if (data) {
                 setMemberProfile(data);
                 currentMemberIdRef.current = data.id;
                 saveMemberCard(data);
@@ -531,14 +524,8 @@ export default function CustomerOrderLanding() {
     };
 
     // Staff can close the bill while this phone is asleep or the page is gone, so no live update arrives
-    const openOwnPaidBill = useCallback(async (column, value) => {
-        const { data: bill } = await supabase
-            .from('bookings')
-            .select('id, table_id, status, booking_time, updated_at')
-            .eq(column, value)
-            .eq('status', 'completed')
-            .limit(1)
-            .maybeSingle();
+    const openOwnPaidBill = useCallback(async (which) => {
+        const bill = await fetchFollowedBill(which);
         if (!isPaidBillVisible(bill, billClosedAt(bill))) return false;
         savePaidBill(bill);
         return openBillPageRef.current();
@@ -549,17 +536,10 @@ export default function CustomerOrderLanding() {
         const targetId = resolvedId || table?.id || (tableId && /^\d+$/.test(tableId) ? parseInt(tableId) : null);
         if (!targetId) return;
         try {
-            const { data: bookingData, error } = await supabase
-                .from('bookings')
-                .select('*, order_items(*, menu_items(*))')
-                .eq('table_id', targetId)
-                .in('status', ['pending', 'confirmed', 'seated', 'ready'])
-                .or(QR_SESSION_EXCLUDE_ADVANCE_RESERVATIONS)
-                .order('booking_time', { ascending: false })
-                .limit(1)
-                .maybeSingle();
-
-            if (error) throw error; // a phone waking up without signal has not lost its bill
+            // Throws without signal: a phone waking up has not lost its bill
+            const bookingData = await fetchTableBill(targetId, { memberId: readPhoneMemberId() });
+            // Asked every few seconds: nothing new must not reset the guest count being picked
+            if (bookingData && JSON.stringify(bookingData) === JSON.stringify(activeBookingRef.current)) return;
 
             if (bookingData && isBookingActiveAndFresh(bookingData)) {
                 setActiveBooking(bookingData);
@@ -576,7 +556,15 @@ export default function CustomerOrderLanding() {
                 }
             } else {
                 // Table session is free or was closed/completed in POS -> Clean stale tokens
-                if (activeBookingRef.current?.id) await openOwnPaidBill('id', activeBookingRef.current.id);
+                const followedId = activeBookingRef.current?.id;
+                if (followedId) {
+                    const followed = await fetchFollowedBill({ id: followedId });
+                    if (followed?.status === 'void') toast.info(tt('toastBillVoided'));
+                    if (isPaidBillVisible(followed, billClosedAt(followed))) {
+                        savePaidBill(followed);
+                        openBillPageRef.current();
+                    }
+                }
                 setActiveBooking(null);
                 if (tableId) localStorage.removeItem(`table_${tableId}_token`);
                 if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
@@ -604,41 +592,10 @@ export default function CustomerOrderLanding() {
         };
         document.addEventListener('visibilitychange', handleWake);
 
+        // Guests cannot listen to bookings, so the bill is asked for again while the page is open
+        const stopPolling = pollWhileVisible(() => refreshActiveBooking(table.id));
+
         const tableChannel = supabase.channel(`realtime_landing_table_${table.id}`)
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'bookings',
-                filter: `table_id=eq.${table.id}`
-            }, (payload) => {
-                const b = payload?.new;
-                if (b && ['void', 'cancelled', 'completed', 'no_show'].includes(b.status)) {
-                    const ownBillPaid = b.status === 'completed' && activeBookingRef.current?.id === b.id;
-                    setActiveBooking(null);
-                    if (tableId) localStorage.removeItem(`table_${tableId}_token`);
-                    if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
-                    if (b.status === 'void') {
-                        toast.info(tt('toastBillVoided'));
-                    }
-                    if (ownBillPaid) {
-                        savePaidBill(b);
-                        openBillPageRef.current();
-                    }
-                } else {
-                    debouncedRefreshBooking();
-                }
-            })
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'order_items'
-            }, (payload) => {
-                const bId = payload.new?.booking_id || payload.old?.booking_id;
-                // Only refresh if this specific table already has an active session and the item matches its booking ID
-                if (activeBookingRef.current?.id && bId && String(bId) === String(activeBookingRef.current.id)) {
-                    debouncedRefreshBooking();
-                }
-            })
             .on('postgres_changes', {
                 event: 'UPDATE',
                 schema: 'public',
@@ -702,6 +659,7 @@ export default function CustomerOrderLanding() {
 
         return () => {
             if (bookingDebounceTimer) clearTimeout(bookingDebounceTimer);
+            stopPolling();
             if (menuDebounceTimer) clearTimeout(menuDebounceTimer);
             if (settingsDebounceTimer) clearTimeout(settingsDebounceTimer);
             document.removeEventListener('visibilitychange', handleWake);
@@ -772,17 +730,9 @@ export default function CustomerOrderLanding() {
             }
 
             // 3. Fetch Active Table Session
-            const { data: bookingData } = await supabase
-                .from('bookings')
-                .select('*, order_items(*, menu_items(*))')
-                .eq('table_id', tableData.id)
-                .in('status', ['pending', 'confirmed', 'seated', 'ready'])
-                .or(QR_SESSION_EXCLUDE_ADVANCE_RESERVATIONS)
-                .order('booking_time', { ascending: false })
-                .limit(1)
-                .maybeSingle();
+            const bookingData = await fetchTableBill(tableData.id, { memberId: readPhoneMemberId() });
 
-            // Resolve effective member profile (Auth session > LocalStorage profile > Table booking user_id)
+            // Resolve effective member profile (Auth session > LocalStorage profile)
             const { data: { session } } = await supabase.auth.getSession();
             let effectiveUserId = null;
 
@@ -790,8 +740,6 @@ export default function CustomerOrderLanding() {
                 effectiveUserId = session.user.id;
             } else if (loadedMember?.id) {
                 effectiveUserId = loadedMember.id;
-            } else if (bookingData?.user_id) {
-                effectiveUserId = bookingData.user_id;
             }
 
             if (effectiveUserId) {
@@ -799,13 +747,9 @@ export default function CustomerOrderLanding() {
                 // Only claim a bill that has no member yet. Anyone at the table (a friend, or a phone
                 // still holding last visit's profile) opening the QR must not take over someone
                 // else's bill, its points or its receipt name. Same rule as submitting an order.
-                if (freshProf && bookingData && !bookingData.user_id) {
-                    const { error: linkErr } = await supabase
-                        .from('bookings')
-                        .update({ user_id: effectiveUserId })
-                        .eq('id', bookingData.id)
-                        .is('user_id', null); // re-checked in the database, in case two phones race
-                    if (!linkErr) bookingData.user_id = effectiveUserId;
+                if (freshProf && bookingData && !bookingData.has_member && await joinBill(bookingData.id, effectiveUserId)) {
+                    bookingData.has_member = true;
+                    bookingData.user_id = effectiveUserId;
                 }
             }
 
@@ -825,7 +769,7 @@ export default function CustomerOrderLanding() {
             } else {
                 // This phone's bill was closed since its last visit here -> thank the guest first
                 const savedToken = localStorage.getItem(`table_${tableId}_token`) || localStorage.getItem(`table_${tableData.id}_token`);
-                if (isValidUuid(savedToken) && await openOwnPaidBill('tracking_token', savedToken)) return;
+                if (isValidUuid(savedToken) && await openOwnPaidBill({ token: savedToken })) return;
 
                 // Table is free or booking is stale -> Clear stale tracking token
                 setActiveBooking(null);
@@ -869,9 +813,9 @@ export default function CustomerOrderLanding() {
             if (data) {
                 setMemberProfile(data);
                 rememberMember(data);
-                if (activeBooking && !activeBooking.user_id) {
-                    const linked = await linkMemberToBill(activeBooking.id, data.id);
-                    if (linked) setActiveBooking(prev => prev ? { ...prev, user_id: data.id } : null);
+                if (activeBooking && !activeBooking.has_member) {
+                    const linked = await joinBill(activeBooking.id, data.id);
+                    if (linked) setActiveBooking(prev => prev ? { ...prev, has_member: true, user_id: data.id } : null);
                 }
                 toast.success(tt('toastMemberWelcome', { name: data.display_name || tt('toastMemberFallback') }));
                 setShowMemberModal(false);
@@ -909,9 +853,9 @@ export default function CustomerOrderLanding() {
 
             setMemberProfile(savedProfile);
             rememberMember(savedProfile);
-            if (activeBooking && !activeBooking.user_id) {
-                const linked = await linkMemberToBill(activeBooking.id, savedProfile.id);
-                if (linked) setActiveBooking(prev => prev ? { ...prev, user_id: savedProfile.id } : null);
+            if (activeBooking && !activeBooking.has_member) {
+                const linked = await joinBill(activeBooking.id, savedProfile.id);
+                if (linked) setActiveBooking(prev => prev ? { ...prev, has_member: true, user_id: savedProfile.id } : null);
             }
             toast.success(tt('toastMemberRegistered', { name: savedProfile.display_name }));
             setShowMemberModal(false);
@@ -1040,24 +984,6 @@ export default function CustomerOrderLanding() {
 
         setCallingStaff(true);
         try {
-            // Guard against calling staff on a voided or cancelled table/session
-            const { data: latestBooking } = await supabase
-                .from('bookings')
-                .select('id, status, staff_remark, created_at, booking_time')
-                .eq('table_id', effectiveNumericTableId)
-                .order('created_at', { ascending: false })
-                .limit(1)
-                .maybeSingle();
-
-            if (latestBooking && ['void', 'cancelled'].includes(latestBooking.status)) {
-                setActiveBooking(null);
-                if (tableId) localStorage.removeItem(`table_${tableId}_token`);
-                if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
-                toast.error(tt('toastBillVoidedRescan'));
-                setCallingStaff(false);
-                return;
-            }
-
             let currentBooking = activeBooking;
             
             // If table already has an active session, update its staff_remark
@@ -1071,29 +997,19 @@ export default function CustomerOrderLanding() {
                     return;
                 }
 
-                const currentRemark = currentBooking.staff_remark || '';
-                const baseRemark = currentRemark.replace(/\[CALL_STAFF\]/g, '').trim();
-                const newRemark = `[CALL_STAFF] ${baseRemark}`.trim();
-
-                // If [CALL_STAFF] was already present, briefly clear it first so postgres_changes UPDATE diff always fires on repeat calls
-                if (currentRemark.includes('[CALL_STAFF]')) {
-                    await supabase
-                        .from('bookings')
-                        .update({ staff_remark: baseRemark })
-                        .eq('id', currentBooking.id);
+                if (!(await callFromBill(currentBooking.id, 'staff'))) {
+                    // Staff closed the bill a moment ago: the table still gets its call, without a bill
+                    const closed = await fetchFollowedBill({ id: currentBooking.id });
+                    if (['void', 'cancelled'].includes(closed?.status)) {
+                        setActiveBooking(null);
+                        if (tableId) localStorage.removeItem(`table_${tableId}_token`);
+                        if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
+                        toast.error(tt('toastBillVoidedRescan'));
+                        return;
+                    }
+                    currentBooking = null;
+                    refreshActiveBooking();
                 }
-
-                const { error } = await supabase
-                    .from('bookings')
-                    .update({ staff_remark: newRemark })
-                    .eq('id', currentBooking.id);
-
-                if (error) throw error;
-
-                setActiveBooking({
-                    ...currentBooking,
-                    staff_remark: newRemark
-                });
             }
 
             // A table without a bill has no booking to tag, so the broadcast below used to be the
@@ -1139,42 +1055,13 @@ export default function CustomerOrderLanding() {
             return;
         }
 
-        const { data: latestBooking } = await supabase
-            .from('bookings')
-            .select('id, status')
-            .eq('table_id', effectiveNumericTableId)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-        if (latestBooking && ['void', 'cancelled'].includes(latestBooking.status)) {
-            setActiveBooking(null);
-            if (tableId) localStorage.removeItem(`table_${tableId}_token`);
-            if (table?.id) localStorage.removeItem(`table_${table.id}_token`);
-            toast.error(tt('toastBillVoided'));
-            return;
-        }
-
         if (!activeBooking) return;
         setRequestingBill(true);
         try {
-            const currentRemark = activeBooking.staff_remark || '';
-            const baseRemark = currentRemark.replace(/\[CALL_BILL\]/g, '').trim();
-            const newRemark = `[CALL_BILL] ${baseRemark}`.trim();
-
-            if (currentRemark.includes('[CALL_BILL]')) {
-                await supabase
-                    .from('bookings')
-                    .update({ staff_remark: baseRemark })
-                    .eq('id', activeBooking.id);
+            if (!(await callFromBill(activeBooking.id, 'bill'))) {
+                refreshActiveBooking(); // closed by staff a moment ago: says so, or opens the paid bill
+                return;
             }
-
-            const { error } = await supabase
-                .from('bookings')
-                .update({ staff_remark: newRemark })
-                .eq('id', activeBooking.id);
-
-            if (error) throw error;
 
             // Instant Realtime Broadcast to POS (< 50ms) with timeout protection
             await Promise.race([
@@ -1470,161 +1357,30 @@ export default function CustomerOrderLanding() {
                 };
             });
 
-            let finalBookingId = null;
-            let finalTrackingToken = null;
-            let finalTotalAmount = cartSubtotal;
-            let rpcSucceeded = false;
+            // One database function opens or finds the bill, adds the items and totals it, all or nothing
+            const rawExistingToken = activeBooking?.tracking_token || localStorage.getItem(`table_${tableId}_token`) || localStorage.getItem(`table_${effectiveNumericTableId}_token`);
+            const { data: order, error: orderError } = await supabase.rpc('submit_customer_qr_order', {
+                p_table_id: effectiveNumericTableId,
+                p_items: itemsToInsert,
+                p_user_id: safeUuid(memberProfile?.id),
+                p_pax: paxCount || table?.capacity || 2,
+                p_customer_note: tableRemarkInput.trim(),
+                p_tracking_token: safeUuid(rawExistingToken) || null
+            });
+            if (orderError) throw orderError;
+            if (!order?.success) throw new Error('Order was not accepted');
+            const finalBookingId = order.booking_id;
+            const finalTrackingToken = order.tracking_token;
+            const finalTotalAmount = order.total_amount;
 
-            // 1. Primary Ultra-Fast Path: Atomic PostgreSQL RPC
-            try {
-                const rawExistingToken = activeBooking?.tracking_token || localStorage.getItem(`table_${tableId}_token`) || localStorage.getItem(`table_${effectiveNumericTableId}_token`);
-                const existingToken = safeUuid(rawExistingToken);
-                const { data: rpcResult, error: rpcError } = await supabase.rpc('submit_customer_qr_order', {
-                    p_table_id: effectiveNumericTableId,
-                    p_items: itemsToInsert,
-                    p_user_id: safeUuid(memberProfile?.id),
-                    p_pax: paxCount || table?.capacity || 2,
-                    p_customer_note: tableRemarkInput.trim(),
-                    p_tracking_token: existingToken || null
-                });
-
-                if (!rpcError && rpcResult?.success) {
-                    finalBookingId = rpcResult.booking_id;
-                    finalTrackingToken = rpcResult.tracking_token;
-                    finalTotalAmount = rpcResult.total_amount;
-                    rpcSucceeded = true;
-
-                    // If GPS is unverified, explicitly enforce pending status and audit remark
-                    if (!isGeofenceVerified && finalBookingId) {
-                        const unverifiedRemark = tableRemarkInput.trim() 
-                            ? `[QR:AUTO-SUBMIT] [GPS_UNVERIFIED] [WAITING_APPROVAL] [NOTE: ${tableRemarkInput.trim()}]`
-                            : `[QR:AUTO-SUBMIT] [GPS_UNVERIFIED] [WAITING_APPROVAL]`;
-                        await supabase.from('bookings').update({
-                            status: 'pending',
-                            staff_remark: unverifiedRemark
-                        }).eq('id', finalBookingId);
-                    }
-                } else if (rpcError && rpcError.code !== 'PGRST202') {
-                    console.warn('[Checkout] RPC execution warning:', rpcError);
-                }
-            } catch (rpcEx) {
-                console.warn('[Checkout] RPC not available, falling back to direct batch operations:', rpcEx);
+            // Without a confirmed location the order waits for staff to approve it. The order itself is
+            // already in, so a failure here must not make the guest send it twice.
+            if (!isGeofenceVerified && finalTrackingToken) {
+                await markBillUnverified(finalTrackingToken, tableRemarkInput.trim())
+                    .catch(err => console.warn('[Checkout] Not marked for approval:', err?.message));
             }
 
-            // 2. Resilient Fallback: Optimized Direct Queries
-            if (!rpcSucceeded) {
-                const { data: latestTableSession } = await supabase
-                    .from('bookings')
-                    .select('*')
-                    .eq('table_id', effectiveNumericTableId)
-                    .in('status', ['pending', 'confirmed', 'seated', 'ready'])
-                    .or(QR_SESSION_EXCLUDE_ADVANCE_RESERVATIONS)
-                    .order('booking_time', { ascending: false })
-                    .limit(1)
-                    .maybeSingle();
-
-                let currentBooking = (latestTableSession && isBookingActiveAndFresh(latestTableSession)) 
-                    ? latestTableSession 
-                    : (activeBooking && isBookingActiveAndFresh(activeBooking) ? activeBooking : null);
-
-                let remarkStr = 'QR Walk-in Guest';
-                if (tableRemarkInput.trim()) {
-                    remarkStr += ` [NOTE: ${tableRemarkInput.trim()}]`;
-                }
-
-                const targetStatus = isGeofenceVerified ? 'seated' : 'pending';
-
-                if (!currentBooking) {
-                    const trackingToken = crypto.randomUUID();
-                    const newBookingPayload = {
-                        table_id: effectiveNumericTableId,
-                        status: targetStatus,
-                        booking_type: 'walk_in',
-                        booking_time: new Date().toISOString(),
-                        pax: paxCount || table?.capacity || 2,
-                        staff_remark: !isGeofenceVerified ? `[QR:AUTO-SUBMIT] [GPS_UNVERIFIED] [WAITING_APPROVAL] ${remarkStr}` : remarkStr,
-                        tracking_token: trackingToken,
-                        total_amount: 0,
-                        user_id: memberProfile?.id || null
-                    };
-
-                    const { data: newBooking, error: createError } = await supabase
-                        .from('bookings')
-                        .insert(newBookingPayload)
-                        .select()
-                        .single();
-
-                    if (createError) throw createError;
-                    currentBooking = newBooking;
-                }
-
-                let updatedRemark = currentBooking.staff_remark || 'QR Walk-in Guest';
-                if (!isGeofenceVerified) {
-                    if (!updatedRemark.includes('GPS_UNVERIFIED')) {
-                        updatedRemark = `[QR:AUTO-SUBMIT] [GPS_UNVERIFIED] [WAITING_APPROVAL] ${updatedRemark}`;
-                    }
-                } else if (!updatedRemark.toLowerCase().includes('qr')) {
-                    updatedRemark = `[QR] ${updatedRemark}`;
-                }
-                if (tableRemarkInput.trim() && !updatedRemark.includes(tableRemarkInput.trim())) {
-                    updatedRemark += ` [NOTE: ${tableRemarkInput.trim()}]`;
-                }
-
-                const initialTotal = Number(currentBooking.total_amount || currentBooking.total_price || 0);
-                const estimatedTotal = initialTotal + cartSubtotal;
-
-                const updateData = {
-                    status: targetStatus,
-                    total_amount: estimatedTotal,
-                    staff_remark: updatedRemark
-                };
-                if (memberProfile?.id && !currentBooking.user_id) {
-                    updateData.user_id = memberProfile.id;
-                }
-
-                // 1. Update booking FIRST with [QR] remark so POS Postgres Realtime identifies it as QR order immediately
-                const { error: bookingUpdateError } = await supabase
-                    .from('bookings')
-                    .update(updateData)
-                    .eq('id', currentBooking.id);
-
-                if (bookingUpdateError) throw bookingUpdateError;
-
-                // 2. Insert order items (now guaranteed to match QR booking in DB)
-                const dbItemsToInsert = itemsToInsert.map(item => ({
-                    ...item,
-                    booking_id: currentBooking.id
-                }));
-
-                const { error: itemsError } = await supabase
-                    .from('order_items')
-                    .insert(dbItemsToInsert);
-
-                if (itemsError) throw itemsError;
-
-                // 3. Re-calculate exact total from order_items
-                const { data: allBookingItems } = await supabase
-                    .from('order_items')
-                    .select('price_at_time, quantity')
-                    .eq('booking_id', currentBooking.id);
-
-                const recalculatedTotal = (allBookingItems && allBookingItems.length > 0)
-                    ? allBookingItems.reduce((sum, i) => sum + ((Number(i.price_at_time) || 0) * (Number(i.quantity) || 1)), 0)
-                    : estimatedTotal;
-
-                if (recalculatedTotal !== estimatedTotal) {
-                    await supabase
-                        .from('bookings')
-                        .update({ total_amount: recalculatedTotal })
-                        .eq('id', currentBooking.id);
-                }
-
-                finalBookingId = currentBooking.id;
-                finalTrackingToken = currentBooking.tracking_token;
-                finalTotalAmount = recalculatedTotal;
-            }
-
-            // 3. Instant Realtime WebSocket Broadcast to POS with timeout protection before navigation
+            // Instant Realtime WebSocket Broadcast to POS with timeout protection before navigation
             const displayTableName = table?.table_name || `โต๊ะ #${effectiveNumericTableId}`;
             try {
                 await Promise.race([
@@ -2877,8 +2633,12 @@ export default function CustomerOrderLanding() {
                                         return;
                                     }
                                     if (activeBooking?.id) {
-                                        await supabase.from('bookings').update({ pax: paxCount }).eq('id', activeBooking.id);
-                                        toast.success(tt('paxUpdated', { n: paxCount }));
+                                        try {
+                                            await setBillPax(activeBooking.id, paxCount);
+                                            toast.success(tt('paxUpdated', { n: paxCount }));
+                                        } catch (err) {
+                                            toast.error(tt('toastFailed', { error: err.message }));
+                                        }
                                     }
                                     setShowPaxModal(false);
                                 }}

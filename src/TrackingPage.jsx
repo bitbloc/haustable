@@ -20,7 +20,7 @@ import StatusTracker from './components/tracking/StatusTracker'
 import OrderSummary from './components/tracking/OrderSummary'
 import SlipPreviewModal from './components/tracking/SlipPreviewModal'
 import HausmadeShippingTracker from './components/tracking/HausmadeShippingTracker'
-import { getBookingHoldMinutes, refundBookingLoyaltyIfNeeded, isPayAtStoreOrder, isCallConfirmOrder } from './utils/availabilityUtils'
+import { getBookingHoldMinutes, isPayAtStoreOrder, isCallConfirmOrder } from './utils/availabilityUtils'
 
 export default function TrackingPage() {
   const { token } = useParams()
@@ -154,20 +154,9 @@ export default function TrackingPage() {
       if (!data?.id) return
       setNotifyingArrival(true)
       try {
-          const currentNote = (data.customer_note || '').replace(/\s*\[CUSTOMER_ARRIVED\][^\n]*/gi, '').trim()
-          const currentRemark = (data.staff_remark || '').replace(/\s*\[CUSTOMER_ARRIVED\]/gi, '').trim()
-          const arrivalTimeStr = new Date().toLocaleTimeString('th-TH')
-          const updatedNote = `${currentNote}\n[CUSTOMER_ARRIVED] Customer arrived at shop (${arrivalTimeStr})`.trim()
-          const updatedRemark = `${currentRemark} [CUSTOMER_ARRIVED]`.trim()
-
-          const { error } = await supabase
-              .from('bookings')
-              .update({
-                  customer_note: updatedNote,
-                  staff_remark: updatedRemark
-              })
-              .eq('id', data.id)
+          const { data: noted, error } = await supabase.rpc('customer_arrived', { p_tracking_token: token })
           if (error) throw error
+          if (!noted) throw new Error('Booking is no longer open')
 
           await Promise.race([
               sendPOSBroadcast('customer_arrived', {
@@ -193,15 +182,10 @@ export default function TrackingPage() {
       
       setCancelling(true)
       try {
-          const { error } = await supabase
-              .from('bookings')
-              .update({ status: 'cancelled' })
-              .eq('id', data.id)
-
+          // The database checks the cancel window and gives back used coins or a free drink in the same step
+          const { data: result, error } = await supabase.rpc('customer_cancel_booking', { p_tracking_token: token })
           if (error) throw error
-
-          // Best effort from the customer's browser; returns false (no tag) if the profile write is not allowed
-          await refundBookingLoyaltyIfNeeded(data, supabase)
+          if (!result?.success) throw new Error(result?.reason || 'Not cancelled')
 
           await Promise.race([
               sendPOSBroadcast('online_order_status_updated', {
@@ -424,7 +408,7 @@ export default function TrackingPage() {
                     <div className="bg-[var(--color-paper)] p-3 border border-[var(--color-rule)] flex items-center justify-between gap-3 text-left my-3">
                         <div className="flex-1 min-w-0 font-mono">
                             <span className="text-[9px] text-[var(--color-neutral)] font-bold uppercase block">{t('trackingLink')}</span>
-                            <span className="text-xs text-[var(--color-ink)] truncate block font-bold">{getAppOrigin()}/t/{data.tracking_token}</span>
+                            <span className="text-xs text-[var(--color-ink)] truncate block font-bold">{getAppOrigin()}/t/{token}</span>
                         </div>
                         <button 
                             onClick={handleCopyLink} 

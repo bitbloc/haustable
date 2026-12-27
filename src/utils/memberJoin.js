@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient';
-import { MEMBER_CARD_SELECT, saveMemberCard } from './memberCardFields';
+import { saveMemberCard } from './memberCardFields';
 
 // Joining by phone number, shared by the table ordering page and the bill page.
 
@@ -12,19 +12,15 @@ export const rememberMember = (member) => {
     window.dispatchEvent(new Event('customer_profile_updated'));
 };
 
+// Guests cannot read profiles: these database functions return the card fields and nothing else.
 export const loadMember = async (id) => {
-    const { data, error } = await supabase.from('profiles').select(MEMBER_CARD_SELECT).eq('id', id).maybeSingle();
+    const { data, error } = await supabase.rpc('member_card', { p_member_id: id });
     if (error) throw error;
     return data;
 };
 
 export const findMemberByPhone = async (phone) => {
-    const { data, error } = await supabase
-        .from('profiles')
-        .select(MEMBER_CARD_SELECT)
-        .eq('phone_number', cleanPhone(phone))
-        .limit(1)
-        .maybeSingle();
+    const { data, error } = await supabase.rpc('member_card_by_phone', { p_phone: cleanPhone(phone) });
     if (error) throw error;
     return data;
 };
@@ -51,15 +47,4 @@ export const registerMember = async (name, phone) => {
         drink_stamp_count: 0,
         free_drink_quota: 0
     };
-};
-
-/** Only ever claims a bill that has no member: re-checked in the database, in case two phones race. */
-export const linkMemberToBill = async (bookingId, memberId) => {
-    const { data, error } = await supabase
-        .from('bookings')
-        .update({ user_id: memberId })
-        .eq('id', bookingId)
-        .is('user_id', null)
-        .select('id');
-    return !error && data?.length > 0; // no row changed: someone else's member is already on the bill
 };

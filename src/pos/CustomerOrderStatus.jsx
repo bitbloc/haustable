@@ -16,7 +16,9 @@ import { Toaster, toast } from 'sonner';
 import { getShortBookingId } from '../utils/printerHelper';
 import { sendPOSBroadcast, prewarmPOSBroadcastChannel } from '../utils/realtimeNotifier';
 import { isValidUuid } from '../utils/urlHelper';
+import { readPhoneMemberId } from '../utils/memberCardFields';
 import { resolveTableIdentifier } from '../utils/tableResolver';
+import { callFromBill, fetchFollowedBill, fetchTableBill, pollWhileVisible, setBillPax } from '../utils/customerBill';
 import CustomerBillScreen from './CustomerBillScreen';
 import { billClosedAt, billStage, clearPaidBill, isBookingActiveAndFresh, isPaidBillVisible, readPaidBill, savePaidBill } from './billPageState';
 import { useTableStrings } from './customerOrderStrings';
@@ -45,6 +47,7 @@ export default function CustomerOrderStatus() {
     const [showOrder, setShowOrder] = useState(searchParams.get('ordered') === '1');
 
     const activeBookingIdRef = useRef(null);
+    const resolvedTableRef = useRef(null); // the refresh every few seconds does not look the table up again
     const isFetchingRef = useRef(false);
     const pendingFetchRef = useRef(false);
     const fetchDebounceRef = useRef(null);
@@ -65,7 +68,9 @@ export default function CustomerOrderStatus() {
     useEffect(() => {
         let channelSub = null;
         let settingsSub = null;
+        let stopPolling = null;
         let isMounted = true;
+        resolvedTableRef.current = null;
 
         prewarmPOSBroadcastChannel();
 
@@ -78,29 +83,10 @@ export default function CustomerOrderStatus() {
             if (!isMounted) return;
 
             if (numericId) {
-                // Setup realtime subscription with resolved numeric ID (listen to all changes)
+                // Guests cannot listen to bookings, so the bill is asked for again while the page is open
+                stopPolling = pollWhileVisible(() => { if (isMounted) scheduleFetchActiveOrder(); });
+
                 channelSub = supabase.channel(`customer-order-status-${numericId}`)
-                    .on('postgres_changes', { 
-                        event: '*', 
-                        schema: 'public', 
-                        table: 'bookings',
-                        filter: `table_id=eq.${numericId}` 
-                    }, () => {
-                        if (isMounted) scheduleFetchActiveOrder();
-                    })
-                    .on('postgres_changes', {
-                        event: '*',
-                        schema: 'public',
-                        table: 'order_items'
-                    }, (payload) => {
-                        if (!isMounted) return;
-                        const itemBookingId = payload?.new?.booking_id || payload?.old?.booking_id;
-                        // Only refetch if the order_item belongs to this table's active booking (or if DELETE has no booking_id)
-                        if (itemBookingId && activeBookingIdRef.current && String(itemBookingId) !== String(activeBookingIdRef.current)) {
-                            return;
-                        }
-                        scheduleFetchActiveOrder();
-                    })
                     .on('postgres_changes', {
                         event: '*',
                         schema: 'public',
@@ -110,10 +96,12 @@ export default function CustomerOrderStatus() {
                         if (isMounted) {
                             if (payload.eventType === 'DELETE') {
                                 setResolvedTableInfo(null);
+                                resolvedTableRef.current = null;
                                 setBooking(null);
                                 activeBookingIdRef.current = null;
                             } else if (payload.new) {
                                 setResolvedTableInfo(payload.new);
+                                resolvedTableRef.current = payload.new;
                                 localStorage.setItem('active_customer_table_name', payload.new.table_name || `Table ${payload.new.id}`);
                             }
                         }
@@ -154,6 +142,7 @@ export default function CustomerOrderStatus() {
             if (fetchDebounceRef.current) clearTimeout(fetchDebounceRef.current);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
             window.removeEventListener('focus', handleVisibilityChange);
+            if (stopPolling) stopPolling();
             if (channelSub) supabase.removeChannel(channelSub);
             if (settingsSub) supabase.removeChannel(settingsSub);
         };
@@ -188,7 +177,8 @@ export default function CustomerOrderStatus() {
         try {
             // Resolve table layout using smart table resolver
             const cleanParam = (tableId || '').trim();
-            const resolvedTable = await resolveTableIdentifier(tableId, supabase);
+            const resolvedTable = (silent && resolvedTableRef.current) || await resolveTableIdentifier(tableId, supabase);
+            resolvedTableRef.current = resolvedTable;
 
             if (resolvedTable) {
                 setResolvedTableInfo(resolvedTable);
@@ -215,60 +205,27 @@ export default function CustomerOrderStatus() {
             // The bill this phone was following, even after staff closed it: thank the guest instead of
             // showing an empty page. A bill the phone has a token for comes first.
             const paidNote = readPaidBill();
+            const memberId = readPhoneMemberId();
             const followedId = activeBookingIdRef.current || (paidNote?.tableId === numericTableId ? paidNote.id : null);
             if (savedToken || followedId) {
-                const own = supabase.from('bookings').select('*, tables_layout(*)').eq('status', 'completed');
-                const { data: closedBill } = await (savedToken ? own.eq('tracking_token', savedToken) : own.eq('id', followedId))
-                    .order('booking_time', { ascending: false })
-                    .limit(1)
-                    .maybeSingle();
+                const closedBill = await fetchFollowedBill(savedToken ? { token: savedToken, memberId } : { id: followedId, memberId });
 
                 if (isPaidBillVisible(closedBill, billClosedAt(closedBill))) {
                     savePaidBill(closedBill);
                     // The next order must open a new bill, so the closed bill's token goes
                     if (tableId) localStorage.removeItem(`table_${tableId}_token`);
                     localStorage.removeItem(`table_${numericTableId}_token`);
-                    const { data: closedItems } = await supabase
-                        .from('order_items')
-                        .select('*, menu_items(name)')
-                        .eq('booking_id', closedBill.id);
-                    setOrderItems(closedItems || []);
+                    setOrderItems(closedBill.order_items || []);
                     setBooking(closedBill);
                     activeBookingIdRef.current = closedBill.id;
-                    await fetchSettings();
+                    if (!silent) await fetchSettings();
                     return numericTableId;
                 }
             }
 
-            let query = supabase
-                .from('bookings')
-                .select('*, tables_layout(*)')
-                .eq('table_id', numericTableId)
-                .in('status', ['pending', 'confirmed', 'seated', 'preparing', 'ready']);
+            const bookingData = await fetchTableBill(numericTableId, { token: savedToken, memberId });
 
-            if (savedToken) {
-                query = query.eq('tracking_token', savedToken);
-            }
-
-            let { data: bookingData, error: bookingError } = await query
-                .order('booking_time', { ascending: false })
-                .limit(1)
-                .maybeSingle();
-
-            // If query with savedToken yielded nothing, fallback to query latest active table booking
-            if (!bookingData && savedToken) {
-                const { data: fallbackData } = await supabase
-                    .from('bookings')
-                    .select('*, tables_layout(*)')
-                    .eq('table_id', numericTableId)
-                    .in('status', ['pending', 'confirmed', 'seated', 'preparing', 'ready'])
-                    .order('booking_time', { ascending: false })
-                    .limit(1)
-                    .maybeSingle();
-                bookingData = fallbackData;
-            }
-
-            if (bookingError || !bookingData || !isBookingActiveAndFresh(bookingData)) {
+            if (!bookingData || !isBookingActiveAndFresh(bookingData)) {
                 setBooking(null);
                 activeBookingIdRef.current = null;
                 setOrderItems([]);
@@ -284,16 +241,10 @@ export default function CustomerOrderStatus() {
             // Staff opening the table removes the tag; keep the bill page once the request was seen
             if (bookingData.staff_remark?.includes('[CALL_BILL]')) setAskedBillId(bookingData.id);
 
-            // Fetch order items for this booking
-            const { data: itemsData } = await supabase
-                .from('order_items')
-                .select('*, menu_items(name)')
-                .eq('booking_id', bookingData.id);
-
-            setOrderItems(itemsData || []);
+            setOrderItems(bookingData.order_items || []);
 
             // Fetch payment QR Code & app settings
-            await fetchSettings();
+            if (!silent) await fetchSettings();
 
             return numericTableId;
 
@@ -314,23 +265,11 @@ export default function CustomerOrderStatus() {
         if (!booking || requestingBill) return;
         setRequestingBill(true);
         try {
-            const currentRemark = booking.staff_remark || '';
-            const baseRemark = currentRemark.replace(/\[CALL_BILL\]/g, '').trim();
-            const newRemark = `[CALL_BILL] ${baseRemark}`.trim();
-
-            if (currentRemark.includes('[CALL_BILL]')) {
-                await supabase
-                    .from('bookings')
-                    .update({ staff_remark: baseRemark })
-                    .eq('id', booking.id);
+            // false: staff closed the bill a moment ago; the refresh below shows what it became
+            if (!(await callFromBill(booking.id, 'bill'))) {
+                fetchActiveOrder(true);
+                return;
             }
-
-            const { error } = await supabase
-                .from('bookings')
-                .update({ staff_remark: newRemark })
-                .eq('id', booking.id);
-
-            if (error) throw error;
 
             // Instant Realtime Broadcast to POS (< 50ms) with timeout protection
             const tableDisplayName = resolvedTableInfo?.table_name || booking.tables_layout?.table_name || `โต๊ะ #${booking.table_id || tableId}`;
@@ -781,17 +720,13 @@ export default function CustomerOrderStatus() {
                                         toast.error(tt('stPaxInvalid'));
                                         return;
                                     }
-                                    const { error } = await supabase
-                                        .from('bookings')
-                                        .update({ pax: num })
-                                        .eq('id', booking.id);
-
-                                    if (error) {
-                                        toast.error(tt('toastFailed', { error: error.message }));
-                                    } else {
+                                    try {
+                                        await setBillPax(booking.id, num);
                                         toast.success(tt('paxUpdated', { n: num }));
                                         fetchActiveOrder(true);
                                         setShowPaxModal(false);
+                                    } catch (err) {
+                                        toast.error(tt('toastFailed', { error: err.message }));
                                     }
                                 }}
                                 className="w-full bg-[var(--color-ink)] hover:bg-[var(--color-ink)]/90 text-[var(--color-paper)] py-2.5 rounded-sm font-mono text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5"

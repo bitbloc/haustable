@@ -79,9 +79,18 @@ export function useOrderSubmission() {
         }
     }
 
+    // A guest may create a booking but not read the table back, so the id and the tracking token are
+    // made here and the row is kept as sent. A signed-in member reads their own row back as before.
+    const insertBooking = async (row) => {
+        if (row.user_id) return supabase.from('bookings').insert(row).select().single()
+        const guestRow = { ...row, id: crypto.randomUUID(), tracking_token: row.tracking_token || crypto.randomUUID() }
+        const { error } = await supabase.from('bookings').insert(guestRow)
+        return { data: error ? null : guestRow, error }
+    }
+
     const insertBookingWithFallback = async (payload) => {
         const { use_free_drink_quota, ...cleanPayload } = payload || {}
-        let { data, error } = await supabase.from('bookings').insert(cleanPayload).select().single()
+        let { data, error } = await insertBooking(cleanPayload)
         if (error && error.message && error.message.includes('column')) {
             console.warn('[useOrderSubmission] bookings column missing, using resilient fallback insert:', error.message)
             
@@ -120,11 +129,11 @@ export function useOrderSubmission() {
             if (payload.slip_verification_status) fallbackPayload.slip_verification_status = payload.slip_verification_status
             if (payload.slip_verified_data) fallbackPayload.slip_verified_data = payload.slip_verified_data
 
-            const fallbackRes = await supabase.from('bookings').insert(fallbackPayload).select().single()
+            const fallbackRes = await insertBooking(fallbackPayload)
             if (fallbackRes.error) {
                 // If slip columns caused error, retry without slip columns
                 const { slip_verified, slip_trans_ref, slip_provider, slip_verification_status, slip_verified_data, source, ...safePayload } = fallbackPayload
-                const safeRes = await supabase.from('bookings').insert(safePayload).select().single()
+                const safeRes = await insertBooking(safePayload)
                 if (safeRes.error) throw safeRes.error
                 return safeRes.data
             }
@@ -427,14 +436,16 @@ export function useOrderSubmission() {
                     let customerName = resultData?.customer_name || 'Guest'
 
                     if (profileId) {
-                        const { data: profile } = await supabase.from('profiles').select('line_user_id, display_name').eq('id', profileId).single()
+                        const { data: profile } = await supabase.from('profiles').select('line_user_id, display_name').eq('id', profileId).maybeSingle()
                         if (profile?.line_user_id) {
                             lineUserId = profile.line_user_id
                             customerName = profile.display_name || customerName
                         }
                     }
 
-                    if (lineUserId) {
+                    // For a guest, the LINE account behind the phone number is looked up on the server
+                    // from the tracking token; the browser never sees it.
+                    if (lineUserId || (!profileId && resultData.tracking_token)) {
                         const origin = getAppOrigin()
                         const shopLogoUrl = `${origin}/logo-inbaan.png` // LINE message to the customer: the square plum ในบ้าน mark
                         

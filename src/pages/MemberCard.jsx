@@ -12,7 +12,8 @@ import { LogOut, QrCode, Coins, Award, Clock, ChevronRight, User, Phone, LogIn, 
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { isValidUuid } from '../utils/urlHelper'
-import { MEMBER_CARD_SELECT, saveMemberCard } from '../utils/memberCardFields'
+import { saveMemberCard } from '../utils/memberCardFields'
+import { findMemberByPhone, loadMember } from '../utils/memberJoin'
 import { DEFAULT_CRM_SETTINGS, DEFAULT_CRM_TIERS, parseTiersConfig, getTierVisualTheme, calculateMemberTier } from '../utils/crmHelper'
 
 export default function MemberCard() {
@@ -222,14 +223,7 @@ export default function MemberCard() {
         }
         setPhoneLookupLoading(true)
         try {
-            const { data, error } = await supabase
-                .from('profiles')
-                .select(MEMBER_CARD_SELECT)
-                .eq('phone_number', cleanPhone)
-                .limit(1)
-                .maybeSingle()
-
-            if (error) throw error
+            const data = await findMemberByPhone(cleanPhone)
             if (data) {
                 setUser({ id: data.id, is_guest_member: true })
                 setProfile(data)
@@ -262,13 +256,15 @@ export default function MemberCard() {
             setIsVerified(verified)
 
             // 1. Fetch Profile info
-            const { data: prof, error: profErr } = await supabase
-                .from('profiles')
-                .select(verified ? '*' : MEMBER_CARD_SELECT)
-                .eq('id', userId)
-                .single()
-
-            if (profErr) throw profErr
+            let prof
+            if (verified) {
+                const { data, error: profErr } = await supabase.from('profiles').select('*').eq('id', userId).single()
+                if (profErr) throw profErr
+                prof = data
+            } else {
+                prof = await loadMember(userId)
+                if (!prof) throw new Error('Member not found')
+            }
             setProfile(prof)
             currentUserIdRef.current = prof.id
             saveMemberCard(prof)
@@ -545,15 +541,9 @@ export default function MemberCard() {
         setIsSaving(true)
         try {
             // Check if phone number is already registered to another member
-            const { data: duplicatePhone } = await supabase
-                .from('profiles')
-                .select('id')
-                .eq('phone_number', cleanPhone)
-                .neq('id', user.id)
-                .limit(1)
-                .maybeSingle()
+            const phoneOwner = await findMemberByPhone(cleanPhone)
 
-            if (duplicatePhone) {
+            if (phoneOwner && phoneOwner.id !== user.id) {
                 setIsSaving(false)
                 return toast.error("เบอร์โทรศัพท์นี้ถูกใช้งานโดยสมาชิกท่านอื่นแล้ว กรุณาใช้เบอร์ของท่านเองครับ")
             }
