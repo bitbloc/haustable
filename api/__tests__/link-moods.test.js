@@ -26,6 +26,12 @@ describe('buildMoods', () => {
         expect(solo.sub).toHaveLength(4)
         solo.sub.forEach(s => expect(s).toContain('89'))
     })
+    it('adds the craft beer line to the hang-out door only', () => {
+        const moods = buildMoods(MENU, '94 | 139 | 9, 85 | 58')
+        expect(moods.filter(m => m.note).map(m => m.key)).toEqual(['chill'])
+        expect(moods[3].note.name).toHaveLength(4)
+        expect(moods[3].note.text).toHaveLength(4)
+    })
     it('gives no doors for an empty setting', () => {
         expect(buildMoods(MENU, '')).toEqual([])
     })
