@@ -24,6 +24,7 @@ import { findDuplicateClusters } from '../../../utils/duplicateDetector';
 import { parseReceiptUrls } from '../../../utils/receiptImageHelper';
 import MonthlyTaxReceiptsExporter from './MonthlyTaxReceiptsExporter';
 import ExpenseLedgerPrintView from './ExpenseLedgerPrintView';
+import { saveLocalCopy } from '../../../utils/localCopy';
 import { toast } from 'sonner';
 
 export default function ExpensesTab({ 
@@ -121,7 +122,7 @@ export default function ExpensesTab({
 
             if (!error && data) {
                 setExpenses(data);
-                localStorage.setItem('onhaus_store_expenses', JSON.stringify(data));
+                saveLocalCopy('onhaus_store_expenses', data);
             } else {
                 const local = localStorage.getItem('onhaus_store_expenses');
                 if (local) setExpenses(JSON.parse(local));
@@ -294,7 +295,7 @@ export default function ExpensesTab({
 
         const updated = expenses.filter(e => e.id !== id);
         setExpenses(updated);
-        localStorage.setItem('onhaus_store_expenses', JSON.stringify(updated));
+        saveLocalCopy('onhaus_store_expenses', updated);
         toast.success(`ลบรายการ ${title} แล้ว`);
     };
 

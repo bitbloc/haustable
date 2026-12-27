@@ -37,6 +37,7 @@ import {
 } from '../../../utils/receiptImageHelper';
 import { checkDuplicateExpense } from '../../../utils/duplicateDetector';
 import { toBangkokDateKey } from '../../../utils/thaiTaxHelper';
+import { saveLocalCopy, readLocalCopy } from '../../../utils/localCopy';
 import { toast } from 'sonner';
 
 export default function ExpenseModal({ 
@@ -347,14 +348,14 @@ export default function ExpenseModal({
             savedRecord = data;
 
             // 2. LocalStorage Sync
-            const localList = JSON.parse(localStorage.getItem('onhaus_store_expenses') || '[]');
+            const localList = readLocalCopy('onhaus_store_expenses', []);
             const existingIdx = localList.findIndex(e => e.id === savedRecord.id);
             if (existingIdx >= 0) {
                 localList[existingIdx] = savedRecord;
             } else {
                 localList.unshift(savedRecord);
             }
-            localStorage.setItem('onhaus_store_expenses', JSON.stringify(localList));
+            saveLocalCopy('onhaus_store_expenses', localList);
 
             toast.success(`บันทึกค่าใช้จ่าย ฿${numAmount.toLocaleString()} เรียบร้อย`);
             if (onSaveSuccess) onSaveSuccess(savedRecord);

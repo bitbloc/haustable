@@ -30,6 +30,7 @@ import { parseReceiptUrls } from '../../../utils/receiptImageHelper';
 import { exportCashTaxTemplateExcel, classifyExpenseType } from '../../../utils/thaiTaxExcelHelper';
 import CashTaxLedgerPrintView from './CashTaxLedgerPrintView';
 import POSBillDetailsModal from '../../../pos/POSBillDetailsModal';
+import { saveLocalCopy } from '../../../utils/localCopy';
 import { toast } from 'sonner';
 
 export default function CashTaxLedgerTab({
@@ -103,7 +104,7 @@ export default function CashTaxLedgerTab({
 
             if (!error && data) {
                 setExpenses(data);
-                localStorage.setItem('onhaus_store_expenses', JSON.stringify(data));
+                saveLocalCopy('onhaus_store_expenses', data);
             } else {
                 const local = localStorage.getItem('onhaus_store_expenses');
                 if (local) setExpenses(JSON.parse(local));
