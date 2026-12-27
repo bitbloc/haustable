@@ -64,10 +64,22 @@ describe('set titles on /link', () => {
     }, SPICE)
 
     it('leads with the taste, not with the size both sets share', () => {
-        expect([mild.title, south.title]).toEqual(['ชุดไม่เผ็ด (L)', 'ชุดจริตใต้ (L)'])
-        expect([mild.titleEn, south.titleEn]).toEqual(['House Set (L)', 'Southern Jarit Set (L)'])
-        expect([mild.titleZh, south.titleZh]).toEqual(['不辣套餐 (L)', '泰南风味套餐 (L)'])
-        expect([mild.titleLo, south.titleLo]).toEqual(['ຊຸດບໍ່ເຜັດ (L)', 'ຊຸດລົດຊາດປັກໃຕ້ (L)'])
+        expect([mild.title, south.title]).toEqual(['ชุดไม่เผ็ด (L)', 'ชุดจริตจัด (L)'])
+        expect([mild.titleEn, south.titleEn]).toEqual(['House Set (L)', 'Bold Set (L)'])
+        expect([mild.titleZh, south.titleZh]).toEqual(['不辣套餐 (L)', '重口味套餐 (L)'])
+        expect([mild.titleLo, south.titleLo]).toEqual(['ຊຸດບໍ່ເຜັດ (L)', 'ຊຸດລົດຊາດຈັດຈ້ານ (L)'])
+    })
+
+    it('names a set by its taste, never by its region', () => {
+        const xl = buildSetRow({
+            id: 5, price: 999,
+            name: 'Set Size XL เซตรสชัดใต้ สำหรับ 4-6 ท่าน สะตอผัดกุ้ง',
+            name_en: 'Set XL for 4-6: Bold Southern Set',
+            name_zh: 'XL 套餐（4-6 人）泰南重口味套餐：臭豆炒虾',
+            name_lo: 'ຊຸດ XL ສຳລັບ 4-6 ຄົນ ຊຸດລົດຈັດປັກໃຕ້: ສະຕໍຂົ້ວກຸ້ງ'
+        }, SPICE)
+        expect([xl.title, xl.titleEn, xl.titleZh, xl.titleLo])
+            .toEqual(['ชุดรสชัดเจน (XL)', 'Big Bold Set (XL)', '重口味套餐 (XL)', 'ຊຸດລົດຈັດຈ້ານ (XL)'])
     })
 
     it('never calls a set mild when its spice level is unknown', () => {

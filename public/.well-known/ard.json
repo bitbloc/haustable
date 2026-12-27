@@ -12,11 +12,11 @@
       "displayName": "In the haus Menu & Signature Dishes",
       "type": "application/agent-card+json",
       "url": "https://haustable.vercel.app/link",
-      "description": "Catalog of authentic Southern Thai cuisine, drinks, coffee, and signature dishes at IN THE HAUS Nakhon Phanom.",
+      "description": "Catalog of bold Thai dishes (Southern, Isan and Japanese-style), mild options, coffee and drinks at IN THE HAUS Nakhon Phanom.",
       "representativeQueries": [
         "เมนูร้านในบ้าน นครพนม",
         "ร้านอาหารริมโขง นครพนม เมนู",
-        "อาหารใต้รสจัด นครพนม",
+        "ร้านอาหารรสจัด นครพนม",
         "in the haus nakhon phanom menu"
       ]
     },
