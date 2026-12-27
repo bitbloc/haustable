@@ -32,7 +32,7 @@ const LAST_CLOSED_DAY_LABEL = { th: 'หยุดจันทร์ 28 ธ.ค.'
 const DEFAULT_SETTINGS = {
     link_shop_name: "In the haus | ร้านในบ้าน นครพนม",
     link_shop_name_th: "ในบ้าน",
-    link_subtitle: "We Make It Bold . จริตจัด รสชัดเต็ม · Real Southern Taste",
+    link_subtitle: "We Make It Bold . จริตจัด รสชัดเจน",
     get link_hours() { return getStoreHoursLabel() },
     link_location_text: "ตัวร้านตั้งอยู่บนถนนสุนทรวิจิตร ใกล้ลานพญาศรีสัตตนาคราช 2 นาที ริมโขง นครพนม",
     link_logo_url: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_logo_url_1778317272888.png",
@@ -60,10 +60,13 @@ const DEFAULT_SETTINGS = {
     link_url_2: "https://www.instagram.com/inthehausth/",
     link_url_3: "https://www.facebook.com/inthehausth/",
     link_url_4: "https://maps.app.goo.gl/ZkjCsDkQdJi4g2EN7",
-    link_tags: "อาหารใต้รสจัด, คาเฟ่ริมโขง, นครพนม, พริกแกงใต้แท้, ที่จอดรถสะดวก, อาหารจานเดียว, จริตจัด รสชัดเต็ม",
-    // Same wording as the Google Ads headline (message match)
-    // One-line identity band at the very top: what only this shop offers (kept short so it never truncates)
-    link_usp: "คาเฟ่ริมโขงที่มีกับข้าวใต้รสนครศรีฯ · จิบชิลตั้งแต่หัววัน ไม่กินเผ็ดก็มาได้",
+    link_tags: "จริตจัด รสชัดเจน, นั่งได้ทั้งวัน, คาเฟ่ริมโขง, กับข้าวรสจัด, อาหารจานเดียว, มีเมนูไม่เผ็ด, ที่จอดรถสะดวก, นครพนม",
+    // One-line identity band at the very top (kept short so it never truncates). The shop is sold as an all-day
+    // place with bold taste, not as a Southern restaurant (owner 2026-12-27): Southern is one of the tastes, never the
+    // headline. Keep the Google Ads headlines in step with this line (message match).
+    // This line is the page's H1, so it opens with the words people search for (owner's search data, 2026-12-27).
+    link_usp: "ร้านอาหารและคาเฟ่ริมโขง นครพนม · นั่งได้ทั้งวัน มีทั้งเมนูจัดจ้านและไม่เผ็ด",
+    link_usp_cafe: "คาเฟ่ริมโขง นครพนม · นั่งได้ทั้งวัน มีทั้งกาแฟ มัทฉะ และอาหาร",
     link_sig_name_en_1: "Southern Fish Entrails Curry (Gaeng Tai Pla)",
     link_sig_name_en_2: "Stir-fried Liang Leaves (House Style)",
     link_sig_name_en_3: "Stir-fried Stink Beans with Shrimp",
@@ -73,9 +76,9 @@ const DEFAULT_SETTINGS = {
     link_sig_name_lo_1: "ແກງໄຕປາ (ລົດຊາດຈັດຈ້ານ)",
     link_sig_name_lo_2: "ໃບຫຼຽງຂົ້ວສູດເຮືອນ",
     link_sig_name_lo_3: "ສະຕໍຂົ້ວກຸ້ງລົດຈັດ",
-    link_usp_en: "A Mekong café with real Southern Thai food · Sip from midday, mild dishes for every palate",
-    link_usp_zh: "湄公河畔的咖啡馆，地道泰南家常菜 · 中午就能来坐坐，也有不辣的菜",
-    link_usp_lo: "ຄາເຟ່ແຄມຂອງທີ່ມີອາຫານປັກໃຕ້ແທ້ໆ · ມານັ່ງຊິວໄດ້ຕັ້ງແຕ່ຕອນທ່ຽງ ຄົນບໍ່ກິນເຜັດກໍມີເມນູ",
+    link_usp_en: "Food and coffee by the Mekong, all day · Bold dishes, and mild ones too",
+    link_usp_zh: "湄公河畔的餐厅和咖啡馆，全天都能坐 · 有重口味，也有不辣的菜",
+    link_usp_lo: "ຮ້ານອາຫານ ແລະ ຄາເຟ່ແຄມຂອງ ນັ່ງໄດ້ໝົດມື້ · ມີທັງເມນູລົດຈັດ ແລະ ບໍ່ເຜັດ",
     link_location_short_zh: "湄公河畔 · 距那伽广场车程 2 分钟 · 有停车位",
     link_location_short_lo: "ແຄມຂອງ · ຂັບລົດ 2 ນາທີ ຈາກລານພະຍານາກ · ມີບ່ອນຈອດລົດ",
     link_directions_sub_zh: "距那伽广场 车程 2 分钟",
@@ -96,7 +99,7 @@ const DEFAULT_SETTINGS = {
     // Mood doors ("วันนี้อยากกินแบบไหน"): menu item ids per door, doors split by "|" in this order: spicy | not spicy |
     // eating alone | just hanging out. The first available item gives the door its photo. Keep the second door to dishes
     // that link_spice_map rates 0.
-    link_mood_picks: "94, 10, 109 | 139, 27, 25 | 9, 85, 4 | 58, 57, 18",
+    link_mood_picks: "26, 10, 8 | 139, 27, 25 | 4, 9, 85 | 58, 17, 24",
     // The set listed first (tagged "เริ่มที่ชุดนี้") in each group: menu item id or part of its name
     link_starter_solo_item: "115",
     link_starter_item: "141",
@@ -115,13 +118,14 @@ const DEFAULT_SETTINGS = {
     link_cafe_picks: "อเมริกาโน่ยูสุ, อเมริกาโน่ส้ม, โกโก้ - มินต์, มัทฉะยูสุเฮาส์, อเมริกาโน่มะพร้าว, ลาเต้ (เย็น)"
 }
 
-// Opening line of /link, written as the shop talking: `say` is on screen from the first paint, `reply` answers it a
-// beat later, one spoken chunk at a time (owner 2026-12-25). Each language has its own line, not a translation.
+// Opening line of /link: `say` is on screen from the first paint, `reply` lands a beat later, one spoken chunk at a
+// time (owner 2026-12-25). It leads with the shop's own words, not a region: จริตจัด รสชัดเจน, a place for any hour of
+// the day (owner 2026-12-27). No alcohol here: Thai law limits advertising it. Each language has its own line.
 const STORY = {
-    th: { say: 'คิดถึงใต้', reply: ['ไม่ต้อง', 'กลับ', 'ถึงใต้'], sub: 'รสนครศรีฯ อยู่ริมโขงนี่เอง · ขับรถ 2 นาทีจากลานพญานาค' },
-    en: { say: 'Craving the south?', reply: ['No', 'flight', 'needed.'], sub: 'Real southern Thai cooking, right by the Mekong · 2 min drive from Naga Square' },
-    zh: { say: '想吃泰南味？', reply: ['不用', '专程', '跑去南部'], sub: '地道泰南菜，就在湄公河畔 · 距那伽广场车程 2 分钟' },
-    lo: { say: 'ຄິດຮອດລົດປັກໃຕ້', reply: ['ບໍ່ຕ້ອງ', 'ໄປ', 'ຮອດປັກໃຕ້'], sub: 'ລົດຊາດປັກໃຕ້ແທ້ ຢູ່ແຄມຂອງນີ້ເອງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
+    th: { say: 'จริตจัด', reply: ['รส', 'ชัดเจน'], sub: 'มื้อเที่ยง กาแฟบ่าย ยาวถึงมื้อค่ำ · ริมโขง ขับรถ 2 นาทีจากลานพญานาค' },
+    en: { say: 'Big attitude.', reply: ['Bold', 'flavour.'], sub: 'Lunch, coffee, long dinners · By the Mekong, 2 min from Naga Square' },
+    zh: { say: '有态度', reply: ['够', '味道'], sub: '午餐、下午咖啡、晚餐，全天都能来 · 湄公河畔，距那伽广场车程 2 分钟' },
+    lo: { say: 'ລົດຊາດຈັດຈ້ານ', reply: ['ນັ່ງໄດ້', 'ໝົດມື້'], sub: 'ເຂົ້າທ່ຽງ ກາເຟບ່າຍ ຮອດເຂົ້າແລງ · ແຄມຂອງ ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
 }
 // Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame).
 // `avif` = the light copies on our own address, only while they were made from this same photo
@@ -131,10 +135,10 @@ export function storyPhoto(url, built = BUILT_STORY_PHOTO) {
 }
 
 const MOODS = [
-    { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['แกงใต้ถึงเครื่อง', 'Southern curries', '正宗泰南咖喱', 'ແກງປັກໃຕ້ເຂັ້ມຂຸ້ນ'] },
+    { key: 'spicy', title: ['อยากแซ่บจี๊ด', 'Bring the heat', '想吃辣', 'ຢາກເຜັດໆ'], sub: () => ['น้ำตก คั่วกลิ้งใต้ พาสต้าเผ็ด', 'Nam tok, southern dry curry, spicy pasta', '泰式烤肉沙拉、泰南干咖喱、辣意面', 'ນ້ຳຕົກ ຄົ່ວກິ້ງ ພາສຕ້າເຜັດ'] },
     { key: 'mild', title: ['ไม่กินเผ็ด', 'Not spicy', '不吃辣', 'ບໍ່ກິນເຜັດ'], sub: () => ['อร่อยได้ไม่ต้องเผ็ด', 'All flavour, no heat', '不辣也好吃', 'ແຊບໄດ້ ບໍ່ຕ້ອງເຜັດ'] },
     { key: 'solo', title: ['หิว มาคนเดียว', 'Just me, hungry', '一个人吃饭', 'ຫິວ ມາຄົນດຽວ'], sub: p => [`จานเดียว เริ่ม ${p} บาท`, `One plate from ฿${p}`, `单人饭 ฿${p} 起`, `ຈານດຽວ ເລີ່ມ ${p} ບາດ`] },
-    { key: 'chill', title: ['แค่อยากนั่งชิล', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['กาแฟกับของว่าง', 'Coffee and snacks', '咖啡和小吃', 'ກາເຟກັບຂອງຫວ່າງ'] }
+    { key: 'chill', title: ['มานั่งแฮงเอาท์', 'Just hanging out', '只想坐坐', 'ຢາກນັ່ງຊິວ'], sub: () => ['เครื่องดื่มกับของกินเล่น', 'Drinks and snacks', '饮品和小吃', 'ເຄື່ອງດື່ມກັບຂອງກິນຫຼິ້ນ'] }
 ]
 // Doors with the dishes that are on the menu right now; a door with none is left out
 export function buildMoods(menuItems, picks) {
@@ -377,13 +381,13 @@ function escapeHtml(str) {
 
 // Menu descriptions are typed by hand: "***" marks, and an English copy under the Thai text. Tidy them once
 // here (both the server-rendered lists and the client-rendered full menu read the result):
-// - Thai view: no "***", and no English lines when the item has its own English description and Thai text is left
+// - Thai view: no "*" marks, and no English lines when the item has its own English description and Thai text is left
 // - "( Contains minced pork. )" in the Thai text is carried over to the languages that do not mention it
 export function tidyDescriptions(item) {
     const raw = String(item.description || '')
     if (!raw.trim()) return item
     const isThai = l => /[\u0E01-\u0E5B]/.test(l)
-    const lines = raw.replace(/\*{2,}/g, '').replace(/^\s*มีเมนูนี้มี/, 'เมนูนี้มี').split('\n').map(l => l.trim()).filter(Boolean)
+    const lines = raw.replace(/\*+/g, '').replace(/^\s*มีเมนูนี้มี/, 'เมนูนี้มี').split('\n').map(l => l.trim()).filter(Boolean)
     const isEnglishCopy = l => !isThai(l) && ((l.match(/[A-Za-z]{2,}/g) || []).length >= 3 || !/[A-Za-z0-9]/.test(l))
     const kept = item.description_en && lines.some(isThai) ? lines.filter(l => !isEnglishCopy(l)) : lines
     const out = { ...item, description: kept.join('\n') }
@@ -455,6 +459,16 @@ function setTitleHtml(title) {
         .map((part, i) => i % 2 || !/[\u0E00-\u0EFF]/.test(part) ? escapeHtml(part) : `<span class="nb">${escapeHtml(part)}</span>`).join('')
 }
 
+// Set names on this page say how a set tastes, not which region it is from (owner 2026-12-27). Only the wording shown
+// here changes; the menu, POS and slips keep the names in the database.
+const SET_TITLE_WORDS = [
+    ['จริตใต้', 'จริตจัด'], ['รสชัดใต้', 'รสชัดเจน'],
+    ['Southern Jarit', 'Bold'], ['Bold Southern', 'Big Bold'],
+    ['泰南风味', '重口味'], ['泰南重口味', '重口味'],
+    ['ລົດຊາດປັກໃຕ້', 'ລົດຊາດຈັດຈ້ານ'], ['ລົດຈັດປັກໃຕ້', 'ລົດຈັດຈ້ານ']
+]
+const tasteTitle = text => SET_TITLE_WORDS.reduce((t, [from, to]) => t.replace(from, to), String(text || ''))
+
 // One row of the "First time here?" set chooser
 export function buildSetRow(item, spiceMap) {
     const name = String(item.name || '')
@@ -486,7 +500,7 @@ export function buildSetRow(item, spiceMap) {
         const high = Math.round(price / Number(pax[1]))
         const each = low === high ? `฿${low}` : `฿${low}–${high}`
         perPerson = `คนละ ${each}`
-        perPersonEn = `${each} per person`
+        perPersonEn = `${each} each`
         perPersonZh = `每人 ${each}`
         perPersonLo = `${each} ຕໍ່ຄົນ`
     }
@@ -516,10 +530,10 @@ export function buildSetRow(item, spiceMap) {
         id: item.id,
         group: pax ? `${pax[1]}–${pax[2]}` : '1',
         groupMin: pax ? Number(pax[1]) : 1,
-        title,
-        titleEn,
-        titleZh,
-        titleLo,
+        title: tasteTitle(title),
+        titleEn: tasteTitle(titleEn),
+        titleZh: tasteTitle(titleZh),
+        titleLo: tasteTitle(titleLo),
         dishes,
         dishesEn,
         dishesZh,
@@ -573,6 +587,47 @@ function inTimeWindow(range, date = new Date()) {
     const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date)
     const now = Number(parts.find(p => p.type === 'hour').value) * 60 + Number(parts.find(p => p.type === 'minute').value)
     return now >= Number(w[1]) * 60 + Number(w[2]) && now < Number(w[3]) * 60 + Number(w[4])
+}
+
+// ─── "มีโต๊ะว่าง" / "ใกล้เต็ม" beside the open sign (/link?part=tables) ───
+// Read from the bills and bookings the POS already keeps. Only the level leaves the server, never how many tables
+// are taken: a quiet hour should not read as an empty shop (owner 2026-12-27).
+const TABLES_BUSY_FROM = 0.7 // share of the tables taken: 8 of 11
+const HOUR_MS = 60 * 60 * 1000
+const TABLE_FORGOTTEN_MS = 4 * HOUR_MS // a bill open longer than this was left open by mistake
+const TABLE_HELD_MS = HOUR_MS // a booked table counts as taken from an hour before its time
+const TABLE_SITTING_MS = 2 * HOUR_MS // when the booking has no end time
+const TABLE_SEATED = ['seated', 'ready']
+const TABLE_BOOKED = ['pending', 'confirmed', 'approved', 'paid']
+
+export function tableLevel(tables, bookings, now = Date.now()) {
+    const ids = new Set((tables || []).filter(t => t.is_active !== false).map(t => t.id))
+    if (ids.size === 0) return ''
+    const taken = new Set()
+    for (const b of bookings || []) {
+        if (!ids.has(b.table_id) || b.booking_type === 'pickup') continue
+        const start = Date.parse(b.booking_time)
+        if (Number.isNaN(start)) continue
+        const end = Date.parse(b.end_time) || start + TABLE_SITTING_MS
+        const inUse = TABLE_SEATED.includes(b.status)
+            ? now - start < TABLE_FORGOTTEN_MS
+            : TABLE_BOOKED.includes(b.status) && now >= start - TABLE_HELD_MS && now < end
+        if (inUse) taken.add(b.table_id)
+    }
+    return taken.size / ids.size >= TABLES_BUSY_FROM ? 'busy' : 'free'
+}
+
+async function fetchTableLevel(now = Date.now()) {
+    const [tables, bookings] = await Promise.all([
+        supabase.from('tables_layout').select('id, is_active'),
+        supabase.from('bookings').select('table_id, status, booking_type, booking_time, end_time')
+            .not('table_id', 'is', null)
+            .in('status', [...TABLE_SEATED, ...TABLE_BOOKED])
+            .gte('booking_time', new Date(now - 6 * HOUR_MS).toISOString())
+            .lte('booking_time', new Date(now + TABLE_HELD_MS).toISOString())
+    ])
+    if (tables.error || bookings.error) throw (tables.error || bookings.error)
+    return tableLevel(tables.data, bookings.data, now)
 }
 
 // Resolve a "menu item id or part of its name" setting to an item id
@@ -646,7 +701,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const FC_TEMPO = { 'รสจัด': 'sharp', 'จี๊ด': 'sharp', 'กรุบ': 'sharp', 'ซี้ด': 'sharp', 'ละมุน': 'soft', 'หวานนัว': 'soft', 'หอมมัน': 'soft' }
     const fcPct = v => `${v}%`
     const fcLogo = LINK_CARDS.logo
-    const renderFoodCards = fcLoading => LINK_CARDS.cards.map((c, k) => {
+    // Dishes most people know come first; the strongest Southern ones sit further along (owner 2026-12-27)
+    const FC_ORDER = ['03-massaman', '07-bolognese', '02-kuakling', '06-kiewwan', '08-yumcashew', '04-moowan', '01-taipla', '05-gaengsom', '09-pickle']
+    const fcRank = c => (FC_ORDER.indexOf(c.id) + 1) || FC_ORDER.length + 1
+    const foodCards = [...LINK_CARDS.cards].sort((a, b) => fcRank(a) - fcRank(b))
+    const renderFoodCards = fcLoading => foodCards.map((c, k) => {
         const src = name => `${LINK_CARDS_BASE}${c.id}-${name}.webp`
         // First card: eager (it can be the largest image of the first screen); the rest load as they near the strip's edge
         const load = k === 0 ? fcLoading : 'loading="lazy"'
@@ -690,8 +749,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     }
 
     // Atmosphere Photos (Official Restaurant Atmosphere & Mekong Views)
+    // link_hero_url is a photo of curries, so it is not shown among the photos of the place
     const atmImages = []
-    if (settings.link_hero_url) atmImages.push(settings.link_hero_url)
     for (let i = 1; i <= 10; i++) {
         const k = `link_atm_${i}`
         if (settings[k] && settings[k] !== settings.link_hero_url && !atmImages.includes(settings[k])) {
@@ -827,7 +886,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         image: OG_IMAGE_URL,
         telephone: '+66985284217',
         priceRange: '฿150–350',
-        servesCuisine: ['Southern Thai', 'Thai', 'Coffee'],
+        servesCuisine: ['Thai', 'Southern Thai', 'Coffee'],
         acceptsReservations: 'https://haustable.vercel.app/booking',
         address: { '@type': 'PostalAddress', streetAddress: '788/1 ถนนสุนทรวิจิตร ตำบลในเมือง', addressLocality: 'อำเภอเมืองนครพนม', addressRegion: 'นครพนม', postalCode: '48000', addressCountry: 'TH' },
         geo: { '@type': 'GeoCoordinates', latitude: 17.390079, longitude: 104.792933 }
@@ -848,8 +907,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     ${isCafe ? `<title>คาเฟ่ริมโขง นครพนม | ในบ้าน (In the haus) ร้านกาแฟใกล้ลานพญานาค</title>
-    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ขับรถ 2 นาทีจากลานพญานาค อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารใต้ให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารใต้และคาเฟ่</title>
-    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ขับรถ 2 นาทีจากลานพญานาค อาหารใต้รสชัด มีเมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
+    <meta name="description" content="คาเฟ่ริมโขงในเมืองนครพนม ร้านกาแฟนั่งสบาย วิวแม่น้ำโขง นั่งทำงานได้ ขับรถ 2 นาทีจากลานพญานาค อเมริกาโน่ยูสุ อเมริกาโน่ส้ม มัทฉะ โกโก้มินต์ มีอาหารรสจัดและเมนูไม่เผ็ดให้สั่งคู่กาแฟ ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ">` : `<title>ร้านอาหารนครพนม ริมโขง | ในบ้าน (In the haus) อาหารและคาเฟ่ นั่งได้ทั้งวัน</title>
+    <meta name="description" content="ร้านอาหารและคาเฟ่ริมโขงในเมืองนครพนม ขับรถ 2 นาทีจากลานพญานาค จริตจัด รสชัดเจน นั่งได้ทั้งวัน มีอาหารใต้ จานเดียว เมนูไม่เผ็ด กาแฟและเครื่องดื่ม ${closedDays.length ? `เปิด ${hoursMain} ${closedTh}` : `เปิดทุกวัน ${hoursMain}`} มีที่จอดรถ ไม่จองก็มาได้">`}
     <link rel="canonical" href="${pageUrl}">
     <script type="application/ld+json">${restaurantLdJson}</script>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -859,17 +918,17 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="${pageUrl}">
-    <meta property="og:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'อาหารใต้รสชัด ริมโขง'}">
-    <meta property="og:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม จองโต๊ะ & สอบถาม : 098-528-4217">
+    <meta property="og:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'จริตจัด รสชัดเจน ริมโขง'}">
+    <meta property="og:description" content="จริตจัด รสชัดเจน นั่งได้ทั้งวันริมโขง ครบทั้งจานเดียว กับข้าว ของกินเล่น และกาแฟ ร้านอาหารและคาเฟ่นครพนม จองโต๊ะ & สอบถาม : 098-528-4217">
     <meta property="og:image" content="${OG_IMAGE_URL}">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="อาหารใต้ของร้านในบ้าน นครพนม">
+    <meta property="og:image:alt" content="อาหารของร้านในบ้าน นครพนม">
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'อาหารใต้รสชัด ริมโขง'}">
-    <meta name="twitter:description" content="อาหารใต้รสชัด บรรยากาศนั่งสบายริมโขง ครบทั้งเซ็ต กับข้าว และกาแฟ ร้านอาหารและคาเฟ่นครพนม">
+    <meta name="twitter:title" content="${shopName} | ${isCafe ? 'คาเฟ่ริมโขง นครพนม' : 'จริตจัด รสชัดเจน ริมโขง'}">
+    <meta name="twitter:description" content="จริตจัด รสชัดเจน นั่งได้ทั้งวันริมโขง ครบทั้งจานเดียว กับข้าว ของกินเล่น และกาแฟ ร้านอาหารและคาเฟ่นครพนม">
     <meta name="twitter:image" content="${OG_IMAGE_URL}">
 
     <!-- Preconnect + LCP image preload (same srcset/sizes as the visible <img>, so it is never fetched twice) -->
@@ -974,7 +1033,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
 
             /* Type scale (AGENTS.md §4): body (md) is 16px; sm is for secondary lines, xs only for labels */
-            --text-xs: 12px; --text-sm: 14px; --text-md: 16px; --text-lg: 18px; --text-xl: 20px; --text-2xl: 24px;
+            --text-2xs: 12px; --text-xs: 14px; --text-sm: 14px; --text-md: 16px; --text-lg: 18px; --text-xl: 20px; --text-2xl: 24px;
 
             --radius: 2px;
             --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -1023,7 +1082,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         /* Each USP phrase is its own line, so no separator is ever left dangling on a line of its own */
         .marquee .nb { display: block; white-space: normal; }
         .marquee { display: flex; align-items: center; gap: var(--space-3); background: var(--brand-plum); color: var(--color-paper); border-bottom: 1px solid var(--color-ink); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); font-size: var(--text-sm); font-weight: 600; line-height: 1.5; }
-        .marquee-text { flex: 1; min-width: 0; text-align: center; text-wrap: balance; }
+        .marquee-text { flex: 1; min-width: 0; margin: 0; font-family: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; letter-spacing: inherit; text-align: center; text-wrap: balance; }
         /* Language cells: each language named in its own script, so a visitor who can't read Thai still finds theirs */
         .lang-row { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--color-ink); background: var(--color-paper); }
         .lang-cell { min-height: 48px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); font-weight: 600; line-height: 1.5; text-align: center; color: var(--color-muted); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
@@ -1039,8 +1098,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .shop-name { display: flex; flex-direction: column; min-width: 0; }
         .shop-title { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; line-height: 1.3; letter-spacing: 0.01em; white-space: nowrap; }
         .shop-sub { font-size: var(--text-sm); font-weight: 400; line-height: 1.5; color: var(--color-muted); }
-        .status-cell { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-3) var(--space-4); border-left: 1px solid var(--color-rule); min-width: 0; }
-        @media (max-width: 359px) { .brand { padding: var(--space-3); } .status-cell { padding: var(--space-3); } }
+        .status-cell { display: flex; flex-direction: column; justify-content: center; padding: var(--space-2) var(--space-4); border-left: 1px solid var(--color-rule); min-width: 0; }
+        @media (max-width: 359px) { .brand { padding: var(--space-3); } .status-cell { padding: var(--space-2) var(--space-3); } .status-cell .fact-val { font-size: var(--text-sm); } .status-cell .fact-note { font-size: var(--text-2xs); white-space: normal; } }
 
         /* Status / hours / location cells */
         .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1052,6 +1111,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .fact-val { font-size: var(--text-md); font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: var(--space-2); }
         .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-accent-2); }
         .dot.closed { background: var(--color-neutral); }
+        .table-status { font-size: var(--text-sm); font-weight: 600; line-height: 1.4; }
+        .table-status.busy { color: var(--brand-plum); }
         .kitchen-note { font-size: var(--text-xs); font-weight: 600; color: var(--color-ink); line-height: 1.4; }
         .loc-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
         .loc-map-btn { flex-shrink: 0; min-height: 48px; padding: var(--space-2) var(--space-4); background: var(--brand-plum); color: var(--color-paper); font-size: var(--text-sm); font-weight: 600; border-radius: var(--radius); display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; transition: background-color var(--dur) var(--ease-out); }
@@ -1129,7 +1190,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             .sets-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-6); align-items: start; }
             .sets-head > :not(.sets-mark) { grid-column: 1; justify-self: start; }
             /* Two rows on the headline's own line grid (SOV_monomon 36px, line-height 1.3), so THAI sits on the
-               baseline of "เพิ่งมาครั้งแรก?" and รสใต้ on the baseline of "เลือกชุดตามจำนวนคน". */
+               baseline of "เพิ่งมาครั้งแรก?" and รสชัด on the baseline of "เลือกชุดตามจำนวนคน". */
             .sets-mark { display: block; grid-column: 2; grid-row: 1; text-align: right; font-family: var(--font-display); font-size: 36px; line-height: 1.3; }
             .sets-mark-row { display: block; }
             .sets-mark-en { display: inline-block; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; line-height: 1; letter-spacing: 0.2em; color: var(--on-plum-2); padding: var(--space-1) calc(var(--space-3) - 0.2em) var(--space-1) var(--space-3); border: 1.5px solid currentColor; border-radius: 999px; }
@@ -1146,11 +1207,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .set-stage-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; opacity: 0; visibility: hidden; }
         .set-stage-img[data-on] { opacity: 1; visibility: visible; }
         .set-stage-empty { background: var(--color-paper-3); cursor: default; }
-        .set-stage-count { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 2; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); line-height: 1.4; letter-spacing: 0.06em; color: var(--cream); background: var(--brand-plum); border-radius: var(--radius); pointer-events: none; }
+        .set-stage-count { position: absolute; left: var(--space-3); top: var(--space-3); z-index: 2; padding: var(--space-1) var(--space-2); font-size: var(--text-2xs); line-height: 1.4; letter-spacing: 0.06em; color: var(--cream); background: var(--brand-plum); border-radius: var(--radius); pointer-events: none; }
         .set-tabs { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--space-1) var(--space-4) 0; }
         .set-tab { position: relative; z-index: 1; min-height: 48px; padding: var(--space-1) var(--space-3); display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px; align-items: center; column-gap: var(--space-3); text-align: left; line-height: 1.3; background: transparent; color: var(--color-on-ink-2); border-radius: var(--radius); transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out); }
         .set-tab:hover { background: var(--color-field-2); color: var(--color-paper); }
-        .set-tab-n { font-size: var(--text-xs); letter-spacing: 0.06em; }
+        .set-tab-n { font-size: var(--text-2xs); letter-spacing: 0.06em; }
         .set-tab-label { font-size: var(--text-lg); font-weight: 700; white-space: nowrap; color: var(--color-paper); }
         .set-tab-count { font-size: var(--text-sm); white-space: nowrap; }
         .set-tab-arrow { justify-self: end; opacity: 0.55; transition: transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out); }
@@ -1174,6 +1235,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .set-row .set-tag { margin-left: 0; background: var(--color-paper); color: var(--brand-plum); }
         .set-tag { display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; line-height: 22px; vertical-align: 2px; color: var(--color-paper); background: var(--color-accent); border-radius: var(--radius); white-space: nowrap; }
         .set-dishes { font-size: var(--text-sm); color: var(--color-on-ink-2); line-height: 1.6; margin-top: var(--space-1); }
+        /* English and Lao phrases can be longer than the card: they wrap instead of running off it */
+        .set-dishes :is(.l-en, .l-lo) .nb { white-space: normal; }
         .set-price { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
         .set-price .num { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; }
         .set-pp { font-size: var(--text-xs); color: var(--color-on-ink-2); white-space: nowrap; }
@@ -1486,17 +1549,18 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NPVTXNM9"
     height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div class="container">
-        <div class="marquee"><p class="marquee-text">${tt(phrasesHtml(settings.link_usp || DEFAULT_SETTINGS.link_usp, '·', ' '), phrasesHtml(settings.link_usp_en || DEFAULT_SETTINGS.link_usp_en, '·', ' '), phrasesHtml(settings.link_usp_zh || DEFAULT_SETTINGS.link_usp_zh, '·', ' '), phrasesHtml(settings.link_usp_lo || DEFAULT_SETTINGS.link_usp_lo, '·', ' '))}</p></div>
+        <div class="marquee"><h1 class="marquee-text">${tt(phrasesHtml(isCafe ? settings.link_usp_cafe || DEFAULT_SETTINGS.link_usp_cafe : settings.link_usp || DEFAULT_SETTINGS.link_usp, '·', ' '), phrasesHtml(settings.link_usp_en || DEFAULT_SETTINGS.link_usp_en, '·', ' '), phrasesHtml(settings.link_usp_zh || DEFAULT_SETTINGS.link_usp_zh, '·', ' '), phrasesHtml(settings.link_usp_lo || DEFAULT_SETTINGS.link_usp_lo, '·', ' '))}</h1></div>
         <div class="lang-row" role="group" aria-label="Language / ภาษา / 语言 / ພາສາ"><button type="button" class="lang-cell" data-lang="th" lang="th" onclick="setLang('th')">ไทย</button><button type="button" class="lang-cell" data-lang="en" lang="en" onclick="setLang('en')">English</button><button type="button" class="lang-cell" data-lang="zh" lang="zh-Hans" onclick="setLang('zh')">中文</button><button type="button" class="lang-cell" data-lang="lo" lang="lo" onclick="setLang('lo')">ລາວ</button></div>
 
         <header class="masthead">
             <div class="brand">
                 <img src="${optImg(logoUrl, 120, 80)}" alt="${shopName}" class="logo-box" width="48" height="48">
-                <h1 class="shop-name"><span class="shop-title">${escapeHtml(mastTitle)}</span><span class="shop-sub">${escapeHtml(mastSub)}</span></h1>
+                <div class="shop-name"><span class="shop-title">${escapeHtml(mastTitle)}</span><span class="shop-sub">${escapeHtml(mastSub)}</span></div>
             </div>
             <!-- Live status: can I go now? -->
             <div class="status-cell" aria-live="polite">
                 <span class="fact-val" id="open-status" data-hours="${hours}" data-closed="${closedDays.join(',')}">${closedDays.length ? tt(closedTh, closedEn, closedZh, closedLo) : `<span class="dot"></span> ${tt('เปิดทุกวัน', 'Open daily')}`}</span>
+                <span class="table-status nb" id="table-status" hidden></span>
                 <span class="fact-note nb" id="status-hours">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>
                 <span class="kitchen-note" id="kitchen-note" hidden></span>
             </div>
@@ -1544,7 +1608,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         ${moods.length > 1 ? `<!-- What do you feel like eating: mood first, party size further down -->
         <section class="moods" aria-labelledby="moods-title">
-            <h2 class="moods-title" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากกิน</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么吃？', 'ມື້ນີ້ຢາກກິນແບບໃດ')}</h2>
+            <h2 class="moods-title" id="moods-title">${tt('<span class="nb">วันนี้</span><span class="nb">อยากมา</span><span class="nb">แบบไหน</span>', 'What’s your mood?', '今天想怎么过？', 'ມື້ນີ້ຢາກມາແບບໃດ')}</h2>
             <div class="mood-grid" role="tablist" aria-labelledby="moods-title">
                 ${moods.map((m, i) => `<button type="button" class="mood" role="tab" id="mood-${m.key}" aria-controls="mood-list-${m.key}" aria-selected="${i === 0}" onclick="selectMood('${m.key}')">
                     <img src="${optImg(m.photo, 420)}" alt="" width="280" height="175" loading="lazy" decoding="async">
@@ -1582,7 +1646,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 <h2 class="sets-title" id="sets-title">${tt('<span class="nb">เพิ่งมาครั้งแรก?</span> <span class="nb">เลือกชุดตามจำนวนคน</span>', '<span class="nb">First time here?</span><br>Pick by group size')}</h2>
                 <p class="sets-walkin">${tt('ไม่ต้องจองก็มาได้ · walk-in ได้เลย มีที่จอดรถ', 'No booking needed · walk in anytime · parking')}</p>
                 <a href="#btn-full-menu" class="sets-menu-link" onclick="jumpToFullMenu(event)">${tt(`หรือดูเมนูทั้งหมด ${menuItems.length} รายการ`, `Or see the full menu · ${menuItems.length} items`, `或查看完整菜单 · ${menuItems.length} 项`, `ຫຼື ເບິ່ງເມນູທັງໝົດ ${menuItems.length} ລາຍການ`)} <span class="arrow">↓</span></a>
-                <div class="sets-mark" aria-hidden="true"><span class="sets-mark-row"><span class="sets-mark-en">THAI</span></span><span class="sets-mark-row"><span class="sets-mark-th">รสใต้</span></span></div>
+                <div class="sets-mark" aria-hidden="true"><span class="sets-mark-row"><span class="sets-mark-en">BOLD</span></span><span class="sets-mark-row"><span class="sets-mark-th">รสชัด</span></span></div>
             </div>
             ${setGroups.length > 1 ? `
             <div class="set-tabs" role="tablist" aria-label="มากี่คน">
@@ -1803,6 +1867,13 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 <span>Facebook<span class="row-sub">In the haus</span></span>
                 <span class="arrow">→</span>
             </a>
+            ${isCafe ? `<a href="/link" class="row-link" onclick="trackClick('click_link_page', '/link')">
+                <span>${tt('ร้านอาหารริมโขง นครพนม', 'Riverside restaurant, Nakhon Phanom', '那空拍侬湄公河畔餐厅', 'ຮ້ານອາຫານແຄມຂອງ ນະຄອນພະນົມ')}<span class="row-sub">${tt('ดูหน้าอาหารของร้าน', 'See our food page', '查看本店餐点', 'ເບິ່ງໜ້າອາຫານຂອງຮ້ານ')}</span></span>
+                <span class="arrow">→</span>
+            </a>` : `<a href="/cafe" class="row-link" onclick="trackClick('click_cafe_page', '/cafe')">
+                <span>${tt('คาเฟ่ริมโขง นครพนม', 'Mekong riverside café, Nakhon Phanom', '那空拍侬湄公河畔咖啡馆', 'ຄາເຟ່ແຄມຂອງ ນະຄອນພະນົມ')}<span class="row-sub">${tt('กาแฟ มัทฉะ และเครื่องดื่มแนะนำ', 'Coffee, matcha and drinks to try', '咖啡、抹茶和推荐饮品', 'ກາເຟ ມັດສະ ແລະ ເຄື່ອງດື່ມແນະນຳ')}</span></span>
+                <span class="arrow">→</span>
+            </a>`}
             <a href="/qa" class="row-link" onclick="trackClick('click_faq', '/qa')">
                 <span>${tt('คำถามที่พบบ่อย', 'FAQ')}<span class="row-sub">${tt('รวมคำถามที่ลูกค้าถามบ่อย', 'Questions guests often ask')}</span></span>
                 <span class="arrow">→</span>
@@ -1821,7 +1892,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         <!-- Footer: dense colophon -->
         <footer>
             <div class="footer-brand">${shopName}</div>
-            <div class="footer-sub">จริตจัด รสชัดเจน · Real Southern Taste</div>
+            <div class="footer-sub">จริตจัด รสชัดเจน · We Make It Bold</div>
             <p class="footer-seo">ในบ้าน นครพนม · ร้านอาหารและคาเฟ่ริมโขงสำหรับคนที่มองหาร้านน่านั่งในนครพนม · อาหารรสชัด กาแฟ และเครื่องดื่ม มื้อกลางวันถึงมื้อค่ำ · ร้านเด็ดนครพนม · ร้านอาหารริมโขงใกล้ฉัน · คาเฟ่ นครพนม · ร้านกาแฟ นครพนม · จริตจัด รสชัดเจน ที่นี่นครพนม</p>
             <div class="footer-copy">© ${new Date().getFullYear()} In the haus · Nakhon Phanom</div>
         </footer>
@@ -2271,6 +2342,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         // ─── OPEN / CLOSED STATUS (Asia/Bangkok, from the hours text) ───
         // Named so the live countdown can refresh it the moment the shop opens or closes.
+        let hausIsOpen = false;
         function updateOpenStatus() {
             const el = document.getElementById('open-status');
             if (!el) return;
@@ -2289,6 +2361,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const wd = bangkokWeekday();
                 const isOpen = (now >= open && now < close && closedDays.indexOf(wd) < 0)
                     || (now + 24 * 60 >= open && now + 24 * 60 < close && closedDays.indexOf((wd + 6) % 7) < 0);
+                hausIsOpen = isOpen;
                 const closedToday = !isOpen && closedDays.indexOf(wd) >= 0;
                 // Next opening: today if it has not opened yet, otherwise the next day that is not a closed day
                 let gap = now < open ? 0 : 1;
@@ -2297,7 +2370,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 const at = m[1] + ':' + m[2];
                 const shut = closedToday ? ['วันนี้ร้านหยุด', 'Closed today', '今日休息', 'ມື້ນີ້ຮ້ານປິດ'] : ['ปิดอยู่', 'Closed', '已打烊', 'ປິດຢູ່'];
                 const opens = gap >= 2
-                    ? ['เปิดวัน' + HAUS_DAY_NAMES.th[nextDay] + ' ' + at + ' น.', 'opens ' + HAUS_DAY_NAMES.en[nextDay].slice(0, 3) + ' ' + at, HAUS_DAY_NAMES.zh[nextDay] + ' ' + at + ' 开门', 'ເປີດ' + HAUS_DAY_NAMES.lo[nextDay] + ' ' + at]
+                    ? ['เปิด' + HAUS_DAY_NAMES.th[nextDay] + ' ' + at + ' น.', 'opens ' + HAUS_DAY_NAMES.en[nextDay].slice(0, 3) + ' ' + at, HAUS_DAY_NAMES.zh[nextDay] + ' ' + at + ' 开门', 'ເປີດ' + HAUS_DAY_NAMES.lo[nextDay] + ' ' + at]
                     : closedToday
                         ? ['เปิดพรุ่งนี้ ' + at + ' น.', 'opens tomorrow ' + at, '明天 ' + at + ' 开门', 'ເປີດມື້ອື່ນ ' + at]
                         : ['เปิด ' + at + ' น.', 'opens ' + at, at + ' 开门', 'ເປີດ ' + at];
@@ -2340,9 +2413,54 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     }
                     if (!note.hidden && hoursLine) hoursLine.hidden = true;
                 }
+                showTableLevel();
             } catch(e) {}
         }
+
+        // ─── FREE TABLES: "มีโต๊ะว่าง" / "ใกล้เต็ม" under the open sign, asked again every minute while the page is in view ───
+        // Shown only while the shop takes orders: the last-order note has the same spot and says more by then.
+        var hausTables = '';
+        function showTableLevel() {
+            const line = document.getElementById('table-status');
+            const note = document.getElementById('kitchen-note');
+            if (!line) return;
+            const on = hausIsOpen && hausTables && (!note || note.hidden);
+            if (on && line.dataset.level !== hausTables) {
+                line.dataset.level = hausTables;
+                line.className = 'table-status nb ' + hausTables;
+                line.innerHTML = hausTables === 'busy' ? TT('ใกล้เต็ม', 'Almost full', '快满座了', 'ໃກ້ເຕັມແລ້ວ') : TT('มีโต๊ะว่าง', 'Tables free', '有空位', 'ມີໂຕະຫວ່າງ');
+            }
+            line.hidden = !on;
+        }
         updateOpenStatus();
+        (function() {
+            const EVERY = 60000, RETRY = 5000;
+            let timer = 0, askedAt = 0, misses = 0;
+            function ask() {
+                clearTimeout(timer);
+                if (document.hidden) return; // visibilitychange asks again when the page is back in view
+                timer = setTimeout(ask, EVERY);
+                if (!hausIsOpen) return;
+                askedAt = Date.now();
+                fetch('/link?part=tables').then(function(r) { return r.ok ? r.json() : {}; }).then(function(d) {
+                    return d.level === 'free' || d.level === 'busy' ? d.level : '';
+                }).catch(function() { return ''; }).then(function(level) {
+                    // One answer can be lost (a cold server, a weak signal): keep the last level and ask again soon.
+                    // After a second miss the line goes away; after a third, back to once a minute.
+                    misses = level ? 0 : misses + 1;
+                    if (level || misses > 1) hausTables = level;
+                    showTableLevel();
+                    if (misses && misses < 3 && !document.hidden) { clearTimeout(timer); timer = setTimeout(ask, RETRY); }
+                });
+            }
+            document.addEventListener('visibilitychange', function() {
+                if (document.hidden) clearTimeout(timer);
+                else if (Date.now() - askedAt >= EVERY) ask();
+                else { clearTimeout(timer); timer = setTimeout(ask, EVERY - (Date.now() - askedAt)); }
+            });
+            // Just after the first paint, not on load: slow photos further down would hold the line back
+            timer = setTimeout(ask, 1200);
+        })();
 
         // ─── LIVE COUNTDOWN in the hours card: last order / closing / opening ───
         // Shown only when the next change is an hour away or less: minutes only ("38 นาที"), seconds
@@ -3044,6 +3162,22 @@ export default async function handler(req, res) {
             res.setHeader('Content-Type', 'text/html; charset=utf-8')
             res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate')
             return res.status(200).send(html)
+        }
+
+        // 2b. Free tables right now: asked for by the open page once a minute. No answer = the page shows nothing.
+        if (parsedUrl.searchParams.get('part') === 'tables') {
+            let level = ''
+            try {
+                level = await Promise.race([
+                    fetchTableLevel(),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('Supabase fetch timeout')), 2500))
+                ])
+            } catch (err) {
+                console.warn('[api/link] Table level unavailable:', err.message)
+            }
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.setHeader('Cache-Control', level ? 'public, max-age=0, s-maxage=30, stale-while-revalidate=30' : 'no-store')
+            return res.status(200).send(JSON.stringify({ level }))
         }
 
         // 3. Fetch or retrieve in-memory cached data for /link

@@ -1,6 +1,6 @@
 # IN THE HAUS Booking & Menu
 
-Rim Khong, Nakhon Phanom. Southern Thai restaurant and riverside cafe.
+Rim Khong, Nakhon Phanom. All-day riverside restaurant and cafe with bold flavours: Southern Thai, Isan and Japanese-style dishes, mild options, coffee and drinks.
 
 ## Core Pages
 - [Home Page](https://haustable.vercel.app/)
