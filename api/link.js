@@ -982,6 +982,20 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                 if (l === 'lo') loadLaoFont();
             } catch (e) {}
         })();
+        // The opening is sized from the screen height, read once before the first paint. The bars of LINE, Facebook and
+        // phone browsers fold away on scroll and make the screen taller; following that made the words jump in size.
+        // Read again only when the width changes (the phone is turned).
+        (function() {
+            var root = document.documentElement, w = 0;
+            function lock() {
+                if (root.clientWidth === w || window.innerHeight < 200) return;
+                w = root.clientWidth;
+                root.style.setProperty('--vh0', window.innerHeight + 'px');
+                root.toggleAttribute('data-short', window.innerHeight <= 740);
+            }
+            lock();
+            window.addEventListener('resize', lock, { passive: true });
+        })();
     </script>
     <style>
         /* Hallmark · macrostructure: Catalogue · tone: Thai twist modern · anchor hue: 348 plum
@@ -1145,10 +1159,10 @@ function generateStandaloneLandingHtml(data, opts = {}) {
            tucked behind the umbrella and one behind the last letter. The first word is there from the first paint; the reply
            rises after a breath, then the dots arrive and stay; they wag when the guest scrolls (script: DOTS WAG).
            Transform and opacity only, and the space is reserved.
-           --w is the page width, --h the height left above the bottom bar, --lw the width of the words: full width when
+           --w is the page width, --h the height left above the bottom bar (--vh0: the screen height, read once in the head), --lw the width of the words: full width when
            there is room under the umbrella, smaller on short screens, and never so tall that they climb onto the shop sign
            (it ends at half the page width). */
-        .story { --w: min(100vw, 560px); --sub: 80px; --h: max(min(var(--w) * 1.34, 100svh - 250px), var(--w) * 0.87 + var(--sub)); --lw: max(min(var(--w) * 0.92, (var(--h) - var(--w) * 0.7 - var(--sub)) / 0.482), var(--w) * 0.74); --dot: calc(var(--w) * 0.2); position: relative; isolation: isolate; overflow: hidden; height: var(--h); background: var(--brand-plum); color: var(--color-paper); }
+        .story { --w: min(100vw, 560px); --sub: 80px; --h: max(min(var(--w) * 1.34, var(--vh0, 100svh) - 250px), var(--w) * 0.87 + var(--sub)); --lw: max(min(var(--w) * 0.92, (var(--h) - var(--w) * 0.7 - var(--sub)) / 0.482), var(--w) * 0.74); --dot: calc(var(--w) * 0.2); position: relative; isolation: isolate; overflow: hidden; height: var(--h); background: var(--brand-plum); color: var(--color-paper); }
         .story-photo { position: absolute; inset: 0 0 auto; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; object-position: top; }
         .story-body { position: absolute; inset: auto 0 0 0; display: flex; flex-direction: column; align-items: center; padding: 32px var(--space-4) var(--space-5); text-align: center; }
         /* Plum shade under the words, below the dots, so it never greys them */
@@ -1178,13 +1192,23 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .story-dot.roll > span { transform: rotate(8deg); }
         @media (max-width: 359px) { .story-sub .nb { display: inline-block; white-space: normal; } }
         /* Short screens: the words sit higher, over the umbrella, so the first dot moves up and out of their way */
-        @media (max-height: 740px) { .story-dot.up { left: 5%; top: 25%; } .story-dot.roll { top: calc(var(--dot) * -0.62); } }
+        html[data-short] .story-dot.up { left: 5%; top: 25%; }
+        html[data-short] .story-dot.roll { top: calc(var(--dot) * -0.62); }
         @media (prefers-reduced-motion: no-preference) {
             .story-l { animation: story-rise 420ms var(--ease-out) backwards; animation-delay: calc(500ms + var(--i) * 55ms); }
             .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--i) * 57ms); }
             .story-dot.up > span { animation: story-peek 480ms var(--ease-out) 1000ms backwards; }
             .story-dot.roll > span { animation: story-roll 640ms var(--ease-out) 1150ms backwards; }
+            /* The words grow with the scroll and shrink back with it, over the first 320px. The script WORDS GROW measures
+               how much room there is, and does the same by hand where the browser has no scroll timeline. */
+            .story-line { transform-origin: 50% var(--zoom-y, 0); }
+            @supports (animation-timeline: scroll()) {
+                .story-line { animation: story-zoom linear both; animation-timeline: scroll(root); animation-range: 0px 320px; }
+                .story-sub { animation: story-nudge linear both; animation-timeline: scroll(root); animation-range: 0px 320px; }
+            }
         }
+        @keyframes story-zoom { from { transform: scale(1); } to { transform: scale(var(--zoom, 1)); } }
+        @keyframes story-nudge { from { transform: translateY(0); } to { transform: translateY(var(--nudge, 0px)); } }
         @keyframes story-say { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
         @keyframes story-rise { from { transform: translateY(460px); } to { transform: none; } }
         @keyframes story-peek { from { transform: translateY(110%) rotate(-50deg); } to { transform: rotate(-8deg); } }
@@ -2252,6 +2276,40 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             document.querySelectorAll('.lang-cell').forEach(function(b) { b.setAttribute('aria-pressed', String(b.dataset.lang === cur)); });
         };
         setLang.sync();
+
+        // ─── OPENING: THE WORDS GROW WITH THE SCROLL ───
+        // Up to 1.2 times, or until they are 95% of the page width. They grow down as far as the sub line can give way
+        // (18px, it moves with them) and the rest up, so nothing is cut (owner 2026-12-29: smooth, never in one step).
+        (function() {
+            const story = document.querySelector('.story'), line = document.querySelector('.story-line'), sub = document.querySelector('.story-sub');
+            if (!story || !line || !sub || REDUCED_MOTION) return;
+            let zoom = 1, nudge = 0, width = 0;
+            const measure = function() {
+                if (story.offsetWidth === width) return;
+                width = story.offsetWidth;
+                const h = line.offsetHeight;
+                zoom = Math.max(1, Math.min(1.2, width * 0.95 / line.offsetWidth));
+                const grow = h * (zoom - 1);
+                nudge = Math.min(grow, 18);
+                story.style.setProperty('--zoom', zoom.toFixed(4));
+                story.style.setProperty('--zoom-y', (grow ? h * (1 - nudge / grow) : 0).toFixed(1) + 'px');
+                story.style.setProperty('--nudge', nudge.toFixed(1) + 'px');
+            };
+            measure();
+            window.addEventListener('resize', measure, { passive: true });
+            if (window.CSS && CSS.supports && CSS.supports('animation-timeline: scroll()')) return;
+            // Older Safari: follow the scroll a little behind it, so a coarse scroll still reads as one movement
+            let at = 0, frame = 0;
+            const step = function() {
+                const to = Math.max(0, Math.min(1, window.scrollY / 320));
+                at += (to - at) * 0.25;
+                if (Math.abs(to - at) < 0.002) at = to;
+                line.style.transform = 'scale(' + (1 + (zoom - 1) * at) + ')';
+                sub.style.transform = 'translateY(' + nudge * at + 'px)';
+                frame = at === to ? 0 : requestAnimationFrame(step);
+            };
+            window.addEventListener('scroll', function() { if (!frame) frame = requestAnimationFrame(step); }, { passive: true });
+        })();
 
         // ─── OPENING: THE DOTS WAG WHEN THE GUEST SCROLLS ───
         // They stay where they are and rock a little larger, so the eye catches "ดี!" and then "ริมโขง" (owner 2026-12-29).
