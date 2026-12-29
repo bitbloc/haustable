@@ -18,6 +18,7 @@ Converted exactly from the brand hex values. Neutrals are tinted toward plum (hu
 | `--brand-plum-2` | `#571C3E` | `oklch(33.03% 0.0965 348.04)` | Raised surface / secondary button on plum |
 | `--brand-plum-3` | `#6E3855` | `oklch(41.92% 0.0851 347.97)` | Hover and dividers on plum (not for text) |
 | `--on-plum-2` | `#D0B5C1` | `oklch(79.98% 0.0348 349.28)` | Secondary text on plum |
+| `--poster-plum` | `#6F135B` | `oklch(37.79% 0.1466 338.81)` | ONLY the round dots of the shop's posters, on the `/link` opening (cream text 9.79:1) |
 | `--action-primary` | `#1A1A1A` | `oklch(21.78% 0 0)` | ONE primary action per screen: charcoal fill, cream text (`--on-action`) |
 | `--action-primary-hover` | `#292527` | `oklch(26.96% 0.0069 345.80)` | Pressed / hover primary |
 | `charcoal` `--charcoal` | `#1A1A1A` | `oklch(21.78% 0 0)` | Ink on light surfaces; POS / bar dark theme background |
@@ -70,6 +71,7 @@ Converted exactly from the brand hex values. Neutrals are tinted toward plum (hu
 - **SOV_monomon**: headlines only (page and section titles, hero lines). Self-hosted subset `public/fonts/sov-monomon-*.woff2`; the only font the React app preloads. It has one weight (400): never ask for bold (the `@font-face` covers 100-900 so the browser never fakes a bold).
 - **IBM Plex Sans Thai**: all readable Thai and body text, buttons, item names. Self-hosted woff2, split into Thai and Latin subsets per weight in use.
 - **DM Mono** (400, 500): Latin labels and numbers: prices, times, totals, counts, codes. Self-hosted woff2.
+- **HAUSWORK SLAB Mono** (the shop's own poster typeface): lettering only, never a webfont. The big words on the `/link` opening are SVG outlines in `api/_link-lettering.js`, made by `scripts/build-link-lettering.py`; the words on the food cards are images.
 - No other families in product UI (no Geist, Switzer, Cabinet Grotesk, Inter, Space Mono, Instrument Serif). Bergen Mono is not used anywhere.
 - Every webfont uses `font-display: swap`. Hero / LCP content never waits on a webfont.
 - `/link` (the ads page) preloads no font: its `@font-face` rules live in `public/fonts/link-fonts.css`, linked without blocking, so font files start after the first paint. Measured 2026-11-17 (Lighthouse mobile, 3 runs): inline `@font-face` moved FCP from ~1.0s to ~1.8s, and a SOV_monomon preload alone cost ~200ms of LCP by competing with the LCP photo.
@@ -89,6 +91,7 @@ Converted exactly from the brand hex values. Neutrals are tinted toward plum (hu
   - **Food cards**: the taste word rises behind the dish when a card is in view (0.4-0.87 s per letter group by tempo) and folds back when it leaves (0.32 s); the scene pushes in 1 → 1.035 over 6 s. Only on swipe or scroll, never by itself.
   - **Set chooser photo stage**: on a tap, the new set photo enters from the side with a blur of at most 12 px, a scale of at most 1.08 and a fade, while the old photo leaves the other way; at most 0.45 s, ease `cubic-bezier(0.2, 0.8, 0.2, 1)`. Blur only on the photo, never on text. The text around it keeps the 120-180 ms rule.
   - Both use Motion (motion.dev, `motion/mini`, WAAPI) loaded on demand, run on the compositor (`transform`, `opacity`, `filter`), never on the first paint, and are still under reduced motion.
+- **Poster opening on `/link`** (owner, 2026-12-29): plays once and is longer than 180ms: the reply rises letter by letter (420ms each), then one plum dot comes up from behind the umbrella and one rolls in (480 / 640ms). The dots leave tied to the scroll. Photo, first word and sub line are on the first paint, unanimated. Transform only, no overshoot, no loop.
 - Always honour `prefers-reduced-motion: reduce` (no motion, instant state changes).
 - The first paint is never animated.
 

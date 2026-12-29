@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import fs from 'fs'
 import path from 'path'
 import { LINK_CARDS } from './_link-cards.js'
+import { LETTERING } from './_link-lettering.js'
 import { STORY_PHOTO_URL, BUILT_STORY_PHOTO } from './_link-photo.js'
 
 const supabaseUrl = 'https://lxfavbzmebqqsffgyyph.supabase.co'
@@ -119,14 +120,16 @@ const DEFAULT_SETTINGS = {
     link_cafe_picks: "อเมริกาโน่ยูสุ, อเมริกาโน่ส้ม, โกโก้ - มินต์, มัทฉะยูสุเฮาส์, อเมริกาโน่มะพร้าว, ลาเต้ (เย็น)"
 }
 
-// Opening line of /link: `say` is on screen from the first paint, `reply` lands a beat later, one spoken chunk at a
-// time (owner 2026-12-25). It leads with the shop's own words, not a region: จริตจัด รสชัดเจน, a place for any hour of
-// the day (owner 2026-12-27). No alcohol here: Thai law limits advertising it. Each language has its own line.
+// Opening line of /link: `say` is on screen from the first paint, `reply` lands a beat later (owner 2026-12-25). It leads
+// with the shop's own words, not a region: จริตจัด รสชัดเจน, a place for any hour of the day (owner 2026-12-27). No alcohol
+// here: Thai law limits advertising it. Each language has its own line.
+// Thai and English are drawn with the outlines in _link-lettering.js: after changing those words here, change them in
+// scripts/build-link-lettering.py too and run it. `dots` are the two plum dots of the shop's posters (owner 2026-12-29).
 const STORY = {
-    th: { say: 'จริตจัด', reply: ['รส', 'ชัดเจน'], sub: 'มื้อเที่ยง กาแฟบ่าย ยาวถึงมื้อค่ำ · ริมโขง ขับรถ 2 นาทีจากลานพญานาค' },
-    en: { say: 'Big attitude.', reply: ['Bold', 'flavour.'], sub: 'Lunch, coffee, long dinners · By the Mekong, 2 min from Naga Square' },
-    zh: { say: '有态度', reply: ['够', '味道'], sub: '午餐、下午咖啡、晚餐，全天都能来 · 湄公河畔，距那伽广场车程 2 分钟' },
-    lo: { say: 'ລົດຊາດຈັດຈ້ານ', reply: ['ນັ່ງໄດ້', 'ໝົດມື້'], sub: 'ເຂົ້າທ່ຽງ ກາເຟບ່າຍ ຮອດເຂົ້າແລງ · ແຄມຂອງ ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
+    th: { say: 'จริตจัด', reply: ['รส', 'ชัดเจน'], dots: ['ดี!', 'ริม<br>โขง'], sub: 'มื้อเที่ยง กาแฟบ่าย ยาวถึงมื้อค่ำ · ขับรถ 2 นาทีจากลานพญานาค' },
+    en: { say: 'Big attitude.', reply: ['Bold', 'flavour.'], dots: ['Good!', 'By the<br>Mekong'], sub: 'Lunch, coffee, long dinners · 2 min from Naga Square' },
+    zh: { say: '有态度', reply: ['够', '味道'], dots: ['好！', '湄公<br>河畔'], sub: '午餐、下午咖啡、晚餐，全天都能来 · 距那伽广场车程 2 分钟' },
+    lo: { say: 'ລົດຊາດຈັດຈ້ານ', reply: ['ນັ່ງໄດ້', 'ໝົດມື້'], dots: ['ດີ!', 'ແຄມ<br>ຂອງ'], sub: 'ເຂົ້າທ່ຽງ ກາເຟບ່າຍ ຮອດເຂົ້າແລງ · ຂັບລົດ 2 ນາທີຈາກລານພະຍານາກ' }
 }
 // Shop front photo behind the line, cut to 4:5 from the top (the shop sign sits high in the frame).
 // `avif` = the light copies on our own address, only while they were made from this same photo
@@ -154,11 +157,16 @@ export function buildMoods(menuItems, picks) {
         return { key: m.key, title: m.title, sub: m.sub(from), items, photo, note: m.note }
     }).filter(m => m.items.length > 0 && m.photo)
 }
-// The reply waits for a breath, then lands in spoken chunks. Latin words need their spaces kept between the chunks.
-function storyLineHtml(lang) {
+// The reply waits for a breath, then lands letter by letter (drawn words) or in spoken chunks (Chinese and Lao, set in
+// type). Latin words need their spaces kept between the chunks.
+export function storyLineHtml(lang) {
     const { say, reply } = STORY[lang]
     const gap = lang === 'en' ? ' ' : ''
-    return `<span class="story-say">${say}</span><span class="story-reply">${reply.map((w, i) => `<span class="story-w" style="--w:${i}">${w}</span>`).join(gap)}</span>`
+    const drawn = LETTERING[lang]
+    if (!drawn) return `<span class="story-say">${say}</span><span class="story-reply">${reply.map((w, i) => `<span class="story-w" style="--i:${i * 3}">${w}</span>`).join(gap)}</span>`
+    let i = 0
+    const row = (line, cls) => `<svg class="${cls}" viewBox="0 0 2000 ${line.h}" aria-hidden="true">${line.d.map(d => cls === 'story-say' ? `<path d="${d}"/>` : `<path class="story-l" style="--i:${i++}" d="${d}"/>`).join('')}</svg>`
+    return `<span class="fc-vh">${say} ${reply.join(gap)}</span>${drawn.say.map(l => row(l, 'story-say')).join('')}${drawn.reply.map(l => row(l, 'story-reply')).join('')}`
 }
 // Guest review shown with its dish (menu item 10), from the shop's Google reviews. Thai is the guest's own wording.
 const REVIEW = {
@@ -987,6 +995,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             --brand-plum-2: oklch(33.03% 0.0965 348.04);    /* #571C3E */
             --brand-plum-3: oklch(41.92% 0.0851 347.97);    /* #6E3855 */
             --on-plum-2: oklch(79.98% 0.0348 349.28);       /* #D0B5C1 */
+            --poster-plum: oklch(37.79% 0.1466 338.81);     /* #6F135B, the dots on the shop's posters; cream on it 9.79:1 */
             /* Primary action: charcoal with cream text (lime retired 2026-11-17: too loud) */
             --action-primary: oklch(21.78% 0 0);            /* #1A1A1A */
             --action-primary-hover: oklch(26.96% 0.0069 345.80); /* #292527 */
@@ -1132,30 +1141,60 @@ function generateStandaloneLandingHtml(data, opts = {}) {
 
         /* First-time set chooser: the page's one dark field, so the first decision is read first.
          * Inside it the starter set is a light card with a large photo; the other sets are dark tiles. */
-        /* Opening line: the shop talking. The first half is there from the first paint; the reply comes after a breath,
-           one spoken chunk at a time, the last one a touch later because that is where the voice lands. Plays once.
-           Pure CSS on opacity/transform; the space is reserved, so nothing below moves. */
-        /* The line sits on the photo, below the shop sign (the sign ends at half the page width). Height: 4:5, less when the
-           bottom bar would cover the line, never so little that the line climbs onto the sign. */
-        .story { position: relative; overflow: hidden; background: var(--brand-plum); color: var(--color-paper); height: min(125vw, 600px, 100svh - 260px); min-height: calc(min(50vw, 280px) + 216px); }
-        .story-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-        .story-body { position: absolute; inset: auto 0 0 0; padding: 72px var(--space-4) var(--space-5); text-align: center; background: linear-gradient(to top, oklch(25.18% 0.1001 348.33 / 0.94), oklch(25.18% 0.1001 348.33 / 0.82) 70%, oklch(25.18% 0.1001 348.33 / 0)); }
-        .story-line { font-family: var(--font-display); font-size: 44px; font-weight: 700; line-height: 1.35; }
-        /* Tighter than the 1.5 Thai rule: one short fixed line with no lower vowels, and the two halves are one sentence (owner 2026-12-25) */
-        .story-line .l-th { line-height: 1.08; }
-        .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 40px; }
-        .story-line .l-en:not(.l-th) { font-size: 32px; }
-        .story-say, .story-reply { display: block; }
+        /* Opening: laid out like the shop's own posters (owner 2026-12-29). Words as wide as the photo, two plum dots, one
+           tucked behind the umbrella and one behind the last letter. The first word is there from the first paint; the reply
+           rises after a breath, then the dots arrive. Plays once, transform and opacity only, and the space is reserved.
+           --w is the page width, --h the height left above the bottom bar, --lw the width of the words: full width when
+           there is room under the umbrella, smaller on short screens, and never so tall that they climb onto the shop sign
+           (it ends at half the page width). */
+        .story { --w: min(100vw, 560px); --sub: 80px; --h: max(min(var(--w) * 1.34, 100svh - 250px), var(--w) * 0.87 + var(--sub)); --lw: max(min(var(--w) * 0.92, (var(--h) - var(--w) * 0.7 - var(--sub)) / 0.482), var(--w) * 0.74); --dot: calc(var(--w) * 0.2); position: relative; isolation: isolate; overflow: hidden; height: var(--h); background: var(--brand-plum); color: var(--color-paper); }
+        .story-photo { position: absolute; inset: 0 0 auto; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; object-position: top; }
+        .story-body { position: absolute; inset: auto 0 0 0; display: flex; flex-direction: column; align-items: center; padding: 32px var(--space-4) var(--space-5); text-align: center; }
+        /* Plum shade under the words, below the dots, so it never greys them */
+        .story-body::before { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, oklch(25.18% 0.1001 348.33) 14%, oklch(25.18% 0.1001 348.33 / 0.88) 48%, oklch(25.18% 0.1001 348.33 / 0.66) 70%, oklch(25.18% 0.1001 348.33 / 0.3) 88%, oklch(25.18% 0.1001 348.33 / 0)); }
+        .story-line { position: relative; z-index: 2; width: var(--lw); font-family: var(--font-display); font-weight: 700; }
+        .story-line svg { display: block; width: 100%; height: auto; fill: currentColor; }
+        .story-line svg + svg { margin-top: calc(var(--lw) * 0.012); }
+        /* Four short lines in English: a little narrower, so the stack is as tall as the two Thai lines */
+        .story-line .l-en svg { width: 86%; margin-inline: auto; }
+        .story-line .l-en svg + svg { margin-top: calc(var(--lw) * 0.017); }
+        .story-line > :is(.l-zh, .l-lo) > span { display: block; }
+        .story-line > .l-zh { font-size: calc(var(--lw) * 0.22); line-height: 1.15; }
+        .story-line > .l-lo { font-size: calc(var(--lw) * 0.125); line-height: 1.5; }
         .story-w { display: inline-block; }
-        .story-sub { margin-top: var(--space-2); font-size: var(--text-md); }
-        @media (max-width: 359px) { .story-line { font-size: 36px; } .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 32px; } .story-line .l-en:not(.l-th) { font-size: 28px; } .story-sub .nb { display: inline-block; white-space: normal; } }
-        /* Short screens (small phones, in-app browsers): keep both halves of the line above the bottom bar */
-        @media (max-height: 640px) { .story { min-height: calc(min(50vw, 280px) + 186px); } .story-body { padding-bottom: var(--space-4); } .story-line { font-size: 36px; } .story-line :is(.l-zh, .l-lo):not(.l-th) { font-size: 34px; } }
+        .story-sub { position: relative; z-index: 2; margin-top: var(--space-4); font-size: var(--text-md); }
+        /* The umbrella's top edge in the photo: the first dot only shows above it */
+        .story-peek { position: absolute; z-index: 1; inset: 0 0 auto; aspect-ratio: 4 / 5; pointer-events: none; clip-path: polygon(0 0, 100% 0, 100% 60%, 52.3% 55%, 44.4% 52.4%, 38.9% 50.4%, 28.9% 49.1%, 21.8% 48.8%, 18.5% 50.4%, 13.4% 52%, 8.8% 53%, 0 54.4%); }
+        .story-dot { position: absolute; width: var(--dot); height: var(--dot); pointer-events: none; }
+        .story-dot > span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--poster-plum); color: var(--color-paper); font-family: var(--font-display); font-size: calc(var(--w) * 0.053); line-height: 1.05; text-align: center; }
+        .story-dot.up { left: 12.5%; top: 34.5%; }
+        .story-dot.up > span { font-size: calc(var(--w) * 0.068); }
+        .story-dot .l-en:not(.l-th) { font-size: 0.84em; }
+        .story-dot.up > span { transform: rotate(-8deg); }
+        .story-dot.roll { z-index: -1; right: calc(var(--lw) * -0.02); top: calc(var(--dot) * -0.56); }
+        .story-dot.roll > span { transform: rotate(8deg); }
+        @media (max-width: 359px) { .story-sub .nb { display: inline-block; white-space: normal; } }
+        /* Short screens: the words sit higher, over the umbrella, so the first dot moves up and out of their way */
+        @media (max-height: 740px) { .story-dot.up { left: 5%; top: 25%; } .story-dot.roll { top: calc(var(--dot) * -0.62); } }
         @media (prefers-reduced-motion: no-preference) {
-            .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--w) * 170ms); }
-            .story-w:last-child { animation-delay: calc(680ms + var(--w) * 170ms); }
+            .story-l { animation: story-rise 420ms var(--ease-out) backwards; animation-delay: calc(500ms + var(--i) * 55ms); }
+            .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--i) * 57ms); }
+            .story-dot.up > span { animation: story-peek 480ms var(--ease-out) 1000ms backwards; }
+            .story-dot.roll > span { animation: story-roll 640ms var(--ease-out) 1150ms backwards; }
+            /* Leaving: the dots go back the way they came, tied to the scroll. Browsers without scroll timelines keep them still. */
+            @supports (animation-timeline: view()) {
+                .story { view-timeline: --story; }
+                .story-dot { animation: linear both; animation-timeline: --story; animation-range: exit 0% exit 70%; }
+                .story-dot.up { animation-name: story-sink; }
+                .story-dot.roll { animation-name: story-roll-off; }
+            }
         }
         @keyframes story-say { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @keyframes story-rise { from { transform: translateY(460px); } to { transform: none; } }
+        @keyframes story-peek { from { transform: translateY(110%) rotate(-50deg); } to { transform: rotate(-8deg); } }
+        @keyframes story-roll { from { transform: translateX(180%) rotate(214deg); } to { transform: rotate(8deg); } }
+        @keyframes story-sink { to { transform: translateY(110%); } }
+        @keyframes story-roll-off { to { transform: translateX(180%) rotate(206deg); } }
 
         /* Mood doors: four photos, one question. The picked door's dishes show below; all lists share one grid cell,
            so switching never changes the height. */
@@ -1604,8 +1643,9 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         ${showStory ? `<!-- Opening: shop front, then the shop's own line -->
         <section class="story" aria-labelledby="story-line">
             <picture>${storyImg.avif ? `<source type="image/avif" srcset="${storyImg.avif}" sizes="${storyImg.sizes}">` : ''}<img class="story-photo" src="${storyImg.href}" srcset="${storyImg.srcset}" sizes="${storyImg.sizes}" alt="หน้าร้านในบ้าน นครพนม ตอนค่ำ" width="900" height="1125" loading="eager" fetchpriority="high"></picture>
+            <div class="story-peek" aria-hidden="true"><div class="story-dot up"><span>${tt(...['th', 'en', 'zh', 'lo'].map(l => STORY[l].dots[0]))}</span></div></div>
             <div class="story-body">
-                <h2 class="story-line" id="story-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}</h2>
+                <h2 class="story-line" id="story-line">${tt(...['th', 'en', 'zh', 'lo'].map(storyLineHtml))}<span class="story-dot roll" aria-hidden="true"><span>${tt(...['th', 'en', 'zh', 'lo'].map(l => STORY[l].dots[1]))}</span></span></h2>
                 <p class="story-sub">${tt(...['th', 'en', 'zh', 'lo'].map(l => phrasesHtml(STORY[l].sub, '·', ' ')))}</p>
             </div>
         </section>` : ''}
