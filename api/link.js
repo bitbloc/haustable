@@ -1143,7 +1143,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
          * Inside it the starter set is a light card with a large photo; the other sets are dark tiles. */
         /* Opening: laid out like the shop's own posters (owner 2026-12-29). Words as wide as the photo, two plum dots, one
            tucked behind the umbrella and one behind the last letter. The first word is there from the first paint; the reply
-           rises after a breath, then the dots arrive. Plays once, transform and opacity only, and the space is reserved.
+           rises after a breath, then the dots arrive and stay; they wag when the guest scrolls (script: DOTS WAG).
+           Transform and opacity only, and the space is reserved.
            --w is the page width, --h the height left above the bottom bar, --lw the width of the words: full width when
            there is room under the umbrella, smaller on short screens, and never so tall that they climb onto the shop sign
            (it ends at half the page width). */
@@ -1165,11 +1166,13 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         .story-sub { position: relative; z-index: 2; margin-top: var(--space-4); font-size: var(--text-md); }
         /* The umbrella's top edge in the photo: the first dot only shows above it */
         .story-peek { position: absolute; z-index: 1; inset: 0 0 auto; aspect-ratio: 4 / 5; pointer-events: none; clip-path: polygon(0 0, 100% 0, 100% 60%, 52.3% 55%, 44.4% 52.4%, 38.9% 50.4%, 28.9% 49.1%, 21.8% 48.8%, 18.5% 50.4%, 13.4% 52%, 8.8% 53%, 0 54.4%); }
-        .story-dot { position: absolute; width: var(--dot); height: var(--dot); pointer-events: none; }
-        .story-dot > span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--poster-plum); color: var(--color-paper); font-family: var(--font-display); font-size: calc(var(--w) * 0.053); line-height: 1.05; text-align: center; }
+        /* Pivot at the foot: the first dot rocks on the umbrella, the second on the letter */
+        .story-dot { position: absolute; width: var(--dot); height: var(--dot); pointer-events: none; transform-origin: 50% 88%; }
+        .story-dot > span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--poster-plum); color: var(--color-paper); font-family: var(--font-display); font-size: calc(var(--w) * 0.058); line-height: 1.05; text-align: center; }
         .story-dot.up { left: 12.5%; top: 34.5%; }
-        .story-dot.up > span { font-size: calc(var(--w) * 0.068); }
-        .story-dot .l-en:not(.l-th) { font-size: 0.84em; }
+        .story-dot.up > span { font-size: calc(var(--w) * 0.08); }
+        .story-dot .l-en:not(.l-th) { font-size: 0.76em; }
+        .story-dot.up .l-en:not(.l-th) { font-size: 0.7em; }
         .story-dot.up > span { transform: rotate(-8deg); }
         .story-dot.roll { z-index: -1; right: calc(var(--lw) * -0.02); top: calc(var(--dot) * -0.56); }
         .story-dot.roll > span { transform: rotate(8deg); }
@@ -1181,20 +1184,11 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             .story-w { animation: story-say 180ms var(--ease-out) backwards; animation-delay: calc(600ms + var(--i) * 57ms); }
             .story-dot.up > span { animation: story-peek 480ms var(--ease-out) 1000ms backwards; }
             .story-dot.roll > span { animation: story-roll 640ms var(--ease-out) 1150ms backwards; }
-            /* Leaving: the dots go back the way they came, tied to the scroll. Browsers without scroll timelines keep them still. */
-            @supports (animation-timeline: view()) {
-                .story { view-timeline: --story; }
-                .story-dot { animation: linear both; animation-timeline: --story; animation-range: exit 0% exit 70%; }
-                .story-dot.up { animation-name: story-sink; }
-                .story-dot.roll { animation-name: story-roll-off; }
-            }
         }
         @keyframes story-say { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
         @keyframes story-rise { from { transform: translateY(460px); } to { transform: none; } }
         @keyframes story-peek { from { transform: translateY(110%) rotate(-50deg); } to { transform: rotate(-8deg); } }
         @keyframes story-roll { from { transform: translateX(180%) rotate(214deg); } to { transform: rotate(8deg); } }
-        @keyframes story-sink { to { transform: translateY(110%); } }
-        @keyframes story-roll-off { to { transform: translateX(180%) rotate(206deg); } }
 
         /* Mood doors: four photos, one question. The picked door's dishes show below; all lists share one grid cell,
            so switching never changes the height. */
@@ -2258,6 +2252,32 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             document.querySelectorAll('.lang-cell').forEach(function(b) { b.setAttribute('aria-pressed', String(b.dataset.lang === cur)); });
         };
         setLang.sync();
+
+        // ─── OPENING: THE DOTS WAG WHEN THE GUEST SCROLLS ───
+        // They stay where they are and rock a little larger, so the eye catches "ดี!" and then "ริมโขง" (owner 2026-12-29).
+        // One wag per swipe: a new one starts only after the last has ended and the dots have rested. Still when nobody scrolls.
+        (function() {
+            const dots = Array.prototype.slice.call(document.querySelectorAll('.story-dot'));
+            if (!dots.length || REDUCED_MOTION || !dots[0].animate || !('IntersectionObserver' in window)) return;
+            const WAG = [[0, 1], [15, 1.12], [-13, 1.16], [10, 1.16], [-7, 1.12], [3, 1.05], [0, 1]].map(function(k) {
+                return { transform: 'rotate(' + k[0] + 'deg) scale(' + k[1] + ')', easing: 'cubic-bezier(0.45, 0, 0.55, 1)' };
+            });
+            const DUR = 900, GAP = 140, REST = 350;
+            const inView = new Set();
+            const seen = new IntersectionObserver(function(entries) {
+                entries.forEach(function(en) { if (en.isIntersecting) inView.add(en.target); else inView.delete(en.target); });
+            }, { threshold: 0.5 });
+            dots.forEach(function(d) { seen.observe(d); });
+            let ready = 0;
+            window.addEventListener('scroll', function() {
+                const now = performance.now();
+                if (now < ready || !inView.size) return;
+                // Not while a dot is still arriving
+                if (dots.some(function(d) { return d.firstElementChild.getAnimations().some(function(a) { return a.playState === 'running'; }); })) return;
+                ready = now + DUR + GAP + REST;
+                dots.forEach(function(d, i) { d.animate(WAG, { duration: DUR, delay: i * GAP }); });
+            }, { passive: true });
+        })();
 
         // ─── FOOD CARDS: ARROWS FOR MOUSE USERS ───
         // A mouse cannot swipe the strip, so mouse screens get ← → in the header (and the arrow keys on the strip).
