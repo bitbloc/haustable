@@ -113,7 +113,7 @@ export default function StepDateSelection() {
                         })}
                     </div>
                     {specialDay && (
-                        <p className="mt-4 text-sm font-bold text-ink leading-relaxed">
+                        <p className="mt-4 text-base font-bold text-ink leading-relaxed">
                             {t('specialDayFoodNote').replace('{slot}', specialDay.lastSlot).replace('{food}', specialDay.foodLastOrder)}
                         </p>
                     )}
