@@ -38,8 +38,22 @@ export const getStoreHours = (now = new Date()) => {
     return { ...hours, label: `${closed ? `เปิด ${times} ${closed}` : `เปิดทุกวัน ${times}`} (ปิดรับออเดอร์ ${hours.lastOrder} น.)` }
 }
 
+// One-off days with later table booking (owner, 2026-12-30). Only the date being booked gets the
+// extra slots; every other day keeps the booking_time_slots setting. A past date does nothing.
+export const SPECIAL_BOOKING_DAYS = {
+    '2026-12-31': { extraSlots: ['21:00', '22:00', '23:00'], foodLastOrder: '22:00' }
+}
+
+/** Extra slots and food last order for a one-off day ('YYYY-MM-DD'), or null on a normal day. */
+export const getSpecialBookingDay = (dateStr) => {
+    const day = SPECIAL_BOOKING_DAYS[dateStr]
+    return day ? { ...day, lastSlot: day.extraSlots[day.extraSlots.length - 1] } : null
+}
+
 // Bookings made before the change for a date on/after it must already see the new slots.
 export const getBookingSlotsForDate = (configuredSlots, dateStr, now = new Date()) => {
     const isBeforeChange = bangkokDate(now) < HOURS_EFFECTIVE_DATE
-    return isBeforeChange && dateStr >= HOURS_EFFECTIVE_DATE ? BOOKING_SLOTS_FROM_EFFECTIVE_DATE : configuredSlots
+    const slots = isBeforeChange && dateStr >= HOURS_EFFECTIVE_DATE ? BOOKING_SLOTS_FROM_EFFECTIVE_DATE : configuredSlots
+    const special = getSpecialBookingDay(dateStr)
+    return special ? [...new Set([...slots, ...special.extraSlots])].sort() : slots
 }
