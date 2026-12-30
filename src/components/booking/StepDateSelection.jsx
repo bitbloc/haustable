@@ -5,7 +5,7 @@ import { useLanguage } from '../../context/LanguageContext'
 import { useBooking } from '../../hooks/useBooking'
 import BookingHeader from './BookingHeader'
 import CustomCalendar from './CustomCalendar'
-import { getBookingSlotsForDate, getClosedDaysLabel, isClosedDate } from '../../utils/storeHours'
+import { getBookingSlotsForDate, getClosedDaysLabel, getSpecialBookingDay, isClosedDate } from '../../utils/storeHours'
 import { bangkokNow, toMinutes, getLastOrderTime } from '../../utils/bangkokTime'
 
 // Renders before the booking data arrives (defaults from the reducer), so the first paint
@@ -26,6 +26,7 @@ export default function StepDateSelection() {
     const [showLargeGroupModal, setShowLargeGroupModal] = useState(false)
     const [dateNotice, setDateNotice] = useState('')
     const timeSlots = getBookingSlotsForDate(settings.bookingTimeSlots, date)
+    const specialDay = getSpecialBookingDay(date)
 
     // Blocked dates can arrive after a date was picked: clear it and say why, in place.
     // A weekly closed day gets the same treatment (a date carried in from an older visit).
@@ -37,9 +38,9 @@ export default function StepDateSelection() {
     }, [blockedDates, date, setDate, t])
 
     // Slot is unavailable when it is after last order (any day), or today and sooner than
-    // now + minAdvanceHours (Bangkok clock)
+    // now + minAdvanceHours (Bangkok clock). A one-off late day takes tables after food last order.
     const now = bangkokNow()
-    const lastOrder = toMinutes(getLastOrderTime({ kitchenCloseTime: settings.kitchenCloseTime, closingTime: settings.closingTime }))
+    const lastOrder = toMinutes(specialDay ? specialDay.lastSlot : getLastOrderTime({ kitchenCloseTime: settings.kitchenCloseTime, closingTime: settings.closingTime }))
     const isSlotTooSoon = (tm) => {
         if (!date) return false
         if (toMinutes(tm) > lastOrder) return true
@@ -111,6 +112,11 @@ export default function StepDateSelection() {
                             )
                         })}
                     </div>
+                    {specialDay && (
+                        <p className="mt-4 text-base font-bold text-ink leading-relaxed">
+                            {t('specialDayFoodNote').replace('{slot}', specialDay.lastSlot).replace('{food}', specialDay.foodLastOrder)}
+                        </p>
+                    )}
                 </div>
 
                 {/* Pax */}
