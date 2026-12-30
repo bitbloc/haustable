@@ -19,9 +19,21 @@ let cacheExpiry = 0
 const CACHE_TTL_MS = 30 * 1000 // 30 seconds in-memory for instant freshness
 
 // New hours start 8 Nov 2026 (Bangkok); see src/utils/storeHours.js
-const getStoreHoursLabel = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()) >= '2026-11-08'
+const bangkokDate = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now)
+const getRegularHoursLabel = () => bangkokDate() >= '2026-11-08'
     ? 'เปิดทุกวัน 11:00 - 21:30 น. (ปิดรับออเดอร์ 20:45 น.)'
     : 'เปิดทุกวัน 11:30 - 23:30 น. (ครัวปิด 22:00 น.)'
+
+// One-off later closing (owner, 2026-12-30). Same day as SPECIAL_BOOKING_DAYS in src/utils/storeHours.js:
+// change both together. On the day the page (and its live open sign) uses these hours; before it, one line says so.
+const SPECIAL_DAY = {
+    date: '2026-12-31', opens: '11:00', closes: '00:00', lastOrder: '22:00',
+    day: { th: '31 ธ.ค.', en: '31 Dec', zh: '12月31日', lo: '31 ທ.ວ.' },
+    notice: { th: '31 ธ.ค. เปิดถึง 00:00 น.', en: '31 Dec: open until 00:00', zh: '12月31日营业至 00:00', lo: '31 ທ.ວ. ເປີດຮອດ 00:00' }
+}
+export const getStoreHoursLabel = (now = new Date()) => bangkokDate(now) === SPECIAL_DAY.date
+    ? `เปิดทุกวัน ${SPECIAL_DAY.opens} - ${SPECIAL_DAY.closes} น. (ปิดรับออเดอร์ ${SPECIAL_DAY.lastOrder} น.)`
+    : getRegularHoursLabel()
 
 // Closed on Mondays until the shop opens every day again in 2027 (owner, 2026-12-26). The last closed
 // Monday is 28 Dec 2026. Same date as OPEN_DAILY_FROM in src/utils/storeHours.js: change both together.
@@ -868,6 +880,8 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     const closedLo = weeklyLabel('lo', days => 'ປິດທຸກ' + days.join(', '))
     // "11:00 - 21:30 น." → open and close times for the two-column hours grid
     const hoursSplit = hoursMain.match(/(\d{1,2}[:.]\d{2})\s*[-–]\s*(\d{1,2}[:.]\d{2})/)
+    const isSpecialDay = bangkokDate() === SPECIAL_DAY.date
+    const isBeforeSpecialDay = bangkokDate() < SPECIAL_DAY.date
 
     // Location-first banner is decided here from the ad URL, so it is in the first paint and never pushes the page down.
     // The CDN caches per full URL, so each utm_content gets its own copy.
@@ -902,12 +916,23 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         address: { '@type': 'PostalAddress', streetAddress: '788/1 ถนนสุนทรวิจิตร ตำบลในเมือง', addressLocality: 'อำเภอเมืองนครพนม', addressRegion: 'นครพนม', postalCode: '48000', addressCountry: 'TH' },
         geo: { '@type': 'GeoCoordinates', latitude: 17.390079, longitude: 104.792933 }
     }
-    if (hoursSplit) {
+    // Weekly hours stay the regular ones on a one-off day; Google reads that day from the special list
+    const ldHours = isSpecialDay ? getRegularHoursLabel().match(/(\d{1,2}[:.]\d{2})\s*[-–]\s*(\d{1,2}[:.]\d{2})/) : hoursSplit
+    if (isSpecialDay || isBeforeSpecialDay) {
+        restaurantLd.specialOpeningHoursSpecification = [{
+            '@type': 'OpeningHoursSpecification',
+            validFrom: SPECIAL_DAY.date,
+            validThrough: SPECIAL_DAY.date,
+            opens: SPECIAL_DAY.opens,
+            closes: SPECIAL_DAY.closes
+        }]
+    }
+    if (ldHours) {
         restaurantLd.openingHoursSpecification = [{
             '@type': 'OpeningHoursSpecification',
             dayOfWeek: [1, 2, 3, 4, 5, 6, 0].filter(d => !closedDays.includes(d)).map(d => WEEKDAY_NAMES.en[d]),
-            opens: hoursSplit[1].replace('.', ':'),
-            closes: hoursSplit[2].replace('.', ':')
+            opens: ldHours[1].replace('.', ':'),
+            closes: ldHours[2].replace('.', ':')
         }]
     }
     const restaurantLdJson = JSON.stringify(restaurantLd).replace(/</g, '\\u003c')
@@ -1769,7 +1794,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         <div class="facts">
             <div class="fact wide hours-fact">
                 <div class="hours-head">
-                    <span class="fact-label">${closedDays.length ? tt('เวลาเปิด-ปิด', 'Opening hours') : tt('เวลาเปิด-ปิด · ทุกวัน', 'Opening hours · daily')}</span>
+                    <span class="fact-label">${isSpecialDay ? tt(`เวลาเปิด-ปิด · ${SPECIAL_DAY.day.th}`, `Opening hours · ${SPECIAL_DAY.day.en}`, `营业时间 · ${SPECIAL_DAY.day.zh}`, `ເວລາເປີດ-ປິດ · ${SPECIAL_DAY.day.lo}`) : closedDays.length ? tt('เวลาเปิด-ปิด', 'Opening hours') : tt('เวลาเปิด-ปิด · ทุกวัน', 'Opening hours · daily')}</span>
                     <span class="hours-state" id="hours-state" hidden></span>
                 </div>
                 ${hoursSplit ? `<div class="hours-grid">
@@ -1779,9 +1804,10 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     <span class="hours-line" id="hours-line" aria-hidden="true"><span class="hl-fill"></span><span class="hl-last"></span><span class="hl-now"><span></span></span></span>
                     <span class="hg-time hg-end">${hoursSplit[2]}</span>
                 </div>` : `<span class="hours-main nb">${tt(hoursMain, hoursMainEn, hoursMainEn, hoursMainEn)}</span>`}
-                ${hoursNote || closedDays.length ? `<div class="hours-notes">
+                ${hoursNote || closedDays.length || isBeforeSpecialDay ? `<div class="hours-notes">
                     ${hoursNote ? `<span class="hours-note nb">${tt(hoursNote, hoursNoteEn, hoursNoteZh, hoursNoteLo)}</span>` : ''}
                     ${closedDays.length ? `<span class="hours-note hours-closed nb">${tt(closedTh, closedEn, closedZh, closedLo)}</span>` : ''}
+                    ${isBeforeSpecialDay ? `<span class="hours-note hours-closed nb">${tt(SPECIAL_DAY.notice.th, SPECIAL_DAY.notice.en, SPECIAL_DAY.notice.zh, SPECIAL_DAY.notice.lo)}</span>` : ''}
                 </div>` : ''}
                 <span class="hours-count" id="hours-count" hidden>
                     <span class="hc-label"></span>

@@ -16,7 +16,7 @@ import HomeNavigation from './components/home/HomeNavigation'
 import AuthModal from './components/AuthModal'
 import HistoryModal from './components/history/HistoryModal'
 import { trackDirectionsClick, trackPhoneClick, trackLineClick } from './utils/analyticsHelper'
-import { getClosedDaysLabel, getStoreHours } from './utils/storeHours'
+import { getClosedDaysLabel, getSpecialDayNotice, getStoreHours } from './utils/storeHours'
 import { cleanMenuDescription } from './utils/menuDescription'
 
 export default function Home({ session }) {
@@ -95,7 +95,7 @@ export default function Home({ session }) {
         {
             q: "เปิดให้บริการช่วงเวลาไหน และปิดรับออเดอร์กี่โมง?",
             qEn: "What are the opening and kitchen hours?",
-            a: `${getClosedDaysLabel() ? 'เปิดให้บริการ' : 'เปิดให้บริการทุกวัน'} ${getStoreHours().open} - ${getStoreHours().close} น. ${getClosedDaysLabel() ? `(${getClosedDaysLabel()}) ` : ''}โดยปิดรับออเดอร์ ${getStoreHours().lastOrder} น. หลังจากนั้นสั่งได้เฉพาะเครื่องดื่มบางเมนูจนถึง ${getStoreHours().close} น.`
+            a: `${getStoreHours().isSpecialDay ? 'วันนี้เปิดให้บริการ' : getClosedDaysLabel() ? 'เปิดให้บริการ' : 'เปิดให้บริการทุกวัน'} ${getStoreHours().open} - ${getStoreHours().close} น. ${getClosedDaysLabel() ? `(${getClosedDaysLabel()}) ` : ''}โดยปิดรับออเดอร์ ${getStoreHours().lastOrder} น. หลังจากนั้นสั่งได้เฉพาะเครื่องดื่มบางเมนูจนถึง ${getStoreHours().close} น.${getSpecialDayNotice() ? ` ส่วนวันที่ ${getSpecialDayNotice()}` : ''}`
         },
         {
             q: "มีบริการสั่งอาหารกลับบ้าน (Pickup) แบบจ่ายที่หน้าร้านไหม?",
@@ -106,6 +106,7 @@ export default function Home({ session }) {
 
     const announcementText = settings?.announcement_detail || "IN THE HAUS · จริตจัด รสชัดเจน ริมโขง นครพนม"
     const announcementHeadline = settings?.announcement_headline || "INFO"
+    const hoursLines = [settings?.link_hours || getStoreHours().label, getSpecialDayNotice()].filter(Boolean)
 
     return (
         <CasualLayout backgroundImage={settings?.home_background_url}>
@@ -228,7 +229,12 @@ export default function Home({ session }) {
                                     TIME
                                 </span>
                                 <span className="font-bold text-right">
-                                    {settings?.link_hours || getStoreHours().label}
+                                    {hoursLines.map((line) => (
+                                        <span key={line} className="block leading-relaxed">
+                                            {/* The last-order bracket wraps as one piece, so a Thai word never splits */}
+                                            {line.split(/ (?=\()/).map((part) => <span key={part} className="inline-block pl-1">{part}</span>)}
+                                        </span>
+                                    ))}
                                 </span>
                             </div>
                             <div className="flex items-start justify-between">
