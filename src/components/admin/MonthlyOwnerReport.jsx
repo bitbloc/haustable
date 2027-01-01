@@ -38,7 +38,7 @@ function Group({ title, figure, figureNote, children }) {
                     </div>
                 )}
             </div>
-            <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">{children}</div>
+            <div className="grid gap-4 lg:grid-cols-2 pdf:grid-cols-2 [&>*]:min-w-0">{children}</div>
         </section>
     )
 }
@@ -46,7 +46,7 @@ function Group({ title, figure, figureNote, children }) {
 /** One panel inside a group. Never nested in another panel. */
 function Panel({ title, note, wide = false, children }) {
     return (
-        <div className={`border border-[var(--color-rule)] bg-[var(--color-paper)] ${wide ? 'lg:col-span-2' : ''}`}>
+        <div data-pdf-panel className={`border border-[var(--color-rule)] bg-[var(--color-paper)] ${wide ? 'lg:col-span-2 pdf:col-span-2' : ''}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 px-4 pt-3 pb-2">
                 <h3 className="text-sm font-semibold leading-6 text-[var(--color-ink)]">{title}</h3>
                 {note && <span className="text-xs leading-5 text-[var(--color-neutral)]">{note}</span>}
@@ -104,17 +104,17 @@ function BottomLine({ sales, expenses, labor, left, laborPending, partial }) {
         </div>
     )
     return (
-        <section aria-label="สรุปเดือนนี้" className="bg-[var(--brand-plum)] text-[var(--cream)] p-5 sm:p-6">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 items-end">
+        <section data-pdf-keep aria-label="สรุปเดือนนี้" className="bg-[var(--brand-plum)] text-[var(--cream)] p-5 sm:p-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 pdf:grid-cols-[1fr_1fr_1fr_1.5fr] gap-x-6 gap-y-4 items-end">
                 {term('ยอดขายสุทธิ', sales, '')}
                 {term('ค่าใช้จ่ายที่บันทึก', expenses, '− ')}
-                {labor ? term(partial ? 'ค่าแรงจากระบบ HR ถึงวันนี้' : 'ค่าแรงจากระบบ HR', labor, '− ') : (
+                {labor ? term(partial ? <>ค่าแรงจากระบบ HR <span className="whitespace-nowrap">ถึงวันนี้</span></> : 'ค่าแรงจากระบบ HR', labor, '− ') : (
                     <div className="min-w-0">
                         <span className="block text-xs leading-5 text-[var(--on-plum-2)]">ค่าแรงจากระบบ HR</span>
                         <span className="block text-sm leading-8 text-[var(--on-plum-2)]">{laborPending ? 'กำลังโหลด…' : 'ยังไม่รวม (อ่าน HR ไม่ได้)'}</span>
                     </div>
                 )}
-                <div className="min-w-0 col-span-2 sm:col-span-1 sm:border-l sm:border-[var(--brand-plum-3)] sm:pl-6">
+                <div className="min-w-0 col-span-2 sm:col-span-1 pdf:col-span-1 sm:border-l sm:border-[var(--brand-plum-3)] sm:pl-6 pdf:border-l pdf:border-[var(--brand-plum-3)] pdf:pl-6">
                     <span className="block text-xs leading-5 text-[var(--on-plum-2)]">เหลือ</span>
                     <span className="block font-mono tabular-nums text-[32px] leading-10 font-medium text-[var(--cream)]">{left}</span>
                 </div>
@@ -134,6 +134,7 @@ export default function MonthlyOwnerReport() {
     const [stockState, setStockState] = useState('idle') // idle | loading | done | error
     const [labor, setLabor] = useState(null) // { ym, hr, prevHr, daily } from the HR system
     const [laborState, setLaborState] = useState('idle')
+    const [pdfBusy, setPdfBusy] = useState(false)
     const reportRef = useRef(null)
 
     const load = useCallback(async (ym) => {
@@ -201,6 +202,42 @@ export default function MonthlyOwnerReport() {
         }
     }
 
+    const savePdf = async () => {
+        setPdfBusy(true)
+        try {
+            const title = `รายงานประจำเดือน ${monthLabel(month)}`
+            // Loaded on demand: most visits only read the page
+            const [{ exportReportPdf }, { downloadTaxPdf, isMobileBrowser, saveOrShareTaxPdf }] = await Promise.all([
+                import('../../utils/reportPdfExport'), import('../../utils/taxPdfHelper'),
+            ])
+            const pdf = await exportReportPdf(reportRef.current, { fileName: `monthly-report-${month}.pdf`, footer: `ในบ้าน (In The Haus), ${title}` })
+            if (!isMobileBrowser()) {
+                downloadTaxPdf(pdf, pdf.fileName)
+                return
+            }
+            // A phone only opens its share sheet right after a tap, and drawing the pages outlasts the first one.
+            const id = 'monthly-report-pdf' // one at a time: a new file replaces the last
+            toast.success(`PDF ${monthLabel(month)} พร้อมแล้ว`, {
+                id,
+                duration: Infinity,
+                actionButtonStyle: { minHeight: 48, padding: '0 16px', fontSize: 16, background: 'var(--cream)', color: 'var(--charcoal)' },
+                action: {
+                    label: 'แชร์หรือบันทึก',
+                    onClick: async (e) => {
+                        e.preventDefault() // stays open if the share sheet is closed by mistake
+                        const res = await saveOrShareTaxPdf(pdf, { title, text: title })
+                        if (!res.cancelled) toast.dismiss(id)
+                    },
+                },
+            })
+        } catch (err) {
+            console.error('Monthly report PDF error:', err)
+            toast.error(`สร้าง PDF ไม่สำเร็จ: ${err.message}`)
+        } finally {
+            setPdfBusy(false)
+        }
+    }
+
     const s = report?.sales
     const stockView = stock && report && stock.ym === month ? splitStockLoss(stock, report) : null
     const hr = labor && labor.ym === month ? labor.hr : null
@@ -213,13 +250,16 @@ export default function MonthlyOwnerReport() {
     const resultAfterLabor = report && hr ? Math.round((report.result + recordedWages - laborSoFar) * 100) / 100 : null
     const comparison = report ? withLabor(report.comparison, hr, labor && labor.ym === month ? labor.prevHr : null) : null
     const isFuture = month > bangkokMonthNow()
+    // A PDF gets filed and forwarded, so it waits for the slow parts instead of saying "loading" in them.
+    const pdfWaiting = loading || laborState === 'loading' || stockState === 'loading' || aiLoading
+    const meta = report ? `${monthLabel(month)}${report.partial ? ` (ข้อมูล ${report.partial.daysSoFar} จาก ${report.partial.daysInMonth} วัน)` : ''}, อัปเดต ${new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' })}` : monthLabel(month)
 
     return (
         <div className="max-w-6xl mx-auto font-sans text-[var(--color-ink)]">
             <AdminPageHeader
                 title="รายงานประจำเดือน"
                 description="ยอดขาย ต้นทุน และสต็อกที่หายของเดือน พร้อมบทวิเคราะห์จาก AI สำหรับเจ้าของร้าน"
-                meta={report ? `${monthLabel(month)}${report.partial ? ` (ข้อมูล ${report.partial.daysSoFar} จาก ${report.partial.daysInMonth} วัน)` : ''}, อัปเดต ${new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' })}` : monthLabel(month)}
+                meta={meta}
                 actions={(
                     <>
                         <div className="inline-flex items-stretch border border-[var(--color-rule)] bg-[var(--color-paper-2)] min-h-12">
@@ -234,6 +274,10 @@ export default function MonthlyOwnerReport() {
                             className={`min-h-12 px-4 text-sm font-semibold border border-[var(--brand-plum)] text-[var(--brand-plum)] hover:bg-[var(--color-paper-2)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${FOCUS}`}>
                             บันทึกเป็นรูป
                         </button>
+                        <button type="button" onClick={savePdf} disabled={!report || pdfWaiting || pdfBusy}
+                            className={`min-h-12 px-4 text-sm font-semibold border border-[var(--brand-plum)] text-[var(--brand-plum)] hover:bg-[var(--color-paper-2)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${FOCUS}`}>
+                            {pdfBusy ? 'กำลังสร้าง PDF…' : report && pdfWaiting ? 'PDF: รอข้อมูลครบ…' : 'บันทึกเป็น PDF'}
+                        </button>
                     </>
                 )}
             />
@@ -247,7 +291,13 @@ export default function MonthlyOwnerReport() {
             )}
 
             {!loading && report && (
-                <div ref={reportRef} className="space-y-10 bg-[var(--color-paper)]">
+                <div ref={reportRef} className="space-y-10 pdf:space-y-8 bg-[var(--color-paper)]">
+                    {/* The page's own title row stays on screen; the file needs to say what it is */}
+                    <header className="hidden pdf:block">
+                        <h1 className="font-[family-name:var(--font-display)] font-normal text-[32px] leading-[48px]">รายงานประจำเดือน</h1>
+                        <p className="text-sm leading-6 text-[var(--color-neutral)]">ในบ้าน (In The Haus), {meta}</p>
+                    </header>
+
                     <BottomLine
                         sales={baht(s.net)}
                         expenses={baht(hr ? report.expenses.total - recordedWages : report.expenses.total)}
@@ -261,11 +311,11 @@ export default function MonthlyOwnerReport() {
                         <MonthComparison comparison={comparison} laborPending={laborState === 'loading'} />
                     </Group>
 
-                    <section className="border border-[var(--color-rule)] bg-[var(--color-paper-2)]">
+                    <section className={`border border-[var(--color-rule)] bg-[var(--color-paper-2)] ${analysis ? '' : 'pdf:hidden'}`}>
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3">
                             <div>
                                 <h2 className="text-base font-semibold leading-7">บทวิเคราะห์สำหรับเจ้าของร้าน</h2>
-                                <p className="text-xs leading-5 text-[var(--color-neutral)]">AI อ่านจากตัวเลขในหน้านี้เท่านั้น ใช้เวลาประมาณ 20 ถึง 40 วินาที</p>
+                                <p className="text-xs leading-5 text-[var(--color-neutral)]">AI อ่านจากตัวเลขในหน้านี้เท่านั้น<span className="pdf:hidden"> ใช้เวลาประมาณ 20 ถึง 40 วินาที</span></p>
                             </div>
                             <button type="button" onClick={generate} disabled={aiLoading} data-export-hide
                                 className={`min-h-12 px-5 text-sm font-semibold bg-[var(--action-primary)] text-[var(--on-action)] hover:bg-[var(--action-primary-hover)] transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait ${FOCUS}`}>
@@ -275,7 +325,10 @@ export default function MonthlyOwnerReport() {
                         {(analysis || aiLoading) && (
                             <div className="px-4 pb-4">
                                 {analysis
-                                    ? <div className="max-w-[72ch] text-base leading-7 whitespace-pre-wrap break-words [line-break:strict]">{analysis}</div>
+                                    ? <div className="max-w-[72ch] space-y-7 text-base leading-7 whitespace-pre-wrap break-words [line-break:strict]">
+                                        {/* A paragraph each, so a PDF page never ends on a heading without its text */}
+                                        {analysis.split(/\n\s*\n/).map((part, i) => <p key={i} data-pdf-keep>{part}</p>)}
+                                    </div>
                                     : <Note>กำลังอ่านตัวเลขของเดือนนี้…</Note>}
                             </div>
                         )}
@@ -318,7 +371,7 @@ export default function MonthlyOwnerReport() {
                                         <tr className="text-xs leading-5 text-[var(--color-neutral)] text-left">
                                             <th className="font-normal pb-1">เมนู</th>
                                             <th className="font-normal pb-1 text-right">ยอดขาย</th>
-                                            <th className="font-normal pb-1 text-right pl-3">กำไรขั้นต้น</th>
+                                            <th className="font-normal pb-1 text-right pl-3 whitespace-nowrap">กำไรขั้นต้น</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-[var(--color-rule)]">

@@ -28,7 +28,7 @@ export function salesChangeLabel(comparison) {
     return `${signedPct(comparison.change.net.pct)} (${windowLabel(comparison.window)})`
 }
 
-const COLS = 'grid grid-cols-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-4'
+const COLS = 'grid grid-cols-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] pdf:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-4'
 
 /**
  * Four columns from tablet up; on a phone the label takes its own line above the three figures.
@@ -38,14 +38,14 @@ function CompareTable({ rows, window, caption, firstHeader }) {
     return (
         <div role="table" aria-label={caption}>
             <div role="row" className={`${COLS} pb-2 border-b border-[var(--color-rule)] text-sm leading-6 text-[var(--color-neutral)]`}>
-                <span role="columnheader" className="sr-only sm:not-sr-only">{firstHeader}</span>
+                <span role="columnheader" className="sr-only sm:not-sr-only pdf:not-sr-only">{firstHeader}</span>
                 <span role="columnheader" className="text-right">{shortMonth(window.month)}</span>
                 <span role="columnheader" className="text-right">{shortMonth(window.prevMonth)}</span>
                 <span role="columnheader" className="text-right">ต่าง</span>
             </div>
             {rows.map((r) => (
-                <div role="row" key={r.key} className={`${COLS} py-2 items-start border-b last:border-b-0 ${r.strong ? 'border-t-2 border-t-[var(--color-ink)] -mt-px border-b-[var(--color-rule)]' : 'border-[var(--color-rule)]'}`}>
-                    <span role="rowheader" className={`col-span-3 sm:col-span-1 text-base leading-6 text-[var(--color-ink)] min-w-0 ${r.strong ? 'font-semibold' : ''}`}>{r.label}</span>
+                <div role="row" key={r.key} className={`${COLS} py-2 pdf:py-1 items-start border-b last:border-b-0 ${r.strong ? 'border-t-2 border-t-[var(--color-ink)] -mt-px border-b-[var(--color-rule)]' : 'border-[var(--color-rule)]'}`}>
+                    <span role="rowheader" className={`col-span-3 sm:col-span-1 pdf:col-span-1 text-base leading-6 text-[var(--color-ink)] min-w-0 ${r.strong ? 'font-semibold' : ''}`}>{r.label}</span>
                     <Figure value={r.cur} note={r.curNote} strong={r.strong} />
                     <Figure value={r.prev} note={r.prevNote} muted />
                     <Figure value={r.diff} note={r.diffNote} strong />
@@ -65,9 +65,9 @@ function Figure({ value, note, strong, muted }) {
     )
 }
 
-function Box({ title, note, wide, children }) {
+function Box({ title, note, wide, table, children }) {
     return (
-        <div className={`border border-[var(--color-rule)] bg-[var(--color-paper)] ${wide ? 'lg:col-span-2' : ''}`}>
+        <div data-pdf-panel className={`border border-[var(--color-rule)] bg-[var(--color-paper)] ${wide ? 'lg:col-span-2' : ''} ${wide || table ? 'pdf:col-span-2' : ''}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 px-4 pt-3 pb-2">
                 {/* nowrap: the PNG export draws a wider fallback font into frozen widths and would wrap these onto the table */}
                 <h3 className="text-base font-semibold leading-6 text-[var(--color-ink)] whitespace-nowrap">{title}</h3>
@@ -166,8 +166,8 @@ function notesFor(c, laborPending) {
 
 /** `comparison` is the output of withLabor(). Renders the boxes; the page supplies the group title. */
 export default function MonthComparison({ comparison: c, laborPending }) {
-    if (!c) return <p className="text-base leading-6 text-[var(--color-neutral)] lg:col-span-2">วันนี้เป็นวันแรกของเดือน พรุ่งนี้จึงจะมีวันที่ปิดยอดแล้วให้เทียบ</p>
-    if (!c.hasPrev) return <p className="text-base leading-6 text-[var(--color-neutral)] lg:col-span-2">เดือนก่อนไม่มีข้อมูลยอดขาย จึงยังเทียบไม่ได้</p>
+    if (!c) return <p className="text-base leading-6 text-[var(--color-neutral)] lg:col-span-2 pdf:col-span-2">วันนี้เป็นวันแรกของเดือน พรุ่งนี้จึงจะมีวันที่ปิดยอดแล้วให้เทียบ</p>
+    if (!c.hasPrev) return <p className="text-base leading-6 text-[var(--color-neutral)] lg:col-span-2 pdf:col-span-2">เดือนก่อนไม่มีข้อมูลยอดขาย จึงยังเทียบไม่ได้</p>
     const days = (n) => `${n} วัน`
     return (
         <>
@@ -177,7 +177,7 @@ export default function MonthComparison({ comparison: c, laborPending }) {
                     {notesFor(c, laborPending).map((n) => <li key={n}>{n}</li>)}
                 </ul>
             </Box>
-            <Box title="ค่าใช้จ่ายตามหมวด" note="ไม่รวมค่าแรง">
+            <Box title="ค่าใช้จ่ายตามหมวด" note="ไม่รวมค่าแรง" table>
                 {c.categories.length === 0 ? <p className="text-base leading-6 text-[var(--color-neutral)]">ยังไม่มีค่าใช้จ่ายที่บันทึก</p> : (
                     <CompareTable window={c.window} caption="ค่าใช้จ่ายตามหมวดเทียบกับเดือนที่แล้ว" firstHeader="หมวด"
                         rows={c.categories.map((x) => moneyRow(x.id, x.label, x.cur, x.prev, x.change, {
@@ -185,7 +185,7 @@ export default function MonthComparison({ comparison: c, laborPending }) {
                         }))} />
                 )}
             </Box>
-            <Box title="ขายตามวันในสัปดาห์" note="เฉลี่ยต่อวันที่เปิด">
+            <Box title="ขายตามวันในสัปดาห์" note="เฉลี่ยต่อวันที่เปิด" table>
                 <CompareTable window={c.window} caption="ยอดขายตามวันในสัปดาห์เทียบกับเดือนที่แล้ว" firstHeader="วัน"
                     rows={c.weekday.map((w) => moneyRow(w.label, `วัน${w.label}`, w.cur, w.prev, w.change, {
                         ...(w.curDays ? { curNote: days(w.curDays) } : { cur: 'ไม่ได้เปิด' }),

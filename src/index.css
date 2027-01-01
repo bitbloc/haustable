@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* pdf: applies only inside the off-screen A4 copy a report is exported from (utils/reportPdfExport.js),
+   so the file looks the same whether it was made on a phone or a desktop. */
+@custom-variant pdf (&:where(.pdf-sheet *));
+
 /* ── Brand v2 fonts (.agents/AGENTS.md §3): self-hosted woff2 in public/fonts, font-display: swap.
    SOV_monomon = headlines only · IBM Plex Sans Thai = body · DM Mono = Latin labels and numbers.
    A page downloads only the faces and unicode ranges it actually renders. ── */

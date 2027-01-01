@@ -26,6 +26,7 @@ export function isMobileBrowser() {
  * @param {string} [options.fileName='tax-invoice.pdf'] - Output PDF filename
  * @param {string} [options.orientation] - 'portrait' | 'landscape' (auto-detected if omitted)
  * @param {number} [options.pixelRatio] - Resolution multiplier (default 2.0 on mobile, 2.5 on desktop)
+ * @param {Object} [options.capture] - Extra html-to-image options, applied last
  * @returns {Promise<{ pdf: jsPDF, blob: Blob, file: File, dataUrl: string, fileName: string }>}
  */
 export async function generateTaxDocumentPdf(element, options = {}) {
@@ -120,7 +121,8 @@ export async function generateTaxDocumentPdf(element, options = {}) {
                         return false;
                     }
                     return true;
-                }
+                },
+                ...options.capture
             });
         } catch (captureErr) {
             console.warn('First pass capture warning, retrying with fallback settings:', captureErr);
