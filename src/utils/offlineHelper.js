@@ -7,6 +7,7 @@ import { addLocallyPrintedIds, markItemsPrinted } from './printClaim';
 import { LINEMAN_PAYMENT_METHOD, linemanCloseRemark } from './linemanHelper';
 import { isNetworkError } from './networkError';
 import { insertBookingOnce, isUuid, newRequestId } from './sendOnce';
+import { saveShift } from './shiftSync';
 
 const OFFLINE_QUEUE_KEY = 'pos_offline_queue';
 const ID_MAPPING_KEY = 'pos_offline_id_mapping';
@@ -287,6 +288,9 @@ function readIdMapping() {
         return {};
     }
 }
+
+// The id the database knows a bill by. Unchanged for a bill that never had a local id.
+export const toDatabaseBookingId = (bookingId) => readIdMapping()[bookingId] || getQueuedBookingId(bookingId) || bookingId;
 
 // Finds a bill in posCache. A bill opened offline gets its database id there when it is synced, while
 // the open screen may still hold the local one, so both ids mean the same bill.
@@ -928,26 +932,7 @@ async function runOfflineSync(isManual) {
 
             else if (action.type === 'sync_shift') {
                 const shift = action.payload;
-                const corePayload = {
-                    id: String(shift.id),
-                    staff_name: String(shift.staffName || 'Staff'),
-                    opened_at: shift.openedAt ? new Date(shift.openedAt).toISOString() : new Date().toISOString(),
-                    closed_at: shift.closedAt ? new Date(shift.closedAt).toISOString() : null,
-                    opening_float: Number(shift.openingFloat) || 0,
-                    closed_cash: Number(shift.closedCash) || 0,
-                    expected_cash: Number(shift.expectedCash) || 0,
-                    difference: Number(shift.difference) || 0,
-                    status: String(shift.status || 'open'),
-                    transactions: Array.isArray(shift.transactions) ? shift.transactions : [],
-                    adjustments: Array.isArray(shift.adjustments) ? shift.adjustments : [],
-                    cash_sales: Number(shift.cashSales) || 0,
-                    qr_sales: Number(shift.qrSales) || 0,
-                    credit_sales: Number(shift.creditSales) || 0,
-                    total_sales: Number(shift.totalSales) || 0,
-                    total_in: Number(shift.totalIn) || 0,
-                    total_out: Number(shift.totalOut) || 0
-                };
-                const { error } = await supabase.from('pos_shifts').upsert(corePayload);
+                const { error } = await saveShift(shift);
                 if (error) throw error;
                 console.log('[Offline Sync] Shift synced successfully to cloud:', shift.id);
             }
