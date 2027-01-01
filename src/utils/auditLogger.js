@@ -278,6 +278,8 @@ function formatAuditTitle(actionType, metadata = {}, booking = null) {
             return `เปิดกะการขาย (เงินทอน ฿${metadata.amount || 0})`;
         case 'close_shift':
             return `ปิดกะการขาย (สรุปยอดเงินสด)`;
+        case 'shift_takeover':
+            return `รับช่วงกะต่อ: ${metadata.from || 'เดิม'} → ${metadata.to || 'ใหม่'}`;
         case 'cash_adjustment':
             return `ปรับยอดเงินสดในเก๊ะ (${metadata.type === 'in' ? 'นำเงินเข้า' : 'นำเงินออก'})`;
         case 'sop_create':

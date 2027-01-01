@@ -24,7 +24,7 @@ const POSCRMPanel = React.lazy(() => import('./POSCRMPanel'));
 const POSSplitPaymentModal = React.lazy(() => import('./POSSplitPaymentModal'));
 const POSOnlineHub = React.lazy(() => import('./POSOnlineHub'));
 
-import { getCurrentShift, startShift, closeShift, addShiftAdjustment, checkAndRestoreActiveShift, voidShiftTransaction, cleanUpAllShifts, syncShiftToCloud, logPosAudit, calculateShiftMetrics, getBookingPaymentBreakdown, recordShiftTransaction, fetchShiftBookings } from '../utils/shiftHelper';
+import { getCurrentShift, startShift, closeShift, addShiftAdjustment, checkAndRestoreActiveShift, takeOverShift, voidShiftTransaction, cleanUpAllShifts, logPosAudit, calculateShiftMetrics, getBookingPaymentBreakdown, recordShiftTransaction, fetchShiftBookings } from '../utils/shiftHelper';
 import { isValidUuid } from '../utils/urlHelper';
 import { isOnline, addToOfflineQueue, posCache, isSameBooking, syncOfflineQueue, getOfflineQueue, withUnsentChanges } from '../utils/offlineHelper';
 import { 
@@ -36,6 +36,7 @@ import {
 } from '../utils/staffAuthHelper';
 import { appendSplitRoundToRemark, getBookingSplitRounds, getSplitTotalPaid } from '../utils/splitPaymentHelper';
 import POSPinPad from './POSPinPad';
+import POSShiftTakeoverPrompt from './POSShiftTakeoverPrompt';
 import { printStaffRemovalSlips } from '../utils/staffRemovalSlips';
 import { printToSunmiBuiltIn, encodeShiftClosureReportData, compileShiftReportData, initPrinterConfigSync, autoPrintQROrder, autoPrintQROrderDetailed, silentPrintSlip, getShortBookingId, printSplitQrSlip, printSplitRoundReceipt, prewarmPrintOptionMap } from '../utils/printerHelper';
 import { fetchOpenTableStaffCalls, clearTableStaffCalls } from '../utils/tableStaffCalls';
@@ -190,26 +191,28 @@ export default function POSDashboard() {
         }
     });
 
+    // Staff whose PIN was right while the open shift is somebody else's: they choose what happens to it
+    const [shiftTakeover, setShiftTakeover] = useState(null); // { staff, shift }
+
+    const rememberActiveStaff = (staff) => {
+        localStorage.setItem('pos_active_staff', JSON.stringify(staff));
+        setActiveStaff(staff);
+    };
+
     const handlePinLogin = async (staff) => {
         try {
             setSelectedStaffForLogin(staff);
-            localStorage.setItem('pos_active_staff', JSON.stringify(staff));
-            setActiveStaff(staff);
 
             const existingShift = await checkAndRestoreActiveShift();
+            if (existingShift && existingShift.staffName !== staff.display_name) {
+                setActiveShift(existingShift);
+                setShiftTakeover({ staff, shift: existingShift });
+                return;
+            }
+
+            rememberActiveStaff(staff);
             if (existingShift) {
-                if (existingShift.staffName !== staff.display_name) {
-                    const updatedShift = {
-                        ...existingShift,
-                        staffName: staff.display_name
-                    };
-                    localStorage.setItem('pos_current_shift', JSON.stringify(updatedShift));
-                    setActiveShift(updatedShift);
-                    syncShiftToCloud(updatedShift);
-                    window.dispatchEvent(new Event('pos-shift-changed'));
-                } else {
-                    setActiveShift(existingShift);
-                }
+                setActiveShift(existingShift);
                 setIsPinVerified(true);
                 toast.success(`ยินดีต้อนรับ: ${staff.display_name} (เข้าสู่กะปัจจุบัน)`);
                 setPinInput('');
@@ -220,6 +223,24 @@ export default function POSDashboard() {
             console.error('Error during pin login handling:', err);
             setShowOpeningFloatModal(true);
         }
+    };
+
+    const handleTakeOverShift = () => {
+        const { staff } = shiftTakeover;
+        setShiftTakeover(null);
+        rememberActiveStaff(staff);
+        unlockScreen();
+
+        const shift = takeOverShift(staff.display_name);
+        setActiveShift(shift);
+        if (!shift) {
+            // Closed or too old by now: start a new one
+            setSelectedStaffForLogin(staff);
+            setShowOpeningFloatModal(true);
+            return;
+        }
+        setIsPinVerified(true);
+        toast.success(`รับช่วงกะต่อแล้ว: ${staff.display_name}`);
     };
     const [activeSlipBooking, setActiveSlipBooking] = useState(null);
     const [activeSlipType, setActiveSlipType] = useState('billing');
@@ -531,8 +552,25 @@ export default function POSDashboard() {
         const handleShiftChanged = () => {
             setActiveShift(getCurrentShift());
         };
+        const handleShiftClosedElsewhere = (e) => {
+            localStorage.removeItem('pos_active_staff');
+            setActiveStaff(null);
+            setIsPinVerified(false);
+            localStorage.removeItem('pos_is_locked');
+            setIsLocked(false);
+            setShowCloseShiftModal(false);
+            setShiftTakeover(null);
+            toast.warning(`กะของ ${e.detail.staffName} ถูกปิดไปแล้ว`, {
+                description: 'ใส่ PIN เพื่อเปิดกะใหม่ก่อนขายต่อ',
+                duration: 15000
+            });
+        };
         const handleTriggerClose = async () => {
             const fresh = await checkAndRestoreActiveShift();
+            if (!fresh && !IS_POS_READONLY_PREVIEW) {
+                setActiveShift(null); // nothing left to close: back to the PIN screen
+                return;
+            }
             if (fresh) setActiveShift(fresh);
             setShowCloseShiftModal(true);
         };
@@ -563,6 +601,7 @@ export default function POSDashboard() {
         };
 
         window.addEventListener('pos-shift-changed', handleShiftChanged);
+        window.addEventListener('pos-shift-closed-elsewhere', handleShiftClosedElsewhere);
         window.addEventListener('pos-trigger-close-shift', handleTriggerClose);
         window.addEventListener('pos-trigger-cash-adjustment', handleTriggerCashAdj);
         window.addEventListener('pos-trigger-lock', handleTriggerLock);
@@ -573,6 +612,7 @@ export default function POSDashboard() {
         return () => {
             subscription.unsubscribe();
             window.removeEventListener('pos-shift-changed', handleShiftChanged);
+            window.removeEventListener('pos-shift-closed-elsewhere', handleShiftClosedElsewhere);
             window.removeEventListener('pos-trigger-close-shift', handleTriggerClose);
             window.removeEventListener('pos-trigger-cash-adjustment', handleTriggerCashAdj);
             window.removeEventListener('pos-trigger-lock', handleTriggerLock);
@@ -774,6 +814,7 @@ export default function POSDashboard() {
         e.preventDefault();
         const currentShift = getCurrentShift() || activeShift;
         const actual = parseFloat(closeShiftForm.actualCash) || 0;
+        const closedBy = (shiftTakeover?.staff || activeStaff)?.display_name;
         
         // End-of-Day Guard: Must not close shop if open tables remain
         if (closeShiftMode === 'end_of_day' && openTablesInShift.length > 0) {
@@ -877,7 +918,8 @@ export default function POSDashboard() {
             }
 
             // 7. Close shift locally & cloud with accurate summary
-            closeShift(actual, accurateSummary);
+            closeShift(actual, accurateSummary, closedBy);
+            setShiftTakeover(null);
             localStorage.removeItem('pos_active_staff');
             setActiveStaff(null);
             setIsPinVerified(false);
@@ -903,7 +945,8 @@ export default function POSDashboard() {
             // Fallback close shift locally in case of error (never force-complete open tables)
             try {
                 const summary = getShiftSummary();
-                closeShift(actual, summary);
+                closeShift(actual, summary, closedBy);
+                setShiftTakeover(null);
                 localStorage.removeItem('pos_active_staff');
                 setActiveStaff(null);
                 setIsPinVerified(false);
@@ -6765,7 +6808,7 @@ export default function POSDashboard() {
             )}
             {/* Open Shift / PIN Verification Overlay (Full Screen PIN Pad) */}
             {/* Always require PIN on fresh page load, even if shift exists */}
-            {(!activeShift || !isPinVerified) && (
+            {(!activeShift || !isPinVerified) && !shiftTakeover && (
                 <div className="fixed inset-0 bg-[var(--color-paper)]/95 z-50 flex items-center justify-center p-4">
                     <div className="bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-md p-8 max-w-md w-full shadow-xl flex flex-col gap-6 animate-in fade-in zoom-in-95 duration-200">
                         
@@ -6858,7 +6901,7 @@ export default function POSDashboard() {
                                                     description: 'ข้อมูลบิลและการสั่งซื้อจะถูกบันทึกในเครื่อง และนำส่งคลาวด์อัตโนมัติเมื่อมีสัญญาณ'
                                                 });
                                             } else {
-                                                toast.success(`เข้าสู่ระบบสำเร็จ: ${staff.display_name}`);
+                                                toast.success(`PIN ถูกต้อง: ${staff.display_name}`);
                                             }
                                             await handlePinLogin(staff);
                                         } else {
@@ -6935,6 +6978,17 @@ export default function POSDashboard() {
                         
                     </div>
                 </div>
+            )}
+
+            {/* Before the close shift modal, which opens on top of it */}
+            {shiftTakeover && (
+                <POSShiftTakeoverPrompt
+                    shift={shiftTakeover.shift}
+                    staffName={shiftTakeover.staff.display_name}
+                    onCloseShift={() => setShowCloseShiftModal(true)}
+                    onTakeOver={handleTakeOverShift}
+                    onBack={() => setShiftTakeover(null)}
+                />
             )}
 
             {/* Close Shift Modal */}
@@ -7401,7 +7455,7 @@ export default function POSDashboard() {
             )}
 
             {/* Lock Screen Overlay (Full Screen PIN Pad / Staff Grid) */}
-            {isLocked && activeShift && (
+            {isLocked && activeShift && !shiftTakeover && (
                 <div className="fixed inset-0 bg-[var(--color-paper)]/95 z-50 flex items-center justify-center p-4">
                     <div className="bg-[var(--color-paper-2)] border border-[var(--color-rule)] rounded-md p-8 max-w-md w-full shadow-xl flex flex-col gap-6 animate-in fade-in zoom-in-95 duration-200">
                         
@@ -7476,18 +7530,10 @@ export default function POSDashboard() {
 
                                     if (staff) {
                                         if (activeShift?.staffName !== staff.display_name) {
-                                            const updatedShift = {
-                                                ...activeShift,
-                                                staffName: staff.display_name
-                                            };
-                                            localStorage.setItem('pos_current_shift', JSON.stringify(updatedShift));
-                                            setActiveShift(updatedShift);
-                                            syncShiftToCloud(updatedShift);
-                                            window.dispatchEvent(new Event('pos-shift-changed'));
-                                            toast.success(`เปลี่ยนเป็นพนักงาน: ${staff.display_name} ${isOfflineAuth ? '(ออฟไลน์)' : ''}`);
-                                        } else {
-                                            toast.success(`ปลดล็อคหน้าจอสำเร็จ ${isOfflineAuth ? '(โหมดออฟไลน์)' : ''}`);
+                                            setShiftTakeover({ staff, shift: activeShift });
+                                            return;
                                         }
+                                        toast.success(`ปลดล็อคหน้าจอสำเร็จ ${isOfflineAuth ? '(โหมดออฟไลน์)' : ''}`);
                                         unlockScreen();
                                         setIsPinVerified(true);
                                     } else {

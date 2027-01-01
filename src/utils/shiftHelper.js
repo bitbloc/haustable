@@ -1,9 +1,9 @@
 import { supabase } from '../lib/supabaseClient';
-import { addToOfflineQueue } from './offlineHelper';
+import { addToOfflineQueue, toDatabaseBookingId } from './offlineHelper';
+import { CURRENT_SHIFT_KEY, isShiftClosedHere, rememberClosedShift, saveShift } from './shiftSync';
 import { SPLIT_ROUNDS_TAG_RE } from './splitPaymentHelper';
 import { isShopSalesBooking } from './linemanHelper';
 
-const CURRENT_SHIFT_KEY = 'pos_current_shift';
 const SHIFT_HISTORY_KEY = 'pos_shift_history';
 
 // Helper to breakdown booking payment methods accurately (handling split payments, cash, credit, qr & slips)
@@ -305,43 +305,23 @@ export async function logPosAudit(actionType, { bookingId = null, amount = 0, re
     }
 }
 
-// Helper: Sync shift log directly to Supabase cloud in background
+// Helper: Sync shift log directly to Supabase cloud in background.
+// Answers true when the database had already closed this shift (see shiftSync).
 export async function syncShiftToCloud(shift) {
-    if (!shift || !shift.id) return;
+    if (!shift || !shift.id) return false;
     try {
-        const corePayload = {
-            id: String(shift.id),
-            staff_name: String(shift.staffName || 'Staff'),
-            opened_at: shift.openedAt ? new Date(shift.openedAt).toISOString() : new Date().toISOString(),
-            closed_at: shift.closedAt ? new Date(shift.closedAt).toISOString() : null,
-            opening_float: Number(shift.openingFloat) || 0,
-            closed_cash: Number(shift.closedCash) || 0,
-            expected_cash: Number(shift.expectedCash) || 0,
-            difference: Number(shift.difference) || 0,
-            status: String(shift.status || 'open'),
-            transactions: Array.isArray(shift.transactions) ? shift.transactions : [],
-            adjustments: Array.isArray(shift.adjustments) ? shift.adjustments : [],
-            cash_sales: Number(shift.cashSales) || 0,
-            qr_sales: Number(shift.qrSales) || 0,
-            credit_sales: Number(shift.creditSales) || 0,
-            total_sales: Number(shift.totalSales) || 0,
-            total_in: Number(shift.totalIn) || 0,
-            total_out: Number(shift.totalOut) || 0
-        };
-
-        const { error } = await supabase
-            .from('pos_shifts')
-            .upsert(corePayload);
-
+        const { error, closedInCloud } = await saveShift(shift);
         if (error) {
             console.warn('[Shift Sync] Supabase upsert error, queueing offline:', error.message || error);
             addToOfflineQueue('sync_shift', shift);
         } else {
             console.log('[Shift Sync] Shift synced successfully to cloud:', shift.id);
         }
+        return closedInCloud;
     } catch (err) {
         console.error('[Shift Sync] Cloud sync error, queueing offline:', err);
         addToOfflineQueue('sync_shift', shift);
+        return false;
     }
 }
 
@@ -387,8 +367,9 @@ export async function checkAndRestoreActiveShift() {
             .order('opened_at', { ascending: false });
 
         if (!error && data) {
-            // Find recent open shifts vs stale open shifts
-            const validOpenShifts = data.filter(s => isShiftRecent(s.opened_at));
+            // Find recent open shifts vs stale open shifts. A shift closed on this device can still be
+            // open in the cloud while its close waits in the offline queue: never bring that one back.
+            const validOpenShifts = data.filter(s => isShiftRecent(s.opened_at) && !isShiftClosedHere(s.id));
             const staleOpenShifts = data.filter(s => !isShiftRecent(s.opened_at));
 
             // Auto-close any stale open shifts in the cloud
@@ -447,20 +428,12 @@ export async function checkAndRestoreActiveShift() {
                 }
                 return restoredShift;
             } else {
-                // If cloud has no valid open shift, check if local shift is valid and recent
+                // The cloud has no open shift: this device's shift is either not saved there yet, or
+                // it was closed from somewhere else
                 const localShift = getCurrentShift();
-                if (localShift && isShiftRecent(localShift.openedAt)) {
-                    console.log('[Shift Sync] Local active shift is recent. Re-syncing to cloud:', localShift);
-                    syncShiftToCloud(localShift);
-                    return localShift;
-                } else if (localShift) {
-                    // Stale local shift -> clean up
-                    console.log('[Shift Sync] Cleaning up stale local shift:', localShift.id);
-                    localStorage.removeItem(CURRENT_SHIFT_KEY);
-                    window.dispatchEvent(new Event('pos-shift-changed'));
-                    return null;
-                }
-                return null;
+                if (!localShift) return null;
+                const closedInCloud = await syncShiftToCloud(localShift);
+                return closedInCloud ? null : localShift;
             }
         }
     } catch (err) {
@@ -593,7 +566,8 @@ export function recordShiftTransaction(bookingId, totalAmount, paymentMethod) {
     
     const amount = parseFloat(totalAmount) || 0;
     const newTx = {
-        bookingId,
+        // A bill opened offline already knows its database id, and only that id finds it in reports
+        bookingId: toDatabaseBookingId(bookingId),
         amount,
         paymentMethod: paymentMethod.toLowerCase(), // 'cash', 'qr', or 'credit'
         timestamp: new Date().toISOString()
@@ -642,8 +616,9 @@ export function voidShiftTransaction(bookingId) {
     }
     
     const originalLength = shift.transactions.length;
-    const targetTx = shift.transactions.find(tx => tx.bookingId === bookingId);
-    shift.transactions = shift.transactions.filter(tx => tx.bookingId !== bookingId);
+    const isVoided = (tx) => toDatabaseBookingId(tx.bookingId) === toDatabaseBookingId(bookingId);
+    const targetTx = shift.transactions.find(isVoided);
+    shift.transactions = shift.transactions.filter(tx => !isVoided(tx));
     
     if (shift.transactions.length === originalLength) {
         console.warn('[Shift Management] Transaction not found in active shift:', bookingId);
@@ -750,8 +725,25 @@ export function addShiftAdjustment(amount, note, type) {
     return shift;
 }
 
-// 5. Close the current shift
-export function closeShift(actualCash, computedSummary = null) {
+// Carry on with the open shift under another staff name. Only after that person chose to.
+export function takeOverShift(staffName) {
+    const shift = getCurrentShift();
+    if (!shift) return null;
+
+    const takenOver = { ...shift, staffName };
+    localStorage.setItem(CURRENT_SHIFT_KEY, JSON.stringify(takenOver));
+    syncShiftToCloud(takenOver);
+    logPosAudit('shift_takeover', {
+        reason: `รับช่วงกะต่อจาก ${shift.staffName} เป็น ${staffName}`,
+        metadata: { from: shift.staffName, to: staffName }
+    });
+
+    window.dispatchEvent(new Event('pos-shift-changed'));
+    return takenOver;
+}
+
+// 5. Close the current shift. closedBy: who pressed it, when that is not the shift's own staff
+export function closeShift(actualCash, computedSummary = null, closedBy = '') {
     const shift = getCurrentShift();
     if (!shift) return null;
     
@@ -805,11 +797,12 @@ export function closeShift(actualCash, computedSummary = null) {
     }
     
     // Sync the closed state to cloud & log audit
+    rememberClosedShift(shift.id);
     syncShiftToCloud(closedShift);
     logPosAudit('close_shift', {
         amount: cashActual,
-        reason: `Closed shift. Expected: ฿${expectedCashInDrawer}, Actual: ฿${cashActual}, Difference: ฿${diff}`,
-        metadata: { expectedCash: expectedCashInDrawer, actualCash: cashActual, diff, totalSales }
+        reason: `Closed shift. Expected: ฿${expectedCashInDrawer}, Actual: ฿${cashActual}, Difference: ฿${diff}${closedBy && closedBy !== shift.staffName ? ` (ปิดโดย ${closedBy})` : ''}`,
+        metadata: { expectedCash: expectedCashInDrawer, actualCash: cashActual, diff, totalSales, closedBy: closedBy || shift.staffName }
     });
 
     // Clear active shift locally
@@ -835,7 +828,10 @@ export async function fetchShiftBookings(supabaseClient, shift, selectClause = '
     const openedAt = shift.opened_at || shift.openedAt;
     if (!openedAt) return [];
     const closedAt = shift.closed_at || shift.closedAt || new Date().toISOString();
-    const txIds = (shift.transactions || []).map(t => t.bookingId).filter(Boolean);
+    // One id the database cannot read makes it refuse the whole lookup
+    const txIds = (shift.transactions || [])
+        .map(t => toDatabaseBookingId(t.bookingId))
+        .filter(id => id && !String(id).startsWith('local_'));
 
     // Guarantee that payment breakdown columns are never dropped when a custom selectClause is provided
     let effectiveSelect = selectClause;
