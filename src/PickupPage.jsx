@@ -483,7 +483,7 @@ export default function PickupPage() {
                 toast.success('สั่งอาหารสำเร็จ' + (isPayAtStore ? ' ร้านจะโทรยืนยันก่อนเริ่มทำ' : isAutoVerified ? ' สลิปผ่านการตรวจอัตโนมัติ' : ''))
                 // Conversion: pickup order actually placed. Wait for GTM before leaving the page.
                 await trackPickupComplete({
-                    transactionId: result.trackingToken,
+                    transactionId: Array.isArray(result.data) ? result.data[0]?.id : result.data?.id,
                     value: finalTotal
                 })
                 redirecting = true

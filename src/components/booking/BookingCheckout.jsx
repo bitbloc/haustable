@@ -331,7 +331,7 @@ export default function BookingCheckout() {
 
                 // Conversion: booking actually completed (not just a click on /link)
                 const trackingDone = trackBookingComplete({
-                    transactionId: bookingData?.id || token,
+                    transactionId: bookingData?.id,
                     value: finalTotal,
                     pax
                 })

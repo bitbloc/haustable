@@ -5,10 +5,22 @@ import { LINK_CARDS } from './_link-cards.js'
 import { LETTERING } from './_link-lettering.js'
 import { STORY_PHOTO_URL, BUILT_STORY_PHOTO } from './_link-photo.js'
 
-const supabaseUrl = 'https://lxfavbzmebqqsffgyyph.supabase.co'
-const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx4ZmF2YnptZWJxcXNmZmd5eXBoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU0MjI5MTMsImV4cCI6MjA4MDk5ODkxM30.oMFT06OnUFzrmGjGpW12jizbxvwcwFeKV7r6HykrLfI'
-
-const supabase = createClient(supabaseUrl, supabaseKey)
+// Use the same public settings as the SPA, including in Vite's dev SSR handler.
+// The landing HTML must never receive server credentials.
+const supabaseUrl = (process.env.VITE_SUPABASE_URL || import.meta.env?.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '')
+function publicKey(value) {
+    const key = (value || '').trim()
+    if (/^sb_publishable_[\w-]+$/.test(key)) return key
+    if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(key)) return ''
+    try {
+        const claims = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8'))
+        return claims.role === 'anon' ? key : ''
+    } catch {
+        return ''
+    }
+}
+const supabaseKey = publicKey(process.env.VITE_SUPABASE_KEY || import.meta.env?.VITE_SUPABASE_KEY)
+const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
 // Food card layers (720 px WebP). LINK_CARDS_BASE overrides it for local QA before upload.
 const LINK_CARDS_BASE = process.env.LINK_CARDS_BASE || `${supabaseUrl}/storage/v1/object/public/public-assets/link/cards/`
@@ -48,27 +60,27 @@ const DEFAULT_SETTINGS = {
     link_subtitle: "We Make It Bold . จริตจัด รสชัดเจน",
     get link_hours() { return getStoreHoursLabel() },
     link_location_text: "ตัวร้านตั้งอยู่บนถนนสุนทรวิจิตร ใกล้ลานพญาศรีสัตตนาคราช 2 นาที ริมโขง นครพนม",
-    link_logo_url: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_logo_url_1778317272888.png",
-    link_hero_url: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_hero_url_1795064259000.webp",
-    link_atm_1: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_1_1779018095588.jpg",
-    link_atm_2: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_2_1779018097248.jpg",
-    link_atm_3: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_3_1779018098211.jpg",
-    link_atm_4: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_4_1779018126269.jpg",
-    link_atm_5: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_5_1779018173547.jpg",
-    link_atm_6: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_6_1779018174516.jpg",
-    link_atm_7: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_7_1779018175504.jpg",
-    link_atm_8: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_8_1779018177875.jpg",
-    link_atm_9: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_9_1779018237977.jpg",
-    link_atm_10: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_atm_10_1779018239268.jpg",
+    link_logo_url: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_logo_url_1778317272888.png`,
+    link_hero_url: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_hero_url_1795064259000.webp`,
+    link_atm_1: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_1_1779018095588.jpg`,
+    link_atm_2: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_2_1779018097248.jpg`,
+    link_atm_3: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_3_1779018098211.jpg`,
+    link_atm_4: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_4_1779018126269.jpg`,
+    link_atm_5: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_5_1779018173547.jpg`,
+    link_atm_6: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_6_1779018174516.jpg`,
+    link_atm_7: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_7_1779018175504.jpg`,
+    link_atm_8: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_8_1779018177875.jpg`,
+    link_atm_9: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_9_1779018237977.jpg`,
+    link_atm_10: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_atm_10_1779018239268.jpg`,
     link_sig_name_1: "แกงไตปลา (รสชัดเจน)",
     link_sig_price_1: "159",
-    link_sig_img_1: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_1_1795064259000.webp",
+    link_sig_img_1: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_sig_img_1_1795064259000.webp`,
     link_sig_name_2: "ผัดใบเหลียงในบ้าน",
     link_sig_price_2: "139",
-    link_sig_img_2: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_2_1783397084997.webp",
+    link_sig_img_2: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_sig_img_2_1783397084997.webp`,
     link_sig_name_3: "สะตอผัดกุ้งจริตจัด",
     link_sig_price_3: "299",
-    link_sig_img_3: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_3_1783397146155.webp",
+    link_sig_img_3: `${supabaseUrl}/storage/v1/object/public/public-assets/link/link_sig_img_3_1783397146155.webp`,
     link_url_1: "https://lin.ee/EuzwG7c",
     link_url_2: "https://www.instagram.com/inthehausth/",
     link_url_3: "https://www.facebook.com/inthehausth/",
@@ -377,14 +389,14 @@ function heatHtml(range) {
 }
 
 const DEFAULT_MENU_ITEMS = [
-    { id: 'def_1', name: 'สะตอผัดกุ้งจริตจัด', price: '299', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1783397268210_opt_1784209041202.webp', is_recommended: true, is_available: true },
-    { id: 'def_2', name: 'ใบเหลียงผัดไข่ในบ้าน', price: '139', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1783397300271_opt_1784209039524.webp', is_recommended: true, is_available: true },
-    { id: 'def_3', name: 'แกงไตปลา (รสชัดเจน!)', price: '159', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1781879253173_opt_1784209089011.webp', is_recommended: true, is_available: true },
-    { id: 'def_4', name: 'คั่วกลิ้งผักแนม', price: '169', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1781868858939_opt_1784209108153.webp', is_recommended: true, is_available: true },
-    { id: 'def_5', name: 'ลวกจิ้มโพนยางคำ', price: '199', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1765794569520_opt_1784209118111.webp', is_recommended: true, is_available: true },
-    { id: 'def_6', name: 'ทาทากิ(ยำเนื้อญี่ปุ่น)', price: '199', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1766308737558_opt_1784209116352.webp', is_recommended: true, is_available: true },
-    { id: 'def_7', name: 'สปาเก็ตตี้เขียวหวานเนื้อโคขุน (เผ็ด)', price: '269', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1765791989879_opt_1784209094379.webp', is_recommended: true, is_available: true },
-    { id: 'def_8', name: 'มัทฉะยูสุเฮาส์', price: '150', image_url: 'https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/menu_1781879738500_opt_1784209051313.webp', is_recommended: true, is_available: true }
+    { id: 'def_1', name: 'สะตอผัดกุ้งจริตจัด', price: '299', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1783397268210_opt_1784209041202.webp`, is_recommended: true, is_available: true },
+    { id: 'def_2', name: 'ใบเหลียงผัดไข่ในบ้าน', price: '139', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1783397300271_opt_1784209039524.webp`, is_recommended: true, is_available: true },
+    { id: 'def_3', name: 'แกงไตปลา (รสชัดเจน!)', price: '159', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1781879253173_opt_1784209089011.webp`, is_recommended: true, is_available: true },
+    { id: 'def_4', name: 'คั่วกลิ้งผักแนม', price: '169', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1781868858939_opt_1784209108153.webp`, is_recommended: true, is_available: true },
+    { id: 'def_5', name: 'ลวกจิ้มโพนยางคำ', price: '199', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1765794569520_opt_1784209118111.webp`, is_recommended: true, is_available: true },
+    { id: 'def_6', name: 'ทาทากิ(ยำเนื้อญี่ปุ่น)', price: '199', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1766308737558_opt_1784209116352.webp`, is_recommended: true, is_available: true },
+    { id: 'def_7', name: 'สปาเก็ตตี้เขียวหวานเนื้อโคขุน (เผ็ด)', price: '269', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1765791989879_opt_1784209094379.webp`, is_recommended: true, is_available: true },
+    { id: 'def_8', name: 'มัทฉะยูสุเฮาส์', price: '150', image_url: `${supabaseUrl}/storage/v1/object/public/public-assets/menu_1781879738500_opt_1784209051313.webp`, is_recommended: true, is_available: true }
 ]
 
 function optImg(url, w = 400, q = 75) {
@@ -699,7 +711,7 @@ export function isLocationAd(utmContent) {
     return String(utmContent || '').trim().toLowerCase().split(/[_\-\s]+/).some(t => LOCATION_AD_TOKENS.has(t))
 }
 
-function generateStandaloneLandingHtml(data, opts = {}) {
+export function generateStandaloneLandingHtml(data, opts = {}) {
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) }
     const menuItems = (data.menuItems || []).map(tidyDescriptions)
     const categories = data.categories || []
@@ -1572,8 +1584,7 @@ function generateStandaloneLandingHtml(data, opts = {}) {
     <!-- Google Tag Manager (GTM-NPVTXNM9) with Zero-Loss Queue & High Performance -->
     <script>
         window.dataLayer = window.dataLayer || [];
-        window.dataLayer.push({'gtm.start': new Date().getTime(), event: 'gtm.js'});
-        function gtag(){window.dataLayer.push(arguments);}
+        function gtag(){ if (window.hausCanTrack?.()) window.dataLayer.push(arguments); }
         window.gtag = gtag;
 
         // Non-blocking deferred loading of GTM container script
@@ -1589,44 +1600,22 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     isInternal = localStorage.getItem('haus_internal') === '1';
                 }
             } catch (e) {}
+            const isBot = navigator.webdriver || /Lighthouse|Headless|PageSpeed|PTST|Google-InspectionTool|Bytespider/i.test(navigator.userAgent);
+            window.hausCanTrack = function() {
+                if (isInternal || isBot || window.__hausInternal || window.Capacitor?.isNativePlatform?.()) return false;
+                try { return localStorage.getItem('haus_internal') !== '1'; } catch { return true; }
+            };
             window.loadGtm = function() {
-                if (loaded || isInternal) return;
+                if (loaded || !window.hausCanTrack()) return;
                 loaded = true;
+                window.dataLayer.push({'gtm.start': Date.now(), event: 'gtm.js'});
                 const s = document.createElement('script');
                 s.async = true;
                 s.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-NPVTXNM9';
                 document.head.appendChild(s);
             };
-
-            const isBot = Boolean(
-                navigator.webdriver ||
-                /Lighthouse|Headless|PageSpeed|PTST|Chrome-Lighthouse|Google-InspectionTool|Bytespider/i.test(navigator.userAgent)
-            );
-
-            if (!isBot) {
-                // Immediate GTM load upon any real user engagement or touch
-                const userEvents = ['pointerdown', 'touchstart', 'scroll', 'keydown', 'click', 'mousemove'];
-                const triggerGtm = function() {
-                    window.loadGtm();
-                    userEvents.forEach(evt => window.removeEventListener(evt, triggerGtm, { passive: true }));
-                };
-                userEvents.forEach(evt => window.addEventListener(evt, triggerGtm, { passive: true, once: true }));
-
-                // Otherwise load GTM in the first idle moment after the page has loaded (at most 1.5s
-                // later), so it never competes with the first view. Kept short on purpose: an earlier
-                // 3.5s idle wait lost conversions on mobile, because a quick tap on "นำทาง" / LINE / โทร
-                // hands off to the Maps/LINE app before GTM arrives. Any touch or scroll loads it at once.
-                // Bots are excluded above, so lab (Lighthouse) scores never include GTM either way.
-                const scheduleGtm = function() {
-                    if ('requestIdleCallback' in window) requestIdleCallback(window.loadGtm, { timeout: 1500 });
-                    else setTimeout(window.loadGtm, 1000);
-                };
-                if (document.readyState === 'complete') {
-                    scheduleGtm();
-                } else {
-                    window.addEventListener('load', scheduleGtm, { once: true });
-                }
-            }
+            // Load asynchronously before a tap hands control to the dialler or LINE.
+            window.loadGtm();
         })();
     </script>
 </head>
@@ -3072,45 +3061,48 @@ function generateStandaloneLandingHtml(data, opts = {}) {
         const lastClicks = {};
         function isDebounced(action) {
             const now = Date.now();
-            if (now - (lastClicks[action] || 0) < 2000) return true;
+            if (!window.hausCanTrack?.() || now - (lastClicks[action] || 0) < 2000) return true;
             lastClicks[action] = now;
             return false;
         }
 
-        // Keep in sync with getStoredUtmParams() in src/utils/analyticsHelper.js
+        // Keep in sync with getStoredUtmParams() in src/utils/adAttribution.js
         // A new ad touch replaces the whole set; a stored touch expires after 30 days
         const ATTR_KEY = 'onhaus_attribution';
         const ATTR_TTL_MS = 30 * 24 * 3600 * 1000;
         const ATTR_FIELDS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'gclid', 'gbraid', 'wbraid'];
-        function getUtmParams() {
-            try {
-                const p = new URLSearchParams(window.location.search);
-                const fromUrl = {};
-                ATTR_FIELDS.forEach(k => { if (p.get(k)) fromUrl[k] = p.get(k); });
-                if (Object.keys(fromUrl).length > 0) {
-                    localStorage.setItem(ATTR_KEY, JSON.stringify({ ...fromUrl, ts: Date.now() }));
-                    return fromUrl;
-                }
-                const saved = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null');
-                if (saved && Date.now() - (saved.ts || 0) < ATTR_TTL_MS) return saved;
-                return {};
-            } catch(e) { return {}; }
+        function readTouch() {
+            if (!window.hausCanTrack?.()) return {};
+            const p = new URLSearchParams(window.location.search);
+            const fields = {};
+            ATTR_FIELDS.forEach(k => {
+                const value = (p.get(k) || '').trim().replace(/[\\r\\n\\t\\u0000]/g, '');
+                if (value && value.length <= 512) fields[k] = value;
+            });
+            const now = Date.now();
+            let saved;
+            try { saved = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null'); } catch {}
+            const fresh = Number.isFinite(saved?.ts) && now >= saved.ts && now - saved.ts < ATTR_TTL_MS;
+            if (fresh && (!Object.keys(fields).length || ATTR_FIELDS.every(k => fields[k] === saved[k]))) return saved;
+            if (!Object.keys(fields).length) return {};
+            const touch = { ...fields, ts: now };
+            try { localStorage.setItem(ATTR_KEY, JSON.stringify(touch)); } catch {}
+            return touch;
         }
 
+        // Persist the entry before a fast tap, independently of deferred page_view logging.
+        const landingTouch = readTouch();
+        let sessionId;
         function logAdEvent(eventName) {
             try {
-                const isBot = Boolean(
-                    navigator.webdriver ||
-                    /Lighthouse|Headless|PageSpeed|PTST|Chrome-Lighthouse|Google-InspectionTool|Bytespider/i.test(navigator.userAgent)
-                );
-                if (isBot) return;
-
-                const utms = getUtmParams();
-                // Same key as the React app so a /link visit and its booking_complete share one session
-                let sessionId = sessionStorage.getItem('onhaus_ad_sid');
+                if (!window.hausCanTrack?.()) return;
+                const utms = Date.now() - landingTouch.ts < ATTR_TTL_MS ? landingTouch : {};
                 if (!sessionId) {
-                    sessionId = 'sid_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
-                    sessionStorage.setItem('onhaus_ad_sid', sessionId);
+                    try { sessionId = sessionStorage.getItem('onhaus_ad_sid'); } catch {}
+                    if (!sessionId) {
+                        sessionId = 'sid_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
+                        try { sessionStorage.setItem('onhaus_ad_sid', sessionId); } catch {}
+                    }
                 }
                 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
                 const payload = {
@@ -3123,14 +3115,12 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     utm_campaign: utms.utm_campaign || null,
                     utm_content: utms.utm_content || null,
                     metadata: {
-                        user_agent: navigator.userAgent,
-                        referrer: document.referrer || null,
-                        gclid: utms.gclid || null,
-                        gbraid: utms.gbraid || null,
-                        wbraid: utms.wbraid || null
+                        // Log only the presence of an ad click, not its identifier.
+                        has_google_click: Boolean(utms.gclid || utms.gbraid || utms.wbraid)
                     }
                 };
-                const url = '${supabaseUrl}/rest/v1/ad_events';
+                const url = ${JSON.stringify(supabase ? supabaseUrl + '/rest/v1/ad_events' : '')};
+                if (!url) return;
                 fetch(url, {
                     method: 'POST',
                     mode: 'cors',
@@ -3138,21 +3128,13 @@ function generateStandaloneLandingHtml(data, opts = {}) {
                     keepalive: true,
                     headers: {
                         'apikey': '${supabaseKey}',
-                        'Authorization': 'Bearer ${supabaseKey}',
+                        ${supabaseKey.includes('.') ? "'Authorization': 'Bearer " + supabaseKey + "'," : ''}
                         'Content-Type': 'application/json',
                         'Prefer': 'return=minimal'
                     },
                     body: JSON.stringify(payload)
                 }).catch(function() {});
             } catch(e) {}
-        }
-
-        function runAnalytics(fn) {
-            if ('requestIdleCallback' in window) {
-                requestIdleCallback(fn, { timeout: 300 });
-            } else {
-                setTimeout(fn, 0);
-            }
         }
 
         // Outbound links without an ad conversion of their own (Instagram, Facebook, FAQ, check-in board,
@@ -3200,38 +3182,45 @@ function generateStandaloneLandingHtml(data, opts = {}) {
             logAdEvent('generate_lead');
         }
 
-        function handleBookingClick(e) {
-            if (isDebounced('booking')) return;
-            if (window.loadGtm) window.loadGtm();
-            window.dataLayer.push({
-                event: 'click_booking',
-                target_destination: '/booking',
-                page_path: PAGE_PATH
-            });
-            logAdEvent('click_booking_link');
-        }
-
-        function handlePickupClick(e) {
-            if (isDebounced('pickup')) return;
-            if (window.loadGtm) window.loadGtm();
-            window.dataLayer.push({
-                event: 'click_pickup',
-                target_destination: '/pickup',
-                page_path: PAGE_PATH
-            });
-            logAdEvent('click_pickup_link');
-        }
-
-        // Preserve UTM Search Parameters on internal navigation & Defer PageView out of Critical Chain
-        (function() {
-            if (window.location.search) {
-                document.querySelectorAll('a').forEach(a => {
-                    const h = a.getAttribute('href');
-                    if (h && (h.startsWith('/booking') || h.startsWith('/pickup') || h.startsWith('/qa') || h.startsWith('/link/hauscheckin'))) {
-                        a.setAttribute('href', h + (h.includes('?') ? '&' : '?') + window.location.search.slice(1));
-                    }
-                });
+        // Only delay normal same-tab checkout links. tel:, LINE and modified clicks
+        // must keep the original browser gesture, particularly on iOS.
+        function enterCheckout(e, kind) {
+            if (!window.hausCanTrack?.()) return;
+            const a = e.currentTarget;
+            const plain = !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
+                !e.altKey && !e.button && (!a.target || a.target === '_self');
+            if (isDebounced(kind)) return;
+            const href = a.href;
+            const event = { event: 'click_' + kind, target_destination: '/' + kind, page_path: PAGE_PATH };
+            logAdEvent('click_' + kind + '_link');
+            if (plain) {
+                let left = false;
+                function go() {
+                    if (left) return;
+                    left = true;
+                    window.location.assign(href);
+                }
+                event.eventCallback = go;
+                event.eventTimeout = 400;
+                setTimeout(go, 500);
+                e.preventDefault();
             }
+            window.dataLayer.push(event);
+        }
+        function handleBookingClick(e) { enterCheckout(e, 'booking'); }
+        function handlePickupClick(e) { enterCheckout(e, 'pickup'); }
+
+        (function() {
+            const incoming = new URLSearchParams(window.location.search);
+            document.querySelectorAll('a[href^="/"]').forEach(a => {
+                const url = new URL(a.href);
+                if (url.origin !== location.origin || !['/booking','/pickup','/qa','/link/hauscheckin'].includes(url.pathname)) return;
+                // Retain the English landing variant and never forward auth codes or internal flags.
+                for (const name of [...ATTR_FIELDS, 'lang', 'utm_term']) {
+                    if (incoming.get(name) && !url.searchParams.has(name)) url.searchParams.set(name, incoming.get(name));
+                }
+                a.setAttribute('href', url.pathname + url.search + url.hash);
+            });
             function triggerPageView() {
                 const isBot = Boolean(
                     navigator.webdriver ||

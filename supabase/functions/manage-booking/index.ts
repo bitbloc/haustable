@@ -1,5 +1,6 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { insertWithAttribution, normalizeBookingAttribution } from "../_shared/bookingAttribution.js"
 import { registerAccount } from "./registerAccount.ts"
 
 const corsHeaders = {
@@ -192,15 +193,12 @@ Deno.serve(async (req) => {
          if (!profile) throw new Error("Profile not found. Please register first.")
          
          const { orderItems, ...cleanBookingData } = bookingData || {}
-         const payload = { ...cleanBookingData, user_id: profile.id }
-         
-         // Insert Booking
-         const { data: booking, error: bookingError } = await supabaseAdmin
-            .from('bookings')
-            .insert(payload)
-            .select()
-            .single()
-            
+         const payload = normalizeBookingAttribution({ ...cleanBookingData, user_id: profile.id })
+         const { data: booking, error: bookingError } = await insertWithAttribution(
+             (row: Record<string, unknown>) => supabaseAdmin.from('bookings').insert(row).select().single(),
+             payload
+         )
+
          if (bookingError) throw bookingError
          
          // Insert Order Items if any

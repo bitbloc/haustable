@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabaseClient'
 import { getAppOrigin } from '../utils/urlHelper'
 import { sendPOSBroadcast } from '../utils/realtimeNotifier'
 import { sendOrderNotificationEmail } from '../utils/orderNotificationHelper'
-import { getStoredUtmParams } from '../utils/analyticsHelper'
+import { bookingAttribution } from '../utils/adAttribution'
+import { BOOKING_AD_COLUMNS, insertWithAttribution, normalizeBookingAttribution } from '../../supabase/functions/_shared/bookingAttribution.js'
 import { compressImageFile } from '../utils/imageOptimizer'
 
 // Payment slips: stored at most 1600px (WebP, JPEG where the browser cannot write it), enough for
@@ -14,6 +15,25 @@ async function shrinkSlip(file) {
         return out && out.size && out.size < file.size ? out : file
     } catch {
         return file
+    }
+}
+
+// A still-running older LINE function forwards all booking fields as-is. Never send
+// new fields to it until a bounded, body-free read confirms the schema is ready.
+// Failed checks fall back to the existing staff remark, with no second order attempt.
+async function supportedAttribution(tags) {
+    if (!tags.attributed_at) return {}
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 450)
+    try {
+        const { error } = await supabase.from('bookings')
+            .select(BOOKING_AD_COLUMNS.join(','), { head: true })
+            .limit(0).abortSignal(controller.signal)
+        return error ? {} : tags
+    } catch {
+        return {}
+    } finally {
+        clearTimeout(timer)
     }
 }
 
@@ -88,10 +108,10 @@ export function useOrderSubmission() {
         return { data: error ? null : guestRow, error }
     }
 
-    const insertBookingWithFallback = async (payload) => {
+    const insertBookingWithFallback = async (payload, attribution) => {
         const { use_free_drink_quota, ...cleanPayload } = payload || {}
-        let { data, error } = await insertBooking(cleanPayload)
-        if (error && error.message && error.message.includes('column')) {
+        const { data, error } = await insertWithAttribution(insertBooking, cleanPayload)
+        if (['42703', 'PGRST204'].includes(error?.code)) {
             console.warn('[useOrderSubmission] bookings column missing, using resilient fallback insert:', error.message)
             
             let extraNote = ''
@@ -129,11 +149,12 @@ export function useOrderSubmission() {
             if (payload.slip_verification_status) fallbackPayload.slip_verification_status = payload.slip_verification_status
             if (payload.slip_verified_data) fallbackPayload.slip_verified_data = payload.slip_verified_data
 
-            const fallbackRes = await insertBooking(fallbackPayload)
+            const fallbackRes = await insertWithAttribution(insertBooking, { ...fallbackPayload, ...attribution })
             if (fallbackRes.error) {
+                if (!['42703', 'PGRST204'].includes(fallbackRes.error.code)) throw fallbackRes.error
                 // If slip columns caused error, retry without slip columns
                 const { slip_verified, slip_trans_ref, slip_provider, slip_verification_status, slip_verified_data, source, ...safePayload } = fallbackPayload
-                const safeRes = await insertBooking(safePayload)
+                const safeRes = await insertWithAttribution(insertBooking, { ...safePayload, ...attribution })
                 if (safeRes.error) throw safeRes.error
                 return safeRes.data
             }
@@ -211,30 +232,29 @@ export function useOrderSubmission() {
                 }
             }
 
-            // 2. Prepare Final Payload with Attribution
-            const utm = getStoredUtmParams()
-            let enrichedRemark = bookingPayload.staff_remark || ''
-            let enrichedSource = bookingPayload.source || 'online'
-
-            if (utm && utm.utm_source) {
-                const adTag = `[AD: ${utm.utm_source}${utm.utm_campaign ? ` · ${utm.utm_campaign}` : ''}]`
-                if (!enrichedRemark.includes('[AD:')) {
-                    enrichedRemark = enrichedRemark ? `${enrichedRemark} ${adTag}` : adTag
-                }
-                if (enrichedSource === 'online' || !enrichedSource) {
-                    enrichedSource = `online:${utm.utm_source}`
-                }
+            // Keep operational source and existing staff notes. The legacy tag also
+            // preserves the campaign and medium before the optional migration.
+            const tags = bookingAttribution(bookingPayload)
+            const [attribution, { data: { user } }] = await Promise.all([
+                supportedAttribution(tags),
+                supabase.auth.getUser()
+            ])
+            let remark = bookingPayload.staff_remark || ''
+            if (tags.utm_source && !remark.includes('[AD:')) {
+                const label = [tags.utm_source, tags.utm_campaign, tags.utm_medium]
+                    .map(v => (v || '').replace(/[[\]·]/g, '').trim())
+                    .join(' · ').replace(/( · )+$/, '').slice(0, 160)
+                remark = (remark + ' [AD: ' + label + ']').trim()
             }
-
-            const finalBookingPayload = {
+            const finalBookingPayload = normalizeBookingAttribution({
                 ...bookingPayload,
-                source: enrichedSource,
-                staff_remark: enrichedRemark,
-                payment_slip_url: finalSlipUrl
-            }
+                source: bookingPayload.source || 'online',
+                staff_remark: remark,
+                payment_slip_url: finalSlipUrl,
+                ...attribution
+            })
 
-            // 3. Check Auth & Submit
-            const { data: { user } } = await supabase.auth.getUser()
+            // 3. Submit using the existing auth and payment flows.
             
             let resultData = null
             let trackingToken = bookingPayload.tracking_token
@@ -246,7 +266,7 @@ export function useOrderSubmission() {
                 const bookingData = await insertBookingWithFallback({
                     ...finalBookingPayload,
                     user_id: user.id
-                })
+                }, attribution)
 
                 resultData = bookingData
                 trackingToken = bookingData.tracking_token
@@ -304,7 +324,7 @@ export function useOrderSubmission() {
                 const bookingData = await insertBookingWithFallback({
                     ...finalBookingPayload,
                     user_id: null
-                })
+                }, attribution)
 
                 resultData = bookingData
                 trackingToken = bookingData.tracking_token

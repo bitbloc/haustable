@@ -21,6 +21,9 @@ export function extractCarryOverTags(remark = '') {
     if (rounds) tags.push(`[SPLIT_ROUNDS: ${rounds[1]}]`);
     const withoutRounds = rounds ? text.replace(rounds[0], ' ') : text;
     tags.push(...(withoutRounds.match(/\[(MERGED_FROM|MERGED_TO|MOVED|ORIG_AMT|SPLIT(?!_))[^\]]*\]/gi) || []));
+    // Keep a legacy display tag on cash/QR checkout and offline sync. Columns remain authoritative.
+    const ad = withoutRounds.match(/\[AD: [^[\]\r\n]{1,160}\]/i);
+    if (ad) tags.push(ad[0]);
     return tags.join(' ');
 }
 

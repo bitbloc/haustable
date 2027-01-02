@@ -4,6 +4,8 @@
  * Optimized for clean single-dispatch, beacon transport, and debounce protection.
  */
 
+import { canTrackCustomer, getStoredUtmParams, AD_FIELDS, adSessionId } from './adAttribution'
+export { getStoredUtmParams } from './adAttribution'
 import { supabase } from '../lib/supabaseClient';
 
 export const GA_MEASUREMENT_ID = 'G-D1M18Z54LM';
@@ -13,7 +15,8 @@ export const GOOGLE_ADS_ID = 'AW-11227095880';
 export const GOOGLE_ADS_CALL_CONVERSION = 'AW-11227095880/tBbmCO-Vr-EcEMjGv-kp';        // TechSol - Call 3788
 export const GOOGLE_ADS_DIRECTIONS_CONVERSION = 'AW-11227095880/QU1qCJHHvcocEMjGv-kp';  // ดูเส้นทาง (QU1qCJHHvcocEMjGv-kp)
 export const GOOGLE_ADS_LINE_CONVERSION = 'AW-11227095880/XCmICO2BwOEcEMjGv-kp';        // TechSol - Line 95594 (XCmICO2BwOEcEMjGv-kp)
-export const GOOGLE_ADS_BOOKING_CONVERSION = 'AW-11227095880/tc4FCIyyn5wdEMjGv-kp';    // จองโต๊ะ (Click Booking)
+export const GOOGLE_ADS_CLICK_PICKUP_CONVERSION = 'AW-11227095880/aAj7CLaQ87kdEMjGv-kp';
+export const GOOGLE_ADS_BOOKING_CONVERSION = 'AW-11227095880/tc4FCIyyn5wdEMjGv-kp';    // จองโต๊ะสำเร็จ (booking_complete)
 export const GOOGLE_ADS_PICKUP_CONVERSION = 'AW-11227095880/HSdNCI-yn5wdEMjGv-kp';      // สั่งอาหาร (Pickup) — fixed: CI (capital i), was Cl
 
 // Timestamp cache for anti-spam click debouncing (2000ms cooldown)
@@ -29,49 +32,6 @@ const isDebounced = (key, cooldownMs = 2000) => {
     return false;
 };
 
-const ATTR_KEY = 'onhaus_attribution';
-const ATTR_TTL_MS = 30 * 24 * 3600 * 1000;
-const ATTR_FIELDS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'gclid', 'gbraid', 'wbraid'];
-
-/**
- * Extract and persist UTM / ad-click attribution across the customer journey.
- * A new ad touch in the URL replaces the whole stored set (no mixing fields
- * from different visits); a stored touch expires after 30 days.
- * Keep in sync with getUtmParams() in api/link.js.
- */
-export const getStoredUtmParams = () => {
-    try {
-        if (typeof window === 'undefined') return {};
-        const urlParams = new URLSearchParams(window.location.search);
-        const fromUrl = {};
-        ATTR_FIELDS.forEach((k) => {
-            if (urlParams.get(k)) fromUrl[k] = urlParams.get(k);
-        });
-        if (Object.keys(fromUrl).length > 0) {
-            localStorage.setItem(ATTR_KEY, JSON.stringify({ ...fromUrl, ts: Date.now() }));
-            return fromUrl;
-        }
-        const saved = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null');
-        if (saved && Date.now() - (saved.ts || 0) < ATTR_TTL_MS) return saved;
-        return {};
-    } catch {
-        return {};
-    }
-};
-
-const getSessionId = () => {
-    try {
-        let sid = sessionStorage.getItem('onhaus_ad_sid');
-        if (!sid) {
-            sid = 'sid_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
-            sessionStorage.setItem('onhaus_ad_sid', sid);
-        }
-        return sid;
-    } catch {
-        return 'sid_anon';
-    }
-};
-
 const getDeviceType = () => {
     if (typeof window === 'undefined') return 'desktop';
     const ua = navigator.userAgent || '';
@@ -83,18 +43,12 @@ const getDeviceType = () => {
 /**
  * Log Ad Event to Supabase database for Backoffice Admin Analytics
  */
-export const logAdEvent = async (eventName, metadata = {}) => {
+export const logAdEvent = async (eventName) => {
     try {
-        if (typeof window === 'undefined') return;
-        const isBot = Boolean(
-            navigator.webdriver ||
-            /Lighthouse|Headless|PageSpeed|PTST|Chrome-Lighthouse|Google-InspectionTool|Bytespider/i.test(navigator.userAgent)
-        );
-        if (isBot) return;
-
+        if (!canTrackCustomer()) return;
         const utm = getStoredUtmParams();
         const payload = {
-            session_id: getSessionId(),
+            session_id: adSessionId(),
             event_name: eventName,
             utm_source: utm.utm_source || null,
             utm_medium: utm.utm_medium || null,
@@ -103,11 +57,9 @@ export const logAdEvent = async (eventName, metadata = {}) => {
             device_type: getDeviceType(),
             page_path: window.location.pathname || '/link',
             metadata: {
-                referrer: document.referrer || null,
-                gclid: utm.gclid || null,
-                gbraid: utm.gbraid || null,
-                wbraid: utm.wbraid || null,
-                ...metadata
+                // ad_events can be read without a staff session. Keep the IDs, URL,
+                // order details and GTM-only parameters out of the database log.
+                has_google_click: Boolean(utm.gclid || utm.gbraid || utm.wbraid)
             }
         };
 
@@ -130,7 +82,7 @@ export const logAdEvent = async (eventName, metadata = {}) => {
  */
 export const trackEvent = (eventName, params = {}) => {
     try {
-        if (typeof window === 'undefined') return;
+        if (!canTrackCustomer()) return;
 
         const eventParams = {
             transport_type: 'beacon',
@@ -138,7 +90,7 @@ export const trackEvent = (eventName, params = {}) => {
         };
 
         // Also record to Supabase Ad Analytics
-        logAdEvent(eventName, params);
+        logAdEvent(eventName);
 
         // Dispatch cleanly to window.gtag (automatically manages dataLayer without manual duplicate pushes)
         if (typeof window.gtag === 'function') {
@@ -159,10 +111,11 @@ export const trackEvent = (eventName, params = {}) => {
  */
 export const trackGtmEvent = (eventName, params = {}) => {
     try {
-        if (typeof window === 'undefined') return;
+        if (!canTrackCustomer()) return;
 
-        logAdEvent(eventName, params);
+        logAdEvent(eventName);
 
+        window.loadGtm?.();
         window.dataLayer = window.dataLayer || [];
         window.dataLayer.push({ event: eventName, ...params });
     } catch (err) {
@@ -178,7 +131,7 @@ export const trackGtmEvent = (eventName, params = {}) => {
  */
 export const trackConversion = (sendTo, value = 1.0, currency = 'THB') => {
     try {
-        if (typeof window === 'undefined' || !sendTo) return;
+        if (!canTrackCustomer() || !sendTo) return;
 
         // Ensure sendTo includes valid conversion action label format (AW-XXXXXXXXX/YYYYYYYY)
         if (typeof window.gtag === 'function') {
@@ -212,7 +165,7 @@ export const trackLineClick = (pageLocation = '/link') => {
         page_location: pageLocation
     });
 
-    // NOTE: Google Ads Conversion (TechSol - Line 6952) is fired only by GTM on this event,
+    // NOTE: Google Ads Conversion (TechSol - Line 95594) is fired only by GTM on this event,
     // so there is no direct gtag conversion call here (no double counting).
 };
 
@@ -252,7 +205,7 @@ export const trackPhoneClick = (phoneNumber = '098-528-4217', pageLocation = '/l
         page_location: pageLocation
     });
 
-    // NOTE: Google Ads Conversion (TechSol - Call 11647) is fired only by GTM on this event,
+    // NOTE: Google Ads Conversion (TechSol - Call 3788) is fired only by GTM on this event,
     // so there is no direct gtag conversion call here (no double counting).
 };
 
@@ -288,7 +241,7 @@ export const trackBookletClick = (pageLocation = '/link') => {
 export const trackBookingClick = (pageLocation = '/link') => {
     if (isDebounced('booking_click')) return;
 
-    trackEvent('click_booking', {
+    trackGtmEvent('click_booking', {
         page_location: pageLocation,
         target_destination: '/booking'
     });
@@ -301,7 +254,7 @@ export const trackBookingClick = (pageLocation = '/link') => {
 export const trackPickupClick = (pageLocation = '/link') => {
     if (isDebounced('pickup_click')) return;
 
-    trackEvent('click_pickup', {
+    trackGtmEvent('click_pickup', {
         page_location: pageLocation,
         target_destination: '/pickup'
     });
@@ -338,6 +291,21 @@ export const trackAtmosphereClick = (pageLocation = '/link') => {
 
 // ─── COMPLETION CONVERSIONS (fire on successful booking / pickup order) ───
 
+const completed = new Set()
+const allowedPath = { booking_complete: '/booking', pickup_complete: '/pickup' }
+function firstCompletion(eventName, id) {
+    if (!canTrackCustomer() || !id || !String(id).trim() ||
+        window.location.pathname.replace(/\/+$/, '') !== allowedPath[eventName]) return false
+    const key = 'haus_sent:' + eventName + ':' + id
+    if (completed.has(key)) return false
+    try {
+        if (sessionStorage.getItem(key)) return false
+        sessionStorage.setItem(key, '1')
+    } catch { /* memory guard remains available */ }
+    completed.add(key)
+    return true
+}
+
 /**
  * Push a completion event to dataLayer and wait until GTM has handled it
  * (eventCallback) or a short timeout passes, so a redirect right after
@@ -357,15 +325,16 @@ export const trackCompletion = (eventName, params = {}, timeoutMs = 1500) => {
             resolve();
         };
         try {
-            if (typeof window === 'undefined') return finish();
+            if (!firstCompletion(eventName, params.transaction_id)) return finish();
 
-            logAdEvent(eventName, params);
+            logAdEvent(eventName);
 
+            window.loadGtm?.();
             window.dataLayer = window.dataLayer || [];
             // Same ad attribution as the funnel step events, so a completion maps to its campaign
             const utm = getStoredUtmParams();
             const attribution = {};
-            ATTR_FIELDS.forEach((k) => { if (utm[k]) attribution[k] = utm[k]; });
+            AD_FIELDS.forEach((k) => { if (utm[k]) attribution[k] = utm[k]; });
             window.dataLayer.push({
                 event: eventName,
                 ...attribution,
