@@ -2,6 +2,7 @@ import { useState, useEffect, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MessageCircle, Navigation, Phone, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, RefreshCw, Compass, Instagram, Facebook, Star } from 'lucide-react';
 import { supabase } from './lib/supabaseClient';
+import { landingDestination } from './utils/adAttribution';
 import { getStoreHours } from './utils/storeHours';
 import { detectForeignDeviceLanguage } from './utils/languageHelper';
 import { localizeField } from './pos/customerOrderStrings';
@@ -24,30 +25,31 @@ const AdsBookletModal = lazy(() => import('./components/ads/AdsBookletModal'));
 
 const FALLBACK_HERO = "https://images.unsplash.com/photo-1559314809-0d155014e29e?q=80&w=800&auto=format&fit=crop";
 
+const publicStorageOrigin = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '')
 const DEFAULT_ADS_SETTINGS = {
     link_shop_name: "In the haus | ร้านในบ้าน นครพนม",
     link_shop_name_th: "ในบ้าน",
     link_subtitle: "We Make It Bold . จริตจัด รสชัดเต็ม · Real Southern Taste",
     link_hours: getStoreHours().label,
     link_location_text: "ตัวร้านตั้งอยู่บนถนนสุนทรวิจิตร ใกล้ลานพญาศรีสัตตนาคราช 2 นาที ริมโขง นครพนม",
-    link_logo_url: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_logo_url_1778317272888.png",
-    link_hero_url: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_hero_url_1795064259000.webp",
+    link_logo_url: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_logo_url_1778317272888.png`,
+    link_hero_url: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_hero_url_1795064259000.webp`,
     link_sig_name_1: "แกงไตปลา (รสชัดเจน)",
     link_sig_price_1: "159",
-    link_sig_img_1: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_1_1795064259000.webp",
+    link_sig_img_1: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_sig_img_1_1795064259000.webp`,
     link_sig_name_2: "ผัดใบเหลียงในบ้าน",
     link_sig_price_2: "139",
-    link_sig_img_2: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_2_1783397084997.webp",
+    link_sig_img_2: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_sig_img_2_1783397084997.webp`,
     link_sig_name_3: "สะตอผัดกุ้งจริตจัด",
     link_sig_price_3: "299",
-    link_sig_img_3: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_3_1783397146155.webp",
-    link_menu_1: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_1_1778316424194.png",
-    link_menu_2: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_2_1778316425996.png",
-    link_menu_3: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_3_1778316427461.png",
-    link_menu_4: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_4_1778318025648.png",
-    link_menu_5: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_5_1778318730153.png",
-    link_menu_6: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_6_1779017067242.jpg",
-    link_menu_7: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_menu_7_1781592343754.webp",
+    link_sig_img_3: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_sig_img_3_1783397146155.webp`,
+    link_menu_1: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_1_1778316424194.png`,
+    link_menu_2: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_2_1778316425996.png`,
+    link_menu_3: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_3_1778316427461.png`,
+    link_menu_4: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_4_1778318025648.png`,
+    link_menu_5: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_5_1778318730153.png`,
+    link_menu_6: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_6_1779017067242.jpg`,
+    link_menu_7: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_menu_7_1781592343754.webp`,
     link_menu_promo_slots: "5,7"
 };
 
@@ -55,17 +57,17 @@ const DEFAULT_SIGNATURES = [
     {
         name: "แกงไตปลา (รสชัดเจน)",
         price: "159",
-        img: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_1_1795064259000.webp"
+        img: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_sig_img_1_1795064259000.webp`
     },
     {
         name: "ผัดใบเหลียงในบ้าน",
         price: "139",
-        img: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_2_1783397084997.webp"
+        img: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_sig_img_2_1783397084997.webp`
     },
     {
         name: "สะตอผัดกุ้งจริตจัด",
         price: "299",
-        img: "https://lxfavbzmebqqsffgyyph.supabase.co/storage/v1/object/public/public-assets/link/link_sig_img_3_1783397146155.webp"
+        img: `${publicStorageOrigin}/storage/v1/object/public/public-assets/link/link_sig_img_3_1783397146155.webp`
     }
 ];
 
@@ -374,20 +376,18 @@ export default function AdsLandingPage() {
 
     const navigate = useNavigate();
 
-    const getPreservedQueryUrl = (path) => {
-        if (typeof window !== 'undefined' && window.location.search) {
-            return `${path}${window.location.search}`;
-        }
-        return path;
-    };
+    const getPreservedQueryUrl = (path) =>
+        typeof window === 'undefined' ? path : landingDestination(path, window.location.search);
 
     const handleBookingClick = (e) => {
+        if (e?.metaKey || e?.ctrlKey || e?.shiftKey || e?.altKey || e?.button > 0) return;
         if (e) e.preventDefault();
         trackBookingClick('/link');
         navigate(getPreservedQueryUrl('/booking'));
     };
 
     const handlePickupClick = (e) => {
+        if (e?.metaKey || e?.ctrlKey || e?.shiftKey || e?.altKey || e?.button > 0) return;
         if (e) e.preventDefault();
         trackPickupClick('/link');
         navigate(getPreservedQueryUrl('/pickup'));

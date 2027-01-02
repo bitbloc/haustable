@@ -1,10 +1,19 @@
 import React from 'react'
 import { Outlet } from 'react-router-dom'
+import { trackPhoneClick } from '../../utils/analyticsHelper'
 import Header from './Header'
 
 export default function PublicLayout({ session }) {
+    // One delegated listener covers the footer and all booking/pickup steps, including retry states.
+    const onContact = (event) => {
+        if (!/^\/(booking|pickup)\/?$/.test(window.location.pathname)) return
+        const link = event.target.closest?.('a[href^="tel:"]')
+        if (link?.getAttribute('href').replace(/\D/g, '') === '0985284217') {
+            trackPhoneClick('098-528-4217', window.location.pathname)
+        }
+    }
     return (
-        <div className="flex flex-col min-h-screen bg-canvas font-sans text-ink">
+        <div onClickCapture={onContact} className="flex flex-col min-h-screen bg-canvas font-sans text-ink">
             <Header session={session} />
 
             {/* Content */}

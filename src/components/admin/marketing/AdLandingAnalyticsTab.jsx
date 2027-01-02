@@ -22,11 +22,13 @@ import {
     ToggleRight
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { campaignRow, addSettledBookings, campaignUrl } from '../../../utils/adCampaignReport'
 import { getThaiDate } from '../../../utils/timeUtils'
 
 export default function AdLandingAnalyticsTab() {
     const [events, setEvents] = useState([])
     const [attributedBookings, setAttributedBookings] = useState([])
+    const [reportNotice, setReportNotice] = useState('')
     const [loading, setLoading] = useState(true)
     const [timeRange, setTimeRange] = useState('7d') // 'today', 'yesterday', '7d', '30d', 'all'
     const [copiedUrl, setCopiedUrl] = useState(null)
@@ -35,9 +37,9 @@ export default function AdLandingAnalyticsTab() {
     // Ad Spend Budget & Unit Economics State (Persisted in localStorage per timeRange)
     const [adSpendInput, setAdSpendInput] = useState(() => {
         try {
-            return localStorage.getItem('onhaus_ad_spend_7d') || '500'
+            return localStorage.getItem('onhaus_ad_spend_7d') ?? ''
         } catch {
-            return '500'
+            return ''
         }
     })
 
@@ -84,11 +86,9 @@ export default function AdLandingAnalyticsTab() {
     useEffect(() => {
         try {
             const saved = localStorage.getItem(`onhaus_ad_spend_${timeRange}`)
-            if (saved !== null) {
-                setAdSpendInput(saved)
-            }
+            setAdSpendInput(saved ?? '')
         } catch {
-            // ignore storage error
+            setAdSpendInput('')
         }
     }, [timeRange])
 
@@ -141,28 +141,32 @@ export default function AdLandingAnalyticsTab() {
 
             const eventsReq = query.limit(5000)
 
-            // 2. Fetch Attributed Bookings within date bounds (Closed-Loop Attribution)
-            let bQuery = supabase
-                .from('bookings')
-                .select('id, total_amount, status, created_at, booking_time, source, staff_remark')
-                .or('source.ilike.%online:%,source.ilike.%ad:%,staff_remark.ilike.%[AD:%')
-
-            if (dateBounds.start) {
-                bQuery = bQuery.gte('created_at', dateBounds.start)
+            // Fetch only the labels and totals required for this report, never click IDs.
+            const getBills = async (legacy = false) => {
+                const fields = 'id,total_amount,status,created_at,source,staff_remark'
+                const filters = 'source.ilike.%online:%,source.ilike.%ad:%,staff_remark.ilike.%[AD:%'
+                let query = supabase.from('bookings')
+                    .select(legacy ? fields : fields + ',utm_source,utm_medium,utm_campaign,attributed_at')
+                    .or(legacy ? filters : filters + ',attributed_at.not.is.null')
+                    .order('created_at', { ascending: false })
+                if (dateBounds.start) query = query.gte('created_at', dateBounds.start)
+                if (dateBounds.end) query = query.lte('created_at', dateBounds.end)
+                return query.limit(1000)
             }
-            if (dateBounds.end) {
-                bQuery = bQuery.lte('created_at', dateBounds.end)
-            }
-
-            const [eventsRes, bookingsRes] = await Promise.all([
-                eventsReq,
-                bQuery.limit(1000)
-            ])
-
-            if (eventsRes.error) throw eventsRes.error
+            const [eventsRes, initial] = await Promise.all([eventsReq, getBills()])
+            const legacy = ['42703', 'PGRST204'].includes(initial.error?.code)
+            const bills = legacy ? await getBills(true) : initial
+            const notices = []
+            if (eventsRes.error) notices.push('อ่านข้อมูลกิจกรรมไม่ได้')
+            else if (eventsRes.data?.length >= 1000) notices.push('กิจกรรมอาจแสดงเพียงบางส่วน โปรดเลือกช่วงเวลาสั้นลง')
+            if (bills.error) notices.push('อ่านข้อมูลบิลไม่ได้')
+            else if (legacy) notices.push('ยังไม่มีคอลัมน์ UTM แสดงข้อมูลเดิมจากหมายเหตุ')
+            if (bills.data?.length === 1000) notices.push('แสดงเฉพาะ 1,000 บิลล่าสุด')
+            setReportNotice(notices.join(' · '))
             setEvents(eventsRes.data || [])
-            setAttributedBookings(bookingsRes?.data || [])
+            setAttributedBookings(bills.data || [])
         } catch (err) {
+            setReportNotice('โหลดรายงานไม่สำเร็จ กรุณาลองใหม่')
             console.warn('[AdAnalytics] Fetch error:', err?.message)
             setEvents([])
             setAttributedBookings([])
@@ -270,34 +274,21 @@ export default function AdLandingAnalyticsTab() {
         const sourceMap = {}
         if (isLive) {
             events.forEach(e => {
-                const s = e.utm_source || 'direct_organic'
-                if (!sourceMap[s]) {
-                    sourceMap[s] = { 
-                        source: s, 
-                        visits: 0, 
-                        directions: 0, 
-                        contacts: 0, 
-                        orders: 0, 
-                        explores: 0, 
-                        conversions: 0,
-                        medium: e.utm_medium || '',
-                        campaign: e.utm_campaign || ''
-                    }
-                }
+                const group = campaignRow(sourceMap, e)
                 const ev = e.event_name || ''
-                if (ev === 'page_view') sourceMap[s].visits++
+                if (ev === 'page_view') group.visits++
                 else if (['find_location', 'click_directions', 'directions'].includes(ev)) {
-                    sourceMap[s].directions++
-                    sourceMap[s].conversions++
+                    group.directions++
+                    group.conversions++
                 } else if (['generate_lead', 'click_line', 'line', 'contact', 'click_phone', 'click_call', 'call'].includes(ev)) {
-                    sourceMap[s].contacts++
-                    sourceMap[s].conversions++
+                    group.contacts++
+                    group.conversions++
                 } else if (['click_booking_link', 'click_pickup_link', 'click_booking', 'click_pickup', 'booking', 'pickup', 'booking_complete', 'pickup_complete'].includes(ev)) {
-                    sourceMap[s].orders++
-                    sourceMap[s].conversions++
+                    group.orders++
+                    group.conversions++
                 } else if (['view_full_menu', 'view_booklet_menu', 'click_booklet', 'view_atmosphere', 'view_food_photo', 'lightbox_open', 'view_vibe', 'explore_menu', 'click_starter_set', 'select_starter_set', 'view_reviews'].includes(ev) || ev.startsWith('select_mood_')) {
-                    sourceMap[s].explores++
-                    sourceMap[s].conversions++
+                    group.explores++
+                    group.conversions++
                 }
             })
         } else {
@@ -308,6 +299,7 @@ export default function AdLandingAnalyticsTab() {
             sourceMap['direct_qr_table'] = { source: 'direct_qr_table', visits: 70, directions: 2, contacts: 10, orders: 4, explores: 48, conversions: 64, medium: 'print_standee', campaign: 'standee_qr_01' }
         }
 
+        const sales = addSettledBookings(sourceMap, isLive ? attributedBookings : [])
         const sources = Object.values(sourceMap).map(s => ({
             ...s,
             cvr: s.visits > 0 ? ((s.conversions / s.visits) * 100).toFixed(1) : '0.0'
@@ -320,8 +312,7 @@ export default function AdLandingAnalyticsTab() {
         const costPerBooking = adSpend > 0 && (bookingCompletes + pickupCompletes) > 0 ? (adSpend / (bookingCompletes + pickupCompletes)).toFixed(1) : null
 
         // Attributed Revenue from bookings
-        const settledAttributedBookings = attributedBookings.filter(b => ['completed', 'paid', 'success'].includes(b.status))
-        const attributedRevenue = settledAttributedBookings.reduce((sum, b) => sum + Number(b.total_amount || 0), 0)
+        const attributedRevenue = sales.revenue
         const roas = adSpend > 0 && attributedRevenue > 0 ? (attributedRevenue / adSpend).toFixed(2) : null
 
         return {
@@ -351,11 +342,11 @@ export default function AdLandingAnalyticsTab() {
             costPerIntent,
             costPerBooking,
             attributedRevenue,
-            settledAttributedCount: settledAttributedBookings.length,
+            settledAttributedCount: sales.count,
             totalAttributedCount: attributedBookings.length,
             roas,
             isLive,
-            hasData: totalEvents > 0
+            hasData: totalEvents > 0 || sales.count > 0
         }
     }, [events, demoMode, adSpendInput, attributedBookings])
 
@@ -485,7 +476,8 @@ export default function AdLandingAnalyticsTab() {
             </div>
 
             {/* Empty State Banner (If live data has 0 events and not in demo mode) */}
-            {!demoMode && !metrics.hasData && (
+            {!demoMode && reportNotice && <p role="status" className="p-3 text-sm text-amber-900 bg-amber-50">{reportNotice}</p>}
+            {!demoMode && !metrics.hasData && !reportNotice && (
                 <div className="border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4 rounded-xs tabular-nums text-xs text-[var(--color-muted)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-start gap-2.5">
                         <AlertCircle size={16} className="text-[var(--error-red)] shrink-0 mt-0.5" />
@@ -626,7 +618,7 @@ export default function AdLandingAnalyticsTab() {
                             )}
                         </div>
                         <span className="text-xs text-[var(--color-muted)] block">
-                            {metrics.settledAttributedCount} บิลปิดยอดจากโฆษณา
+                            {metrics.settledAttributedCount} บิลปิดยอดที่มีข้อมูลแหล่งที่มา
                         </span>
                     </div>
                 </div>
@@ -799,7 +791,10 @@ export default function AdLandingAnalyticsTab() {
                 </div>
             </div>
 
-            {/* 3. Campaign & UTM Source Attribution Matrix */}
+            {!demoMode && <p className="text-xs text-[var(--color-muted)]">
+                ยอดขายแยกตาม UTM ของบิลที่สร้างในช่วงที่เลือกและชำระแล้ว บิลเก่าอาจมีเฉพาะแหล่งที่มา
+                ยอดนี้รวมทุกช่องทางที่ติดแท็ก ควรใช้ค่าโฆษณาของช่วงและช่องทางเดียวกัน
+            </p>}
             <div className="border border-[var(--color-rule)] bg-[var(--color-paper)] divide-y divide-[var(--color-rule)] ">
                 <div className="p-3 bg-[var(--color-paper-2)] tabular-nums text-xs font-bold text-[var(--color-ink)] flex items-center justify-between">
                     <span>ATTRIBUTION MATRIX // แหล่งที่มาแคมเปญโฆษณาและการแปลงพฤติกรรม ({dateBounds.label})</span>
@@ -815,6 +810,8 @@ export default function AdLandingAnalyticsTab() {
                                 <th className="p-3 text-right">MAPS</th>
                                 <th className="p-3 text-right">โทร / LINE</th>
                                 <th className="p-3 text-right">จอง / สั่งรับ</th>
+                                <th className="p-3 text-right">บิลปิดยอด</th>
+                                <th className="p-3 text-right">ยอดขาย (บาท)</th>
                                 <th className="p-3 text-right">ดูเมนู / วิว</th>
                                 <th className="p-3 text-right">TOTAL INTENT</th>
                                 <th className="p-3 text-right">CVR (%)</th>
@@ -824,7 +821,7 @@ export default function AdLandingAnalyticsTab() {
                         <tbody className="divide-y divide-[var(--color-rule)]">
                             {metrics.sources.length === 0 ? (
                                 <tr>
-                                    <td colSpan={9} className="p-6 text-center text-[var(--color-neutral)]">
+                                    <td colSpan={11} className="p-6 text-center text-[var(--color-neutral)]">
                                         ไม่มีแหล่งที่มาในระบบสำหรับช่วงเวลาที่เลือก
                                     </td>
                                 </tr>
@@ -834,19 +831,21 @@ export default function AdLandingAnalyticsTab() {
                                         <td className="p-3 sticky left-0 bg-[var(--color-paper)] z-10 border-r border-[var(--color-paper-3)] sm:border-r-0">
                                             <div className="font-bold text-[var(--color-ink)] font-sans">{s.source}</div>
                                             <div className="text-xs text-[var(--color-neutral)]">
-                                                {s.campaign || 'default_traffic'} {s.medium ? `· ${s.medium}` : ''}
+                                                {s.campaign || 'ไม่ระบุแคมเปญ'} {s.medium ? `· ${s.medium}` : ''}
                                             </div>
                                         </td>
                                         <td className="p-3 text-right font-bold tabular-nums">{s.visits.toLocaleString()}</td>
                                         <td className="p-3 text-right font-bold text-[oklch(45%_0.08_140)] tabular-nums">{s.directions || 0}</td>
                                         <td className="p-3 text-right tabular-nums">{s.contacts || 0}</td>
                                         <td className="p-3 text-right tabular-nums">{s.orders || 0}</td>
+                                        <td className="p-3 text-right tabular-nums">{s.settled ?? '—'}</td>
+                                        <td className="p-3 text-right tabular-nums">{s.revenue?.toLocaleString('th-TH', { maximumFractionDigits: 2 }) ?? '—'}</td>
                                         <td className="p-3 text-right tabular-nums text-[oklch(35%_0.06_250)]">{s.explores || 0}</td>
                                         <td className="p-3 text-right font-bold text-[var(--color-ink)] tabular-nums">{s.conversions.toLocaleString()}</td>
                                         <td className="p-3 text-right font-bold text-[var(--brand-plum)] tabular-nums">{s.cvr}%</td>
                                         <td className="p-3 text-right">
                                             <button
-                                                onClick={() => copyToClipboard(`${typeof window !== 'undefined' ? window.location.origin : ''}/link?utm_source=${s.source}${s.medium ? `&utm_medium=${s.medium}` : ''}`)}
+                                                onClick={() => copyToClipboard(campaignUrl(s))}
                                                 className="px-2 py-1 bg-[var(--color-paper-2)] hover:bg-[var(--color-paper-3)] border border-[var(--color-rule)] text-xs font-bold rounded-xs cursor-pointer"
                                             >
                                                 COPY
